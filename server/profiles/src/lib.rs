@@ -3,6 +3,7 @@ mod clock;
 mod pin;
 mod profile;
 mod session;
+mod show_prefs;
 mod target;
 
 use axum::Router;
@@ -13,6 +14,7 @@ use watchit_core::{AppResult, Context, Db, Viewer};
 use pin::PinChange;
 use profile::{Profile, ProfilePatch};
 use session::{ProfileSession, SessionState};
+use show_prefs::{ShowPreferences, ShowPreferencesPatch};
 
 #[cfg(test)]
 mod tests;
@@ -24,7 +26,7 @@ pub struct Profiles {
 
 impl Profiles {
     pub fn open(context: &Context) -> AppResult<Self> {
-        let tables = [profile::TABLE, pin::TABLES, session::TABLE, avatar::TABLE].concat();
+        let tables = [profile::TABLE, pin::TABLES, session::TABLE, avatar::TABLE, show_prefs::TABLE].concat();
         context.db.run_blocking(|conn| Ok(conn.execute_batch(&tables)?))?;
         Ok(Self { db: context.db.clone() })
     }
@@ -52,6 +54,7 @@ pub fn router(profiles: Profiles) -> Router {
         .route("/api/profiles/{id}/pin", patch(pin::change))
         .route("/api/profiles/{id}/avatar", get(avatar::show).put(avatar::upload).delete(avatar::remove))
         .route("/api/profiles/{id}/avatar/shuffle", post(avatar::shuffle))
+        .route("/api/profiles/show-prefs/{series_id}", get(show_prefs::show).patch(show_prefs::update))
         .with_state(profiles)
 }
 
@@ -60,5 +63,7 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     ProfilePatch::export_all(config)?;
     PinChange::export_all(config)?;
     ProfileSession::export_all(config)?;
-    SessionState::export_all(config)
+    SessionState::export_all(config)?;
+    ShowPreferences::export_all(config)?;
+    ShowPreferencesPatch::export_all(config)
 }

@@ -213,6 +213,7 @@ mod tests {
             video,
             audio,
             subtitles,
+            chapters: Vec::new(),
         }
     }
 

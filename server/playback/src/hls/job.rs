@@ -371,6 +371,7 @@ mod tests {
             }),
             audio: Vec::new(),
             subtitles: Vec::new(),
+            chapters: Vec::new(),
         };
         let decision = Decision {
             mode: Mode::Transcode,

@@ -68,6 +68,7 @@ pub struct Transfer {
     pub eta_seconds: Option<u64>,
     pub added_at: i64,
     pub notify_when_ready: bool,
+    pub pinned: bool,
     pub readiness: Readiness,
     pub queue_position: Option<u32>,
 }

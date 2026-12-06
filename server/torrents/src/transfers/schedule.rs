@@ -143,11 +143,15 @@ impl Transfers {
                     handle.set_ratelimits(limits);
                     Ok(())
                 }
-                Action::Evict(hash) => self
-                    .evict(&hash, &watched_ids)
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| anyhow::anyhow!(error.message)),
+                Action::Evict(hash) => match self.evict(&hash, &watched_ids).await {
+                    Ok(removed) => {
+                        if removed {
+                            self.notify_followed();
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(anyhow::anyhow!(error.message)),
+                },
             };
             if let Err(error) = outcome {
                 tracing::warn!(error = format!("{error:#}"), "transfer scheduling step failed");

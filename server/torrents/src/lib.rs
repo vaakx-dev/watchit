@@ -1,5 +1,6 @@
 mod bandwidth;
 mod engine;
+mod followed;
 mod library;
 mod locations;
 mod media;
@@ -16,7 +17,7 @@ mod titles;
 mod transfers;
 
 use axum::Router;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use ts_rs::{Config, ExportError, TS};
 
 pub use media::{MediaSource, TorrentFile};
@@ -28,6 +29,17 @@ pub fn router(torrents: Torrents) -> Router {
         .route("/api/torrents/search", get(search::routes::search))
         .route("/api/torrents/quality", get(quality::routes::show).patch(quality::routes::update))
         .route("/api/torrents/settings", get(settings::routes::show).patch(settings::routes::update))
+        .route("/api/torrents/followed", get(followed::routes::list))
+        .route(
+            "/api/torrents/followed/{series_id}",
+            put(followed::routes::upsert).delete(followed::routes::remove),
+        )
+        .route(
+            "/api/torrents/transfers/{hash}/pin",
+            put(transfers::routes::pin).delete(transfers::routes::unpin),
+        )
+        .route("/api/torrents/storage", get(transfers::routes::storage))
+        .route("/api/torrents/storage/clean", post(transfers::routes::clean_storage))
         .route("/api/torrents/{info_hash}/{file_index}/raw", get(media::raw::raw))
         .route("/api/transfers", get(transfers::routes::list).post(transfers::routes::create))
         .route("/api/transfers/events", get(transfers::routes::events))
@@ -52,6 +64,12 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     transfers::routes::TransferPatch::export_all(config)?;
     transfers::routes::PrebufferRequest::export_all(config)?;
     transfers::prebuffer::PrebufferStatus::export_all(config)?;
+    transfers::storage::PinStatus::export_all(config)?;
+    transfers::storage::StorageSummary::export_all(config)?;
+    transfers::storage::StorageCleanResult::export_all(config)?;
+    followed::FollowedShow::export_all(config)?;
+    followed::routes::FollowedShows::export_all(config)?;
+    followed::routes::FollowPatch::export_all(config)?;
     notify::ReadyNotice::export_all(config)?;
     bandwidth::routes::SpeedPatch::export_all(config)?;
     settings::Settings::export_all(config)?;

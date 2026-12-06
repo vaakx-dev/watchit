@@ -1,0 +1,219 @@
+use std::collections::HashSet;
+
+use serde::Serialize;
+use ts_rs::TS;
+use watchit_core::{AppError, AppResult};
+
+use super::Transfers;
+use super::add::valid_info_hash;
+use super::evict::{self, Candidate, STREAM_CACHE_BUDGET_BYTES};
+use super::model::Kind;
+use super::store;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export_to = "torrents/")]
+pub struct PinStatus {
+    pub pinned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export_to = "torrents/")]
+pub struct StorageSummary {
+    pub stream_cache_bytes: u64,
+    pub stream_cache_budget_bytes: u64,
+    pub downloads_bytes: u64,
+    pub watched_reclaimable_bytes: u64,
+    pub watched_reclaimable_count: usize,
+    pub pinned_count: usize,
+    pub total_transfers: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export_to = "torrents/")]
+pub struct StorageCleanResult {
+    pub removed_count: usize,
+    pub freed_bytes: u64,
+    pub storage: StorageSummary,
+}
+
+pub fn summarize(candidates: &[Candidate], stream_cache_budget_bytes: u64) -> StorageSummary {
+    let mut stream_cache_bytes = 0u64;
+    let mut downloads_bytes = 0u64;
+    let mut watched_reclaimable_bytes = 0u64;
+    let mut watched_reclaimable_count = 0usize;
+    let mut pinned_count = 0usize;
+
+    for candidate in candidates {
+        match candidate.kind {
+            Kind::Stream => stream_cache_bytes += candidate.downloaded_bytes,
+            Kind::Download => downloads_bytes += candidate.downloaded_bytes,
+        }
+        if candidate.pinned {
+            pinned_count += 1;
+        }
+        if candidate.watched_reclaimable() {
+            watched_reclaimable_bytes += candidate.downloaded_bytes;
+            watched_reclaimable_count += 1;
+        }
+    }
+
+    StorageSummary {
+        stream_cache_bytes,
+        stream_cache_budget_bytes,
+        downloads_bytes,
+        watched_reclaimable_bytes,
+        watched_reclaimable_count,
+        pinned_count,
+        total_transfers: candidates.len(),
+    }
+}
+
+pub fn clean_targets(candidates: &[Candidate]) -> Vec<(String, u64)> {
+    candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.unprotected()
+                && (candidate.kind == Kind::Stream
+                    || (candidate.kind == Kind::Download && candidate.is_episode && candidate.finished && candidate.watched))
+        })
+        .map(|candidate| (candidate.info_hash.clone(), candidate.downloaded_bytes))
+        .collect()
+}
+
+impl Transfers {
+    pub async fn set_pinned(&self, raw_hash: &str, pinned: bool) -> AppResult<PinStatus> {
+        let info_hash = valid_info_hash(raw_hash)?;
+        {
+            let mut entries = self.entries();
+            let entry = entries
+                .get_mut(&info_hash)
+                .ok_or_else(|| AppError::not_found("Transfer not found."))?;
+            entry.record.pinned = pinned;
+        }
+        let hash = info_hash.clone();
+        self.db.run(move |conn| store::set_pinned(conn, &hash, pinned)).await?;
+        self.emit_changes();
+        self.wake();
+        Ok(PinStatus { pinned })
+    }
+
+    async fn load_watched_ids(&self) -> HashSet<String> {
+        if self.entries().is_empty() {
+            return HashSet::new();
+        }
+        self.db.run(|conn| store::watched_ids(conn)).await.unwrap_or_default()
+    }
+
+    fn current_candidates(&self, watched_ids: &HashSet<String>) -> Vec<Candidate> {
+        let prebuffering = self.prebuffers.hashes();
+        let entries = self.entries();
+        evict::candidates(&entries, &prebuffering, watched_ids)
+    }
+
+    pub async fn storage_summary(&self) -> StorageSummary {
+        let watched_ids = self.load_watched_ids().await;
+        let candidates = self.current_candidates(&watched_ids);
+        summarize(&candidates, STREAM_CACHE_BUDGET_BYTES)
+    }
+
+    pub async fn clean_storage(&self) -> AppResult<StorageCleanResult> {
+        let watched_ids = self.load_watched_ids().await;
+        let targets = clean_targets(&self.current_candidates(&watched_ids));
+        let mut removed_count = 0usize;
+        let mut freed_bytes = 0u64;
+
+        for (hash, bytes) in targets {
+            if self.evict_for_clean(&hash, &watched_ids).await? {
+                removed_count += 1;
+                freed_bytes += bytes;
+            }
+        }
+        if removed_count > 0 {
+            self.notify_followed();
+        }
+        let storage = summarize(&self.current_candidates(&watched_ids), STREAM_CACHE_BUDGET_BYTES);
+        Ok(StorageCleanResult {
+            removed_count,
+            freed_bytes,
+            storage,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn item(hash: &str, kind: Kind, downloaded_bytes: u64) -> Candidate {
+        Candidate {
+            info_hash: hash.to_owned(),
+            kind,
+            readers: 0,
+            prebuffering: false,
+            relocating: false,
+            pinned: false,
+            unresolved: false,
+            errored: false,
+            finished: true,
+            is_episode: true,
+            watched: false,
+            last_used_at: 100,
+            downloaded_bytes,
+            drive: PathBuf::from("D:\\"),
+        }
+    }
+
+    #[test]
+    fn summarize_and_clean_targets_respect_pins_readers_prebuffers_and_unwatched() {
+        let mut idle_stream = item("idle_stream", Kind::Stream, 1_000);
+        idle_stream.watched = true;
+
+        let mut active_stream = item("active_stream", Kind::Stream, 2_000);
+        active_stream.readers = 1;
+        active_stream.watched = true;
+
+        let mut prebuf_stream = item("prebuf_stream", Kind::Stream, 3_000);
+        prebuf_stream.prebuffering = true;
+
+        let mut watched_dl = item("watched_dl", Kind::Download, 4_000);
+        watched_dl.watched = true;
+
+        let mut pinned_watched_dl = item("pinned_watched_dl", Kind::Download, 5_000);
+        pinned_watched_dl.watched = true;
+        pinned_watched_dl.pinned = true;
+
+        let mut unwatched_dl = item("unwatched_dl", Kind::Download, 6_000);
+        unwatched_dl.watched = false;
+
+        let mut watched_movie_dl = item("watched_movie_dl", Kind::Download, 7_000);
+        watched_movie_dl.watched = true;
+        watched_movie_dl.is_episode = false;
+
+        let list = [
+            idle_stream,
+            active_stream,
+            prebuf_stream,
+            watched_dl,
+            pinned_watched_dl,
+            unwatched_dl,
+            watched_movie_dl,
+        ];
+
+        let summary = summarize(&list, STREAM_CACHE_BUDGET_BYTES);
+        assert_eq!(summary.stream_cache_bytes, 6_000);
+        assert_eq!(summary.stream_cache_budget_bytes, STREAM_CACHE_BUDGET_BYTES);
+        assert_eq!(summary.downloads_bytes, 22_000);
+        assert_eq!(summary.watched_reclaimable_bytes, 5_000);
+        assert_eq!(summary.watched_reclaimable_count, 2);
+        assert_eq!(summary.pinned_count, 1);
+        assert_eq!(summary.total_transfers, 7);
+
+        let targets = clean_targets(&list);
+        assert_eq!(
+            targets,
+            vec![("idle_stream".to_owned(), 1_000), ("watched_dl".to_owned(), 4_000)]
+        );
+    }
+}

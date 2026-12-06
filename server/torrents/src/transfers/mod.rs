@@ -14,6 +14,7 @@ mod schedule;
 mod season;
 pub mod snapshot;
 mod startup;
+pub mod storage;
 mod store;
 
 use std::collections::HashMap;
@@ -33,7 +34,7 @@ pub use record::{Choice, Pick};
 #[cfg(test)]
 pub use record::{FileRecord, Record};
 pub use season::SeasonRequest;
-pub use store::create_tables;
+pub use store::{create_tables, watched_ids};
 
 use crate::bandwidth::Bandwidth;
 use crate::search::Search;
@@ -56,6 +57,7 @@ pub struct Transfers {
     pub importing: AtomicBool,
     pub prebuffers: prebuffer::Prebuffers,
     wake: Notify,
+    pub followed_wake: Notify,
 }
 
 pub fn now() -> i64 {
@@ -86,6 +88,7 @@ impl Transfers {
             importing: AtomicBool::new(false),
             prebuffers: prebuffer::Prebuffers::default(),
             wake: Notify::new(),
+            followed_wake: Notify::new(),
         })
     }
 
@@ -103,6 +106,10 @@ impl Transfers {
 
     pub fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    pub fn notify_followed(&self) {
+        self.followed_wake.notify_one();
     }
 
     pub async fn persist(&self, info_hash: &str) -> AppResult<()> {

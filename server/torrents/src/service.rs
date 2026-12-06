@@ -8,6 +8,7 @@ use watchit_core::{AppError, AppResult, Background, Context, Db, StreamTokens, V
 
 use crate::bandwidth::{self, Bandwidth};
 use crate::engine;
+use crate::followed;
 use crate::media::{MediaSource, TorrentFile, raw_url};
 use crate::quality::{self, Quality};
 use crate::queue;
@@ -85,7 +86,11 @@ async fn launch(launch: Launch) {
         tracing::error!(%error, "could not restore transfers");
     }
     let _ = ready.send(Startup::Ready(Arc::clone(&transfers)));
-    transfers.run_scheduler(context.background.stopping()).await;
+    let followed_task = followed::sync::run_loop(Arc::clone(&transfers), context.background.stopping());
+    tokio::join!(
+        transfers.run_scheduler(context.background.stopping()),
+        followed_task,
+    );
     session.stop().await;
 }
 
@@ -97,7 +102,8 @@ impl Torrents {
             transfers::create_tables(conn)?;
             crate::locations::create_library_table(conn)?;
             queue::create_table(conn)?;
-            quality::create_table(conn)
+            quality::create_table(conn)?;
+            followed::store::create_table(conn)
         })?;
         let folder = std::path::absolute(context.paths.folder("torrents")?)?;
         let default_download_dir = std::path::absolute(context.paths.folder("downloads")?)?;
@@ -143,6 +149,10 @@ impl Torrents {
 
     pub fn search(&self) -> &Search {
         &self.search
+    }
+
+    pub(crate) fn db(&self) -> &Db {
+        &self.db
     }
 
     pub fn stopping(&self) -> impl Future<Output = ()> + Send + 'static + use<> {

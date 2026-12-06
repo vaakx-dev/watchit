@@ -537,6 +537,7 @@ mod tests {
                 error: error.map(str::to_owned),
                 picks: Vec::new(),
                 notify_when_ready: false,
+                pinned: false,
                 download_dir: PathBuf::from("D:\\Media\\Torrents"),
             },
             vec![FileRecord {

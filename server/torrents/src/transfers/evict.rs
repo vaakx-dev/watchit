@@ -14,7 +14,7 @@ pub const STREAM_ERROR_EVICT_SECS: i64 = 5 * 60;
 pub const STREAM_GRACE_SECS: i64 = 10 * 60;
 pub const STREAM_IDLE_EVICT_SECS: i64 = 6 * 60 * 60;
 pub const WATCHED_GRACE_SECS: i64 = 60;
-pub const STREAM_CACHE_BUDGET_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+pub const STREAM_CACHE_BUDGET_BYTES: u64 = 50 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvictPolicy {
@@ -31,6 +31,7 @@ pub struct Candidate {
     pub readers: usize,
     pub prebuffering: bool,
     pub relocating: bool,
+    pub pinned: bool,
     pub unresolved: bool,
     pub errored: bool,
     pub finished: bool,
@@ -42,8 +43,15 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    fn unprotected(&self) -> bool {
-        self.readers == 0 && !self.prebuffering && !self.relocating
+    pub(crate) fn unprotected(&self) -> bool {
+        self.readers == 0 && !self.prebuffering && !self.relocating && !self.pinned
+    }
+
+    pub(crate) fn watched_reclaimable(&self) -> bool {
+        if !self.unprotected() || !self.watched {
+            return false;
+        }
+        self.kind == Kind::Stream || (self.kind == Kind::Download && self.is_episode && self.finished)
     }
 
     fn stream_evictable(&self) -> bool {
@@ -133,7 +141,7 @@ pub fn is_evictable(
     auto_remove_watched: bool,
     watched_ids: &HashSet<String>,
 ) -> bool {
-    if entry.readers > 0 || prebuffering || entry.relocation.is_some() {
+    if entry.readers > 0 || prebuffering || entry.relocation.is_some() || entry.record.pinned {
         return false;
     }
     if entry.record.kind == Kind::Stream {
@@ -163,6 +171,7 @@ pub fn candidates(
                 readers: entry.readers,
                 prebuffering: prebuffering.contains(&entry.record.info_hash),
                 relocating: entry.relocation.is_some(),
+                pinned: entry.record.pinned,
                 unresolved: entry.handle.is_none(),
                 errored,
                 finished: progress.finished(),
@@ -297,6 +306,7 @@ mod tests {
             readers: 0,
             prebuffering: false,
             relocating: false,
+            pinned: false,
             unresolved: false,
             errored: false,
             finished: false,
@@ -324,6 +334,7 @@ mod tests {
                 error: None,
                 picks: Vec::new(),
                 notify_when_ready: false,
+                pinned: false,
                 download_dir: PathBuf::from("D:\\Media"),
             },
             vec![FileRecord {
@@ -503,6 +514,7 @@ mod tests {
                 let readers = if rng.range(4) == 0 { 1 } else { 0 };
                 let prebuffering = rng.range(7) == 0;
                 let relocating = rng.range(8) == 0;
+                let pinned = rng.range(7) == 0;
                 let unresolved = rng.range(6) == 0;
                 let errored = rng.range(6) == 0;
                 let finished = rng.range(2) == 0;
@@ -517,6 +529,7 @@ mod tests {
                     readers,
                     prebuffering,
                     relocating,
+                    pinned,
                     unresolved,
                     errored,
                     finished,
@@ -548,6 +561,7 @@ mod tests {
                 assert_eq!(item.readers, 0, "evicted active reader in case {case}");
                 assert!(!item.prebuffering, "evicted prebuffering transfer in case {case}");
                 assert!(!item.relocating, "evicted relocating transfer in case {case}");
+                assert!(!item.pinned, "evicted pinned transfer in case {case}");
                 if item.kind == Kind::Download {
                     assert!(policy.auto_remove_watched, "evicted download with auto_remove_watched=false in case {case}");
                     assert!(item.is_episode, "evicted movie download in case {case}");
@@ -556,5 +570,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pinned_transfers_are_never_evicted_by_watched_or_budget_cleanup() {
+        let now = 500_000;
+        let mut pinned_download = candidate("pinned_download", Kind::Download, now - STREAM_IDLE_EVICT_SECS * 2, 4_000);
+        pinned_download.watched = true;
+        pinned_download.finished = true;
+        pinned_download.is_episode = true;
+        pinned_download.pinned = true;
+
+        let mut pinned_stream = candidate("pinned_stream", Kind::Stream, now - STREAM_IDLE_EVICT_SECS * 2, 100_000);
+        pinned_stream.watched = true;
+        pinned_stream.pinned = true;
+
+        let mut unpinned_download = candidate("unpinned_download", Kind::Download, now - WATCHED_GRACE_SECS - 10, 4_000);
+        unpinned_download.watched = true;
+        unpinned_download.finished = true;
+        unpinned_download.is_episode = true;
+
+        let policy = EvictPolicy {
+            disk_budget_bytes: Some(1_000),
+            stream_cache_budget_bytes: 1_000,
+            auto_remove_watched: true,
+            now,
+        };
+        let evicted = plan_evictions(&[pinned_download, pinned_stream, unpinned_download], &policy);
+        assert_eq!(evicted, vec!["unpinned_download"]);
     }
 }

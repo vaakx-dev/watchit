@@ -1,3 +1,10 @@
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chapter {
+    pub title: Option<String>,
+    pub start_secs: f64,
+    pub end_secs: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Media {
     pub formats: Vec<String>,
@@ -6,6 +13,7 @@ pub struct Media {
     pub video: Option<VideoStream>,
     pub audio: Vec<AudioStream>,
     pub subtitles: Vec<SubtitleStream>,
+    pub chapters: Vec<Chapter>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

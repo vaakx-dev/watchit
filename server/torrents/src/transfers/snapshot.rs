@@ -82,6 +82,7 @@ pub fn snapshot(entry: &Entry) -> Transfer {
         eta_seconds,
         added_at: entry.record.added_at,
         notify_when_ready: entry.record.notify_when_ready,
+        pinned: entry.record.pinned,
         readiness: entry.readiness.current.clone(),
         queue_position: entry.queue_position,
     }

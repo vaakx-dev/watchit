@@ -32,7 +32,10 @@ pub fn create_tables(conn: &Connection) -> AppResult<()> {
             title_id TEXT,
             PRIMARY KEY (info_hash, file_index)
         );
-        CREATE INDEX IF NOT EXISTS transfer_files_title ON transfer_files (title_id);",
+        CREATE INDEX IF NOT EXISTS transfer_files_title ON transfer_files (title_id);
+        CREATE TABLE IF NOT EXISTS pinned_hashes (
+            info_hash TEXT PRIMARY KEY REFERENCES transfers (info_hash) ON DELETE CASCADE
+        );",
     )?;
     Ok(())
 }
@@ -65,6 +68,7 @@ fn record(row: &Row) -> rusqlite::Result<Record> {
         picks: json(row.get("picks")?)?,
         download_dir: PathBuf::from(row.get::<_, String>("download_dir")?),
         notify_when_ready: row.get("notify_when_ready")?,
+        pinned: row.get::<_, i64>("pinned")? != 0,
     })
 }
 
@@ -82,7 +86,12 @@ fn file(row: &Row) -> rusqlite::Result<(String, FileRecord)> {
 
 pub fn load(conn: &Connection) -> AppResult<Vec<(Record, Vec<FileRecord>)>> {
     let records = conn
-        .prepare("SELECT * FROM transfers ORDER BY added_at")?
+        .prepare(
+            "SELECT transfers.*, CASE WHEN pinned_hashes.info_hash IS NOT NULL THEN 1 ELSE 0 END AS pinned
+             FROM transfers
+             LEFT JOIN pinned_hashes ON pinned_hashes.info_hash = transfers.info_hash
+             ORDER BY transfers.added_at",
+        )?
         .query_map([], record)?
         .collect::<Result<Vec<_>, _>>()?;
     let files = conn
@@ -149,6 +158,15 @@ pub fn save(conn: &Connection, record: &Record, files: &[FileRecord]) -> AppResu
 
 pub fn delete(conn: &Connection, info_hash: &str) -> AppResult<()> {
     conn.execute("DELETE FROM transfers WHERE info_hash = ?1", [info_hash])?;
+    Ok(())
+}
+
+pub fn set_pinned(conn: &Connection, info_hash: &str, pinned: bool) -> AppResult<()> {
+    if pinned {
+        conn.execute("INSERT OR IGNORE INTO pinned_hashes (info_hash) VALUES (?1)", [info_hash])?;
+    } else {
+        conn.execute("DELETE FROM pinned_hashes WHERE info_hash = ?1", [info_hash])?;
+    }
     Ok(())
 }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use watchit_core::{AppError, AppResult};
 
-use super::media::{AudioStream, DolbyVision, Media, SubtitleKind, SubtitleStream, Transfer, VideoStream};
+use super::media::{AudioStream, Chapter, DolbyVision, Media, SubtitleKind, SubtitleStream, Transfer, VideoStream};
 use crate::ffmpeg::Tools;
 use crate::source::SourceInput;
 
@@ -17,6 +17,16 @@ struct Output {
     format: Option<Format>,
     #[serde(default)]
     streams: Vec<Stream>,
+    #[serde(default)]
+    chapters: Vec<RawChapter>,
+}
+
+#[derive(Deserialize)]
+struct RawChapter {
+    start_time: Option<String>,
+    end_time: Option<String>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +67,7 @@ struct SideData {
 pub async fn probe(tools: &Tools, input: &SourceInput) -> AppResult<Media> {
     let mut command = tools.ffprobe();
     command
-        .args(["-v", "error", "-show_format", "-show_streams", "-of", "json"])
+        .args(["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json"])
         .arg(input.ffmpeg_input());
     let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
         .await
@@ -102,7 +112,27 @@ fn media(output: Output) -> Media {
         video,
         audio: of_type(streams, "audio").map(audio_stream).collect(),
         subtitles: of_type(streams, "subtitle").map(subtitle_stream).collect(),
+        chapters: output.chapters.iter().filter_map(chapter).collect(),
     }
+}
+
+fn chapter(raw: &RawChapter) -> Option<Chapter> {
+    let start_secs = seconds(raw.start_time.as_deref())?;
+    let end_secs = seconds(raw.end_time.as_deref())?;
+    if start_secs < 0.0 || end_secs <= start_secs {
+        return None;
+    }
+    let title = raw
+        .tags
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("title"))
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    Some(Chapter {
+        title,
+        start_secs,
+        end_secs,
+    })
 }
 
 fn of_type<'a>(streams: &'a [Stream], kind: &'a str) -> impl Iterator<Item = &'a Stream> {
@@ -288,12 +318,21 @@ mod tests {
                     "codec_type": "subtitle",
                     "codec_name": "hdmv_pgs_subtitle"
                 }
+            ],
+            "chapters": [
+                { "start_time": "0.000000", "end_time": "90.000000", "tags": { "title": "Opening" } },
+                { "start_time": "90.000000", "end_time": "90.000000", "tags": { "title": "Zero Length" } },
+                { "start_time": "3600.000000", "end_time": "3723.500000", "tags": { "TITLE": "End Credits" } }
             ]
         }"#;
         let parsed: Output = serde_json::from_str(json).unwrap();
         let parsed = media(parsed);
         assert_eq!(parsed.formats, vec!["matroska", "webm"]);
         assert!((parsed.duration.unwrap() - 3723.5).abs() < 1e-6);
+        assert_eq!(parsed.chapters.len(), 2);
+        assert_eq!(parsed.chapters[0].title.as_deref(), Some("Opening"));
+        assert_eq!(parsed.chapters[0].end_secs, 90.0);
+        assert_eq!(parsed.chapters[1].title.as_deref(), Some("End Credits"));
         let video = parsed.video.expect("video stream");
         assert_eq!(video.index, 1);
         assert_eq!(video.bit_depth, 10);

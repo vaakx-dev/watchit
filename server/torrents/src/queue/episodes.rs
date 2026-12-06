@@ -69,6 +69,7 @@ mod tests {
             error: None,
             picks: Vec::new(),
             notify_when_ready: false,
+            pinned: false,
             download_dir: PathBuf::from("D:\\Media\\Torrents"),
         };
         let files = vec![

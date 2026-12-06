@@ -2,17 +2,30 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use tokio_util::io::ReaderStream;
 use watchit_core::{AppError, AppResult, JsonBody, Viewer};
 
 use crate::api::{CreateSession, PlaybackSession};
 use crate::hls::{INIT_NAME, open_media, segment_index};
+use crate::opensubtitles::RemoteSubtitlesResponse;
+use crate::segments::SkipSegmentsResponse;
 use crate::service::Playback;
+
+#[derive(Deserialize)]
+struct SegmentsQuery {
+    session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ExternalSubtitleFetchQuery {
+    url: String,
+}
 
 pub fn router(playback: Arc<Playback>) -> Router {
     Router::new()
@@ -22,6 +35,9 @@ pub fn router(playback: Arc<Playback>) -> Router {
         .route(&format!("/api/playback/sessions/{{id}}/hls/{INIT_NAME}"), get(init))
         .route("/api/playback/sessions/{id}/hls/{segment}", get(segment))
         .route("/api/playback/sessions/{id}/subtitles/{track}", get(subtitle))
+        .route("/api/playback/segments/{title_id}", get(segments))
+        .route("/api/playback/subtitles/external/fetch", get(fetch_external_subtitle))
+        .route("/api/playback/subtitles/external/{title_id}", get(list_external_subtitles))
         .with_state(playback)
 }
 
@@ -66,6 +82,36 @@ async fn subtitle(State(playback): State<Arc<Playback>>, UrlPath((id, track)): U
     let stream = numbered(&track, ".vtt")?;
     let path = playback.subtitle(&id, stream).await?;
     file_response(&path, "text/vtt; charset=utf-8").await
+}
+
+async fn segments(
+    State(playback): State<Arc<Playback>>,
+    UrlPath(title_id): UrlPath<String>,
+    Query(query): Query<SegmentsQuery>,
+) -> AppResult<Json<SkipSegmentsResponse>> {
+    playback.segments(&title_id, query.session_id.as_deref()).await.map(Json)
+}
+
+async fn list_external_subtitles(
+    State(playback): State<Arc<Playback>>,
+    UrlPath(title_id): UrlPath<String>,
+) -> AppResult<Json<RemoteSubtitlesResponse>> {
+    playback.external_subtitles_list(&title_id).await.map(Json)
+}
+
+async fn fetch_external_subtitle(
+    State(playback): State<Arc<Playback>>,
+    Query(query): Query<ExternalSubtitleFetchQuery>,
+) -> AppResult<Response> {
+    let body = playback.fetch_external_subtitle(&query.url).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/vtt; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, max-age=1800"),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 fn numbered(name: &str, extension: &str) -> AppResult<u32> {

@@ -91,6 +91,7 @@ impl Transfers {
                         download_dir: self.settings().torrents_folder(),
                         picks: vec![pick],
                         notify_when_ready,
+                        pinned: false,
                     };
                     let mut entry = Entry::new(record, Vec::new());
                     entry.queue_rank = queue::next_rank(&entries);

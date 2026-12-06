@@ -77,13 +77,26 @@ impl Transfers {
     }
 
     pub async fn evict(&self, info_hash: &str, watched_ids: &HashSet<String>) -> AppResult<bool> {
-        let protected = self.prebuffers.contains_hash(info_hash);
         let auto_remove_watched = self.settings().auto_remove_watched;
+        self.evict_with_watched_policy(info_hash, auto_remove_watched, watched_ids).await
+    }
+
+    pub async fn evict_for_clean(&self, info_hash: &str, watched_ids: &HashSet<String>) -> AppResult<bool> {
+        self.evict_with_watched_policy(info_hash, true, watched_ids).await
+    }
+
+    async fn evict_with_watched_policy(
+        &self,
+        info_hash: &str,
+        allow_watched_downloads: bool,
+        watched_ids: &HashSet<String>,
+    ) -> AppResult<bool> {
+        let protected = self.prebuffers.contains_hash(info_hash);
         let entry = {
             let mut entries = self.entries();
             if !entries
                 .get(info_hash)
-                .is_some_and(|entry| is_evictable(entry, protected, auto_remove_watched, watched_ids))
+                .is_some_and(|entry| is_evictable(entry, protected, allow_watched_downloads, watched_ids))
             {
                 return Ok(false);
             }

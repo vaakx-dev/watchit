@@ -14,7 +14,9 @@ use crate::external::{self, ExternalSubtitle};
 use crate::ffmpeg::{Encoders, Tools, detect};
 use crate::hls::{Job, Recipe, segment_at, vod_playlist};
 use crate::keyframes::keyframes;
+use crate::opensubtitles::{OpenSubtitles, RemoteSubtitlesResponse};
 use crate::probe::{Media, probe};
+use crate::segments::{SkipSegments, SkipSegmentsResponse};
 use crate::session::{Session, SessionParts};
 use crate::source::{SourceInput, SourceRef, SourceResolver};
 use crate::subtitles::Subtitles;
@@ -47,6 +49,8 @@ pub struct Playback {
     keyframes: BoundedCache<SourceRef, Option<Vec<f64>>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     subtitles: Subtitles,
+    segments: SkipSegments,
+    opensubtitles: OpenSubtitles,
     sweep_count: AtomicU32,
 }
 
@@ -61,14 +65,17 @@ impl Playback {
         std::fs::create_dir_all(&sessions_dir)?;
         let subtitles = Subtitles::new(tools.clone(), work_dir.join("subtitles"));
         subtitles.cleanup_startup();
+        let http = reqwest::Client::new();
         let playback = Arc::new(Self {
             subtitles,
+            segments: SkipSegments::new(http.clone()),
+            opensubtitles: OpenSubtitles::new(),
             tools,
             background: context.background.clone(),
             sessions_dir,
             sources,
             tokens: context.tokens.clone(),
-            http: reqwest::Client::new(),
+            http,
             encoders: Arc::new(OnceCell::new()),
             media: BoundedCache::new(MEDIA_CACHE_CAPACITY),
             keyframes: BoundedCache::new(KEYFRAME_CACHE_CAPACITY),
@@ -129,6 +136,7 @@ impl Playback {
         let converts_subtitles = request.client.player == Player::Browser;
         let parts = SessionParts {
             id: id.clone(),
+            title_id: request.title_id,
             owner: viewer.profile,
             source,
             input,
@@ -231,6 +239,34 @@ impl Playback {
             return Err(not_found());
         }
         self.subtitles.webvtt(&session.source, &session.input, stream).await
+    }
+
+    pub async fn segments(&self, title_id: &str, session_id: Option<&str>) -> AppResult<SkipSegmentsResponse> {
+        let media = {
+            let sessions = self.lock_sessions();
+            session_id
+                .and_then(|id| sessions.get(id))
+                .or_else(|| {
+                    sessions
+                        .values()
+                        .filter(|session| session.title_id == title_id)
+                        .min_by_key(|session| session.idle_for())
+                })
+                .map(|session| session.media.clone())
+        };
+        let (chapters, duration) = match media.as_deref() {
+            Some(media) => (media.chapters.as_slice(), media.duration),
+            None => (&[][..], None),
+        };
+        self.segments.for_title(title_id, chapters, duration).await
+    }
+
+    pub async fn external_subtitles_list(&self, title_id: &str) -> AppResult<RemoteSubtitlesResponse> {
+        self.opensubtitles.list(title_id).await
+    }
+
+    pub async fn fetch_external_subtitle(&self, url: &str) -> AppResult<String> {
+        self.opensubtitles.fetch_webvtt(url).await
     }
 
     async fn shutdown(&self) {

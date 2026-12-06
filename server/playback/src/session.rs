@@ -10,9 +10,11 @@ use crate::urls::{session_prefix, tokenized};
 
 pub struct Session {
     pub id: String,
+    pub title_id: String,
     pub owner: i64,
     pub source: SourceRef,
     pub input: SourceInput,
+    pub media: Arc<Media>,
     pub token: String,
     pub external: Vec<ExternalSubtitle>,
     pub response: PlaybackSession,
@@ -22,6 +24,7 @@ pub struct Session {
 
 pub struct SessionParts {
     pub id: String,
+    pub title_id: String,
     pub owner: i64,
     pub source: SourceRef,
     pub input: SourceInput,
@@ -39,9 +42,11 @@ impl Session {
         let response = describe(&parts);
         let SessionParts {
             id,
+            title_id,
             owner,
             source,
             input,
+            media,
             job,
             token,
             external,
@@ -49,9 +54,11 @@ impl Session {
         } = parts;
         Self {
             id,
+            title_id,
             owner,
             source,
             input,
+            media,
             token,
             external,
             response,

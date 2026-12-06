@@ -44,6 +44,7 @@ pub struct Record {
     pub error: Option<String>,
     pub picks: Vec<Pick>,
     pub notify_when_ready: bool,
+    pub pinned: bool,
     pub download_dir: PathBuf,
 }
 

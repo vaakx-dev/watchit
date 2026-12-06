@@ -7,6 +7,11 @@ use crate::pin::types::Pin;
 use crate::profile::ProfilePatch;
 use crate::profile::store as profile;
 use crate::session::store as session;
+use crate::show_prefs::store as show_prefs;
+use crate::show_prefs::types::{
+    DEFAULT_PLAYBACK_RATE, MAX_PLAYBACK_RATE, MAX_SUBTITLE_OFFSET_MS, MIN_PLAYBACK_RATE, MIN_SUBTITLE_OFFSET_MS,
+    ShowPreferencesPatch,
+};
 
 struct Rng(u64);
 
@@ -23,7 +28,7 @@ impl Rng {
 
 fn memory_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
-    let tables = [profile::TABLE, pin::TABLES, session::TABLE, avatar::TABLE].concat();
+    let tables = [profile::TABLE, pin::TABLES, session::TABLE, avatar::TABLE, show_prefs::TABLE].concat();
     conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
     conn.execute_batch(&tables).unwrap();
     conn
@@ -218,4 +223,148 @@ fn avatar_version_tracks_updates_and_deletes_without_loading_blob() {
 
     avatar::store::delete(&conn, alice.id).unwrap();
     assert_eq!(avatar::store::version(&conn, alice.id).unwrap(), None);
+}
+
+#[test]
+fn show_prefs_upsert_partial_patch_and_clear_fields() {
+    let mut conn = memory_db();
+    let alice = profile::create(&mut conn, "Alice").unwrap();
+
+    let defaults = show_prefs::get(&conn, alice.id, "tt0944947").unwrap();
+    assert_eq!(defaults.series_id, "tt0944947");
+    assert_eq!(defaults.audio_lang, None);
+    assert_eq!(defaults.subtitle_lang, None);
+    assert_eq!(defaults.subtitle_offset_ms, 0);
+    assert_eq!(defaults.playback_rate, DEFAULT_PLAYBACK_RATE);
+    assert_eq!(defaults.preferred_group, None);
+    assert_eq!(defaults.updated_at, 0);
+
+    let created = show_prefs::update(
+        &mut conn,
+        alice.id,
+        "tt0944947:1:1",
+        &ShowPreferencesPatch {
+            audio_lang: Some(Some("jpn".into())),
+            subtitle_lang: Some(Some("eng".into())),
+            subtitle_offset_ms: Some(-250),
+            playback_rate: Some(1.25),
+            preferred_group: Some(Some("SubsPlease".into())),
+        },
+    )
+    .unwrap();
+    assert_eq!(created.series_id, "tt0944947");
+    assert_eq!(created.audio_lang.as_deref(), Some("jpn"));
+    assert_eq!(created.subtitle_lang.as_deref(), Some("eng"));
+    assert_eq!(created.subtitle_offset_ms, -250);
+    assert_eq!(created.playback_rate, 1.25);
+    assert_eq!(created.preferred_group.as_deref(), Some("SubsPlease"));
+    assert!(created.updated_at > 0);
+
+    let partial = ShowPreferencesPatch {
+        subtitle_lang: Some(None),
+        playback_rate: Some(1.5),
+        ..ShowPreferencesPatch::default()
+    };
+    let updated = show_prefs::update(&mut conn, alice.id, "tt0944947", &partial).unwrap();
+    assert_eq!(updated.audio_lang.as_deref(), Some("jpn"));
+    assert_eq!(updated.subtitle_lang, None);
+    assert_eq!(updated.subtitle_offset_ms, -250);
+    assert_eq!(updated.playback_rate, 1.5);
+    assert_eq!(updated.preferred_group.as_deref(), Some("SubsPlease"));
+
+    let reloaded = show_prefs::get(&conn, alice.id, "tt0944947:2:5").unwrap();
+    assert_eq!(reloaded, updated);
+}
+
+#[test]
+fn show_prefs_clamp_bounds_and_reject_invalid_inputs() {
+    let mut conn = memory_db();
+    let alice = profile::create(&mut conn, "Alice").unwrap();
+
+    let high = show_prefs::update(
+        &mut conn,
+        alice.id,
+        "tt100",
+        &ShowPreferencesPatch {
+            subtitle_offset_ms: Some(99_999),
+            playback_rate: Some(9.0),
+            ..ShowPreferencesPatch::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(high.subtitle_offset_ms, MAX_SUBTITLE_OFFSET_MS);
+    assert_eq!(high.playback_rate, MAX_PLAYBACK_RATE);
+
+    let low = show_prefs::update(
+        &mut conn,
+        alice.id,
+        "tt100",
+        &ShowPreferencesPatch {
+            subtitle_offset_ms: Some(-99_999),
+            playback_rate: Some(0.1),
+            ..ShowPreferencesPatch::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(low.subtitle_offset_ms, MIN_SUBTITLE_OFFSET_MS);
+    assert_eq!(low.playback_rate, MIN_PLAYBACK_RATE);
+
+    let nan = show_prefs::update(
+        &mut conn,
+        alice.id,
+        "tt100",
+        &ShowPreferencesPatch {
+            playback_rate: Some(f32::NAN),
+            ..ShowPreferencesPatch::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(nan.status, StatusCode::BAD_REQUEST);
+
+    let empty_series = show_prefs::get(&conn, alice.id, "   ").unwrap_err();
+    assert_eq!(empty_series.status, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn show_prefs_are_isolated_per_profile_and_cascade_on_delete() {
+    let mut conn = memory_db();
+    let alice = profile::create(&mut conn, "Alice").unwrap();
+    let bob = profile::create(&mut conn, "Bob").unwrap();
+
+    show_prefs::update(
+        &mut conn,
+        alice.id,
+        "tt500",
+        &ShowPreferencesPatch {
+            audio_lang: Some(Some("jpn".into())),
+            subtitle_offset_ms: Some(300),
+            ..ShowPreferencesPatch::default()
+        },
+    )
+    .unwrap();
+    show_prefs::update(
+        &mut conn,
+        bob.id,
+        "tt500",
+        &ShowPreferencesPatch {
+            audio_lang: Some(Some("eng".into())),
+            subtitle_offset_ms: Some(-150),
+            ..ShowPreferencesPatch::default()
+        },
+    )
+    .unwrap();
+
+    let alice_prefs = show_prefs::get(&conn, alice.id, "tt500").unwrap();
+    let bob_prefs = show_prefs::get(&conn, bob.id, "tt500").unwrap();
+    assert_eq!(alice_prefs.audio_lang.as_deref(), Some("jpn"));
+    assert_eq!(alice_prefs.subtitle_offset_ms, 300);
+    assert_eq!(bob_prefs.audio_lang.as_deref(), Some("eng"));
+    assert_eq!(bob_prefs.subtitle_offset_ms, -150);
+
+    profile::delete(&mut conn, bob.id, "Bob").unwrap();
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM show_preferences", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(remaining, 1);
+    assert_eq!(show_prefs::get(&conn, alice.id, "tt500").unwrap().audio_lang.as_deref(), Some("jpn"));
 }

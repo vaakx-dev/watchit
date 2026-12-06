@@ -15,6 +15,7 @@ use super::control::Change;
 use super::model::{Kind, Transfer};
 use super::prebuffer::PrebufferStatus;
 use super::record::{Choice, Pick};
+use super::storage::{PinStatus, StorageCleanResult, StorageSummary};
 use super::{SeasonRequest, TransferEvent};
 use crate::bandwidth::SpeedStatus;
 use crate::locations::Disk;
@@ -183,6 +184,26 @@ pub async fn clear_prebuffers(State(torrents): State<Torrents>) -> AppResult<Sta
     let transfers = torrents.transfers().await?;
     transfers.clear_prebuffers().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn pin(State(torrents): State<Torrents>, Path(hash): Path<String>) -> AppResult<Json<PinStatus>> {
+    let transfers = torrents.transfers().await?;
+    transfers.set_pinned(&hash, true).await.map(Json)
+}
+
+pub async fn unpin(State(torrents): State<Torrents>, Path(hash): Path<String>) -> AppResult<Json<PinStatus>> {
+    let transfers = torrents.transfers().await?;
+    transfers.set_pinned(&hash, false).await.map(Json)
+}
+
+pub async fn storage(State(torrents): State<Torrents>) -> AppResult<Json<StorageSummary>> {
+    let transfers = torrents.transfers().await?;
+    Ok(Json(transfers.storage_summary().await))
+}
+
+pub async fn clean_storage(State(torrents): State<Torrents>) -> AppResult<Json<StorageCleanResult>> {
+    let transfers = torrents.transfers().await?;
+    transfers.clean_storage().await.map(Json)
 }
 
 fn sse_event(event: TransferEvent) -> Option<Event> {
