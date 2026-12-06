@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 
 const HIDE_AFTER_MS = 3000;
 
@@ -6,6 +6,7 @@ export function use_idle(locked: boolean) {
   const [awake, set_awake] = useState(true);
   const [hovering, set_hovering] = useState(false);
   const timer = useRef(0);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
 
   const wake = useCallback(() => {
     set_awake(true);
@@ -18,10 +19,17 @@ export function use_idle(locked: boolean) {
     set_awake(false);
   }, []);
 
+  const move = useCallback((event: PointerEvent) => {
+    const previous = pointer.current;
+    if (previous && event.screenX === previous.x && event.screenY === previous.y) return;
+    pointer.current = { x: event.screenX, y: event.screenY };
+    wake();
+  }, [wake]);
+
   useEffect(() => {
     wake();
     return () => window.clearTimeout(timer.current);
   }, [wake]);
 
-  return { shown: awake || locked || hovering, wake, sleep, hover: set_hovering };
+  return { shown: awake || locked || hovering, wake, sleep, move, hover: set_hovering };
 }

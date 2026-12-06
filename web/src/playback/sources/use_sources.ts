@@ -4,59 +4,88 @@ import { error_message, send } from '../../catalog/client';
 import { TITLE_ID } from '../../catalog/identity';
 import type { Title } from '../../catalog/types';
 import type { PlaybackPreference } from '../../library/types';
-import { local_files_url, search_url } from '../../torrents/api';
+import { delete_transfer, local_files_url, search_url } from '../../torrents/api';
+import { current_transfers, remove_transfer } from '../../torrents/transfer_store';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
-import { PROVIDERS, pick_provider } from '../providers';
-import { preference, source_key, TORRENT_PREFERENCE, type PlaySource } from './types';
+import { PROVIDERS } from '../providers';
+import { local_sources, select_source, torrent_sources, type EmbedSource } from './selection';
+import { preference, source_key, type PlaySource } from './types';
 
 const NO_RESULTS: TorrentResult[] = [];
 
-type Embed = Extract<PlaySource, { kind: 'embed' }>;
+type SourceState = {
+  title_id: string;
+  chosen: string | null;
+  save_error: string | null;
+  stalled: string[];
+  switched_from: PlaySource | null;
+};
 
-function local_sources(files: readonly LocalFile[]): PlaySource[] {
-  return [...files].sort((a, b) => b.progress - a.progress).map(file => ({ kind: 'local', file }));
-}
-
-function pick_embed(embeds: readonly Embed[], remembered: string | null) {
-  const provider = pick_provider(embeds.map(embed => embed.provider), remembered);
-  return embeds.find(embed => embed.provider === provider);
+function empty_state(title_id: string): SourceState {
+  return { title_id, chosen: null, save_error: null, stalled: [], switched_from: null };
 }
 
 function failure(...resources: ({ status: string } & { error?: string })[]) {
   return resources.find(resource => resource.status === 'error')?.error ?? null;
 }
 
+export function cleanup_stalled_stream(source: PlaySource, transfers: readonly { id: string; info_hash: string; kind: string }[],
+  remove: (id: string) => void = id => { remove_transfer(id); void delete_transfer(id, true).catch(() => undefined); }) {
+  if (source.kind !== 'torrent') return false;
+  const transfer = transfers.find(item => item.info_hash === source.result.info_hash && item.kind === 'stream');
+  if (!transfer) return false;
+  remove(transfer.id);
+  return true;
+}
+
 export function use_sources(title: Title, remembered: string | null) {
   const searchable = TITLE_ID.test(title.id);
   const files = use_resource<{ files: LocalFile[] }>(searchable ? local_files_url(title.id) : null, { cache: false });
   const search = use_resource<{ results: TorrentResult[] }>(searchable ? search_url(title.id) : null, { cache: false });
-  const [chosen, set_chosen] = useState<string | null>(null);
-  const [save_error, set_save_error] = useState<string | null>(null);
-  const [stalled, set_stalled] = useState<string[]>([]);
-  const [switched_from, set_switched_from] = useState<PlaySource | null>(null);
+  const [raw_state, set_state] = useState<SourceState>(() => empty_state(title.id));
+  const state = raw_state.title_id === title.id ? raw_state : empty_state(title.id);
 
-  const local = files.resource.status === 'ready' ? local_sources(files.resource.data.files) : [];
+  const local = useMemo(
+    () => (files.resource.status === 'ready' ? local_sources(files.resource.data.files) : []),
+    [files.resource],
+  );
   const results = search.resource.status === 'ready' ? search.resource.data.results : NO_RESULTS;
-  const torrents = useMemo(() => results.map((result): PlaySource => ({ kind: 'torrent', result })), [results]);
-  const live_torrents = torrents.filter(source => !stalled.includes(source_key(source)));
-  const embeds: Embed[] = PROVIDERS.filter(provider => provider.url(title)).map(provider => ({ kind: 'embed', provider }));
-  const searching = searchable && [files.resource, search.resource].some(resource => resource.status === 'loading');
-  const wanted_embed = remembered === TORRENT_PREFERENCE ? undefined : embeds.find(embed => embed.provider.id === remembered);
-  const automatic = wanted_embed ?? (searching ? undefined : local[0] ?? live_torrents[0] ?? pick_embed(embeds, null));
-  const selected = [...local, ...torrents, ...embeds].find(source => source_key(source) === chosen) ?? automatic;
+  const torrents = useMemo(() => torrent_sources(results), [results]);
+  const embeds: EmbedSource[] = useMemo(
+    () => PROVIDERS.filter(provider => provider.url(title)).map(provider => ({ kind: 'embed', provider })),
+    [title],
+  );
+  const files_loading = searchable && files.resource.status === 'loading';
+  const search_loading = searchable && search.resource.status === 'loading';
+  const { selected, automatic_pick } = select_source({
+    local,
+    torrents,
+    embeds,
+    stalled: state.stalled,
+    remembered,
+    chosen: state.chosen,
+    files_loading,
+    search_loading,
+  });
 
-  const automatic_pick = chosen === null && selected?.kind === 'torrent';
+  function update_state(updater: (current: SourceState) => SourceState) {
+    set_state(current => updater(current.title_id === title.id ? current : empty_state(title.id)));
+  }
 
   function skip_stalled(source: PlaySource) {
-    set_stalled(current => [...current, source_key(source)]);
-    set_switched_from(source);
+    const key = source_key(source);
+    cleanup_stalled_stream(source, current_transfers());
+    update_state(current => ({
+      ...current,
+      stalled: current.stalled.includes(key) ? current.stalled : [...current.stalled, key],
+      switched_from: source,
+    }));
   }
 
   function choose(source: PlaySource) {
-    set_chosen(source_key(source));
-    set_save_error(null);
+    update_state(current => ({ ...current, chosen: source_key(source), save_error: null }));
     send<PlaybackPreference>(`/api/library/${encodeURIComponent(title.id)}/playback`, 'PATCH', { source: preference(source) })
-      .catch((cause: unknown) => set_save_error(error_message(cause)));
+      .catch((cause: unknown) => update_state(current => ({ ...current, save_error: error_message(cause) })));
   }
 
   return {
@@ -66,11 +95,11 @@ export function use_sources(title: Title, remembered: string | null) {
     embeds,
     selected,
     automatic_pick,
-    switched_from,
-    searching,
+    switched_from: state.switched_from,
+    searching: search_loading || (files_loading && local.length === 0),
     skip_stalled,
     search_error: failure(search.resource),
-    save_error,
+    save_error: state.save_error,
     choose,
     retry: search.retry,
   };

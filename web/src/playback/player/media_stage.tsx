@@ -4,6 +4,7 @@ import type { EpisodeEntry, Title } from '../../catalog/types';
 import type { Library } from '../../library/use_library';
 import { framed } from '../../title_bar/frame';
 import { WindowControls } from '../../title_bar/window_controls';
+import { use_next_preload } from '../binge/use_next_preload';
 import { desktop } from '../engine/mpv_bridge';
 import { use_engine } from '../engine/use_engine';
 import type { Panel } from '../panels/panel';
@@ -65,6 +66,13 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const error = source_error ?? playback.error ?? state.error;
   const captioned = framed && !fullscreen.active;
   const go_next = () => { if (next) window.location.hash = `#/watch/${next.id}`; };
+  const preload = use_next_preload({
+    next_id: next?.id ?? null,
+    time: state.time,
+    duration,
+    ready: session !== null && !state.waiting,
+    paused: state.paused,
+  });
 
   use_transparent_window(engine?.kind === 'mpv');
   use_stall_fallback(on_stall !== null && session === null, transfer, () => on_stall?.());
@@ -103,11 +111,11 @@ export function MediaStage({ title, source, start, position, next, library, pane
   });
 
   return <div className="stage" data-idle={!idle.shown || undefined} data-desktop={desktop || undefined}
-    onPointerMove={idle.wake} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), 100))}>
+    onPointerMove={idle.move} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), 100))}>
     {!desktop && <video ref={video} className="stage-video" playsInline aria-label={`${title.title} video`} />}
     <div className="stage-surface" {...clicks} onPointerDown={() => set_menu(null)} />
     <StageStatus message={error ? null : stage_message({ has_file: file !== null, session, state })} error={error} transfer={transfer}
-      switched={switched_from && `Switched to ${source_label(source)} · the ${source_label(switched_from)} source found no peers`}
+      switched={switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`}
       starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)} on_sources={() => on_panel('sources')} />
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
     <div className="player-overlay" data-shown={idle.shown || undefined}>
@@ -119,11 +127,12 @@ export function MediaStage({ title, source, start, position, next, library, pane
       {captioned && <WindowControls active={idle.shown} />}
       <div className="player-bottom" onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
         <ControlBar state={state} duration={duration} audio={audio} subtitles={subtitles} source_label={source_label(source)} menu={menu} panel={panel}
-          has_episodes={has_episodes} next_label={next ? `Next episode, ${episode_code(next)}` : null} fullscreen={fullscreen} on_menu={set_menu} on_panel={on_panel}
+          has_episodes={has_episodes} next_label={next ? `Next episode, ${episode_code(next)}${preload.ready_for_instant_play ? ' · Ready for instant play' : ''}` : null}
+          next_ready={preload.ready_for_instant_play} fullscreen={fullscreen} on_menu={set_menu} on_panel={on_panel}
           on_toggle_play={toggle_play} on_toggle_subtitles={toggle_subtitles} on_next={go_next} on_seek={seek} on_drag={set_dragging}
           on_volume={volume => engine?.set_volume(volume)} on_mute={muted => engine?.set_muted(muted)} />
       </div>
     </div>
-    {ending && <EndingCard title={title} next={next} library={library} on_dismiss={() => set_dismissed(true)} />}
+    {ending && <EndingCard title={title} next={next} ended={state.ended} preload={preload} library={library} on_next={go_next} on_dismiss={() => set_dismissed(true)} />}
   </div>;
 }

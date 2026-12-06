@@ -18,6 +18,7 @@ type Props = {
   panel: Panel | null;
   has_episodes: boolean;
   next_label: string | null;
+  next_ready: boolean;
   fullscreen: { active: boolean; toggle: () => void };
   on_menu: (menu: SettingsMenuPage | null) => void;
   on_panel: (panel: Panel | null) => void;
@@ -42,7 +43,10 @@ export function ControlBar(props: Props) {
           <PlayerButton label={state.paused ? 'Play' : state.waiting ? 'Loading' : 'Pause'} shortcut="k" on_click={props.on_toggle_play}>
             {state.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
           </PlayerButton>
-          {props.next_label && <PlayerButton label={props.next_label} shortcut="SHIFT+n" on_click={props.on_next}><SkipForward fill="currentColor" /></PlayerButton>}
+          {props.next_label && <PlayerButton label={props.next_label} shortcut="SHIFT+n" on_click={props.on_next}>
+            <SkipForward fill="currentColor" />
+            {props.next_ready && <span className="next-ready-dot" aria-hidden="true" />}
+          </PlayerButton>}
         </div>
         <Volume volume={state.volume} muted={state.muted} on_volume={props.on_volume} on_mute={props.on_mute} />
         <TimeDisplay time={state.time} duration={props.duration} />

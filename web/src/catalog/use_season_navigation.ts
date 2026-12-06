@@ -3,13 +3,14 @@ import { awaiting_items, use_episode_navigation } from './api';
 import type { EpisodeNavigation } from './types';
 
 export function use_season_navigation(anchor_id: string | null) {
-  const [selection, set_selection] = useState<{ season: number; page: number }>();
+  const [selection, set_selection] = useState<{ anchor: string | null; season: number; page: number }>();
   const [shown, set_shown] = useState<EpisodeNavigation>();
-  const { resource, retry } = use_episode_navigation(anchor_id, selection);
+  const active_selection = selection?.anchor === anchor_id ? { season: selection.season, page: selection.page } : undefined;
+  const { resource, retry } = use_episode_navigation(anchor_id, active_selection);
   const loaded = resource.status === 'ready' ? resource.data : undefined;
   if (loaded && loaded !== shown) set_shown(loaded);
   const navigation = loaded ?? shown;
-  const season = selection?.season ?? navigation?.season ?? 1;
+  const season = active_selection?.season ?? navigation?.season ?? 1;
   const failure = resource.status === 'error' ? resource.error
     : loaded && !loaded.items.length ? loaded.imports?.error ?? null : null;
 
@@ -19,8 +20,8 @@ export function use_season_navigation(anchor_id: string | null) {
     loading: awaiting_items(resource),
     failure,
     retry,
-    select_season: (value: number) => set_selection({ season: value, page: 1 }),
-    select_page: (page: number) => set_selection({ season, page }),
+    select_season: (value: number) => set_selection({ anchor: anchor_id, season: value, page: 1 }),
+    select_page: (page: number) => set_selection({ anchor: anchor_id, season, page }),
   };
 }
 

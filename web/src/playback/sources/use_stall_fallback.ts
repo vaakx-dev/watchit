@@ -1,19 +1,31 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Transfer } from '../../torrents/types';
 
-const STALL_SECONDS = 30;
+export const STALL_SECONDS = 30;
+export const MIN_STREAM_BPS = 64 * 1024;
 
-function stuck(transfer: Transfer | null) {
+export function is_stalled(transfer: Transfer | null): boolean {
   if (!transfer) return true;
-  return transfer.state === 'metadata' || (transfer.peers === 0 && transfer.downloaded_bytes === 0);
+  if (transfer.state === 'completed' || transfer.state === 'seeding' || transfer.readiness.state === 'ready') return false;
+  if (transfer.state === 'error' || transfer.state === 'metadata' || transfer.state === 'paused') return true;
+  if (transfer.peers === 0 && transfer.downloaded_bytes === 0) return true;
+  return transfer.download_bps < MIN_STREAM_BPS;
+}
+
+export function stall_delay_ms(transfer: Transfer | null): number | null {
+  if (!is_stalled(transfer)) return null;
+  if (transfer?.state === 'error') return 0;
+  return STALL_SECONDS * 1000;
 }
 
 export function use_stall_fallback(active: boolean, transfer: Transfer | null, on_stall: () => void) {
-  const stalled = active && stuck(transfer);
+  const callback = useRef(on_stall);
+  callback.current = on_stall;
+  const delay_ms = active ? stall_delay_ms(transfer) : null;
 
   useEffect(() => {
-    if (!stalled) return;
-    const timer = window.setTimeout(on_stall, STALL_SECONDS * 1000);
+    if (delay_ms === null) return;
+    const timer = window.setTimeout(() => callback.current(), delay_ms);
     return () => window.clearTimeout(timer);
-  }, [stalled]);
+  }, [delay_ms]);
 }

@@ -3,6 +3,7 @@ import { Loading, SectionFrame } from '../controls/section_frame';
 import { SettingGroup } from '../controls/setting_group';
 import { SettingRow } from '../controls/setting_row';
 import { Stepper } from '../controls/stepper';
+import { Switch } from '../controls/switch';
 import { use_torrent_settings } from '../torrents/use_torrent_settings';
 import { FolderSetting } from './folder_setting';
 
@@ -20,6 +21,11 @@ export function DownloadsSection() {
       <SettingGroup>
         <FolderSetting folder={settings.download_dir} on_save={download_dir => save({ download_dir })} />
         <NumberInput spec={BUDGET} value={settings.disk_budget_bytes} on_save={disk_budget_bytes => save({ disk_budget_bytes })} />
+        <SettingRow id="auto-remove-watched" label="Auto-remove watched episodes"
+          hint="Removes completed TV episode downloads shortly after you finish them. Movies and active season packs are kept.">
+          <Switch id="auto-remove-watched" label="Auto-remove watched episodes" checked={settings.auto_remove_watched}
+            on_change={auto_remove_watched => save({ auto_remove_watched })} />
+        </SettingRow>
       </SettingGroup>
       <SettingGroup title="Queue">
         <SettingRow label="Downloads at once" hint="The rest wait their turn in the queue.">

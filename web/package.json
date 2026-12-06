@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
+    "build": "tsrs --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "typecheck": "tsc -b",
+    "typecheck": "tsrs --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
@@ -24,7 +24,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
-    "typescript": "^7.0.2",
+    "tsrs": "^7.1.0-rc.1",
     "vite": "^8.3.0",
     "vitest": "^4.1.11"
   }

@@ -89,6 +89,10 @@ function subscribe(listener: () => void) {
   };
 }
 
+export function current_transfers(): readonly Transfer[] {
+  return snapshot.transfers;
+}
+
 export function use_transfers() {
   return useSyncExternalStore(subscribe, () => snapshot);
 }

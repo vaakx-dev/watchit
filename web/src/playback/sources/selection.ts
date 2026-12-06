@@ -1,0 +1,55 @@
+import type { LocalFile, TorrentResult } from '../../torrents/types';
+import { pick_provider } from '../providers';
+import { source_key, TORRENT_PREFERENCE, type PlaySource } from './types';
+
+export type EmbedSource = Extract<PlaySource, { kind: 'embed' }>;
+
+export interface SourceSelectionInput {
+  local: readonly PlaySource[];
+  torrents: readonly PlaySource[];
+  embeds: readonly EmbedSource[];
+  stalled: readonly string[];
+  remembered: string | null;
+  chosen: string | null;
+  files_loading: boolean;
+  search_loading: boolean;
+}
+
+export interface SourceSelection {
+  selected: PlaySource | undefined;
+  automatic_pick: boolean;
+}
+
+export function local_sources(files: readonly LocalFile[]): PlaySource[] {
+  return [...files].sort((a, b) => b.progress - a.progress).map(file => ({ kind: 'local', file }));
+}
+
+export function torrent_sources(results: readonly TorrentResult[]): PlaySource[] {
+  return results.map(result => ({ kind: 'torrent', result }));
+}
+
+function pick_embed(embeds: readonly EmbedSource[], remembered: string | null) {
+  const provider = pick_provider(embeds.map(embed => embed.provider), remembered);
+  return embeds.find(embed => embed.provider === provider);
+}
+
+export function select_source(input: SourceSelectionInput): SourceSelection {
+  const { local, torrents, embeds, stalled, remembered, chosen, files_loading, search_loading } = input;
+  const all = [...local, ...torrents, ...embeds];
+  const explicit = chosen !== null ? all.find(source => source_key(source) === chosen) : undefined;
+  if (explicit) return { selected: explicit, automatic_pick: false };
+
+  const wanted_embed = remembered === TORRENT_PREFERENCE
+    ? undefined
+    : embeds.find(embed => embed.provider.id === remembered);
+  if (wanted_embed) return { selected: wanted_embed, automatic_pick: false };
+
+  if (local[0]) return { selected: local[0], automatic_pick: false };
+
+  if (files_loading || search_loading) return { selected: undefined, automatic_pick: false };
+
+  const live_torrent = torrents.find(source => !stalled.includes(source_key(source)));
+  if (live_torrent) return { selected: live_torrent, automatic_pick: true };
+
+  return { selected: pick_embed(embeds, null), automatic_pick: false };
+}

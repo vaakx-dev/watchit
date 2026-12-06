@@ -1,30 +1,39 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { scroll_to_top } from './navigation/scroll';
 import { use_history_shortcuts } from './navigation/use_history_shortcuts';
 import { framed } from './title_bar/frame';
-import { DiscoverPage } from './discover/discover_page';
-import { SearchPage } from './search/search_page';
-import { TitlePage, TitleSkeleton } from './catalog/title/title_page';
+import { TitleSkeleton } from './catalog/title/title_skeleton';
 import { Home } from './catalog/pages/home';
 import { CatalogStatus } from './catalog/components/status';
 import { use_title } from './catalog/api';
+import type { TitleResult } from './catalog/types';
 import { ReadyNotifications } from './downloads/notify/ready_notifications';
-import { DownloadsPage } from './downloads/downloads_page';
-import { MyShows } from './library/my_shows/my_shows';
-import { QuickRatePage } from './library/rankings/rate/quick_rate_page';
-import { RankingsPage } from './library/rankings/rankings_page';
 import { use_library } from './library/use_library';
 import { use_library_refresh } from './library/use_library_refresh';
 import { use_route } from './navigation/route';
-import { WatchPage } from './playback/watch_page';
 import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
-import { SettingsPage } from './settings/settings_page';
 import { Header } from './shell/header';
 import { TabBar } from './shell/tab_bar';
 import { EmptyState } from './ui/empty_state';
 
+const DiscoverPage = lazy(() => import('./discover/discover_page').then(module => ({ default: module.DiscoverPage })));
+const SearchPage = lazy(() => import('./search/search_page').then(module => ({ default: module.SearchPage })));
+const TitlePage = lazy(() => import('./catalog/title/title_page').then(module => ({ default: module.TitlePage })));
+const DownloadsPage = lazy(() => import('./downloads/downloads_page').then(module => ({ default: module.DownloadsPage })));
+const MyShows = lazy(() => import('./library/my_shows/my_shows').then(module => ({ default: module.MyShows })));
+const QuickRatePage = lazy(() => import('./library/rankings/rate/quick_rate_page').then(module => ({ default: module.QuickRatePage })));
+const RankingsPage = lazy(() => import('./library/rankings/rankings_page').then(module => ({ default: module.RankingsPage })));
+const WatchPage = lazy(() => import('./playback/watch_page').then(module => ({ default: module.WatchPage })));
+const SettingsPage = lazy(() => import('./settings/settings_page').then(module => ({ default: module.SettingsPage })));
+
 type Props = { profile: Profile; profiles: Profile[]; on_profiles_changed: () => void };
+
+function RouteFallback({ view }: { view: string }) {
+  if (view === 'title') return <TitleSkeleton />;
+  if (view === 'watch') return <div className="watch-fallback" role="status" aria-label="Loading player" />;
+  return null;
+}
 
 export function App({ profile, profiles, on_profiles_changed }: Props) {
   const route = use_route();
@@ -33,19 +42,25 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const main = useRef<HTMLElement>(null);
   const { resource, retry } = use_title('id' in route ? route.id : undefined);
   use_library_refresh(library, retry);
+  const [last_watch, set_last_watch] = useState<TitleResult | null>(null);
   const failed = resource.status === 'error' && !resource.missing;
   const result = resource.status === 'ready' ? resource.data : undefined;
   const title = result?.title;
-  const name = title?.title;
+  const watch_ready = route.view === 'watch' && result !== undefined && result.title.kind !== 'series' ? result : null;
+  if (watch_ready && watch_ready !== last_watch) set_last_watch(watch_ready);
+  if (route.view !== 'watch' && last_watch !== null) set_last_watch(null);
+  const active_watch = watch_ready ?? (route.view === 'watch' && resource.status === 'loading' ? last_watch : null);
+  const watching = active_watch !== null;
+  const name = (active_watch?.title ?? title)?.title;
   const route_key = 'id' in route ? `${route.view}/${route.id}` : route.view === 'settings' ? `settings/${route.section}` : route.view === 'downloads' ? `downloads/${route.show ?? ''}` : route.view;
   const searching = route.view === 'search';
-  const watching = route.view === 'watch' && title !== undefined && title.kind !== 'series';
 
   useEffect(() => {
+    if (watching) return;
     scroll_to_top();
     const target = searching ? document.getElementById('search-input') : main.current;
     target?.focus({ preventScroll: true });
-  }, [route_key, searching]);
+  }, [route_key, searching, watching]);
 
   useEffect(() => {
     document.title = name ? `${name} | Watchit` : 'Watchit';
@@ -56,20 +71,22 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     {!watching && <Header route={route} profile={profile} />}
     <main id="main-content" ref={main} tabIndex={-1}>
       {library.error && <div className="library-notice" role="alert"><p>Your library request failed: {library.error} Changes are not confirmed until the server saves them.</p><button className="button secondary small" disabled={library.pending || library.loading} onClick={library.retry}>Reload library</button></div>}
-      {route.view === 'tonight' && <Home library={library} />}
-      {route.view === 'discover' && <DiscoverPage query={route.query} library={library} />}
-      {route.view === 'search' && <SearchPage query={route.query} library={library} />}
-      {route.view === 'mine' && <MyShows shelf={route.shelf} library={library} />}
-      {route.view === 'rankings' && <RankingsPage query={route.query} library={library} />}
-      {route.view === 'rate' && <QuickRatePage query={route.query} library={library} />}
-      {(route.view === 'title' || (route.view === 'watch' && title?.kind === 'series')) && result && <TitlePage key={result.title.id} result={result} library={library} />}
-      {watching && result && <WatchPage key={result.title.id} result={result} library={library} />}
-      {'id' in route && !title && (route.view === 'title' && !failed
-        ? <TitleSkeleton /> : <CatalogStatus error={failed && resource.status === 'error' ? resource.error : undefined} retry={retry} />)}
-      {route.view === 'downloads' && <DownloadsPage show={route.show} />}
-      {route.view === 'settings' && <SettingsPage section={route.section} profile={profile} profiles={profiles} on_profiles_changed={on_profiles_changed} />}
-      {route.view === 'profiles' && <div className="page-gutter"><ProfilePicker profiles={profiles} current={profile} on_changed={on_profiles_changed} /></div>}
-      {route.view === 'missing' && <div className="not-found"><EmptyState title="That page is not in the catalog."><a className="button primary" href="#/">Back to Tonight</a></EmptyState></div>}
+      <Suspense fallback={<RouteFallback view={route.view} />}>
+        {route.view === 'tonight' && <Home library={library} />}
+        {route.view === 'discover' && <DiscoverPage query={route.query} library={library} />}
+        {route.view === 'search' && <SearchPage query={route.query} library={library} />}
+        {route.view === 'mine' && <MyShows shelf={route.shelf} library={library} />}
+        {route.view === 'rankings' && <RankingsPage query={route.query} library={library} />}
+        {route.view === 'rate' && <QuickRatePage query={route.query} library={library} />}
+        {(route.view === 'title' || (route.view === 'watch' && title?.kind === 'series')) && result && <TitlePage key={result.title.id} result={result} library={library} />}
+        {watching && <WatchPage result={active_watch} library={library} />}
+        {'id' in route && !title && !watching && (route.view === 'title' && !failed
+          ? <TitleSkeleton /> : <CatalogStatus error={failed && resource.status === 'error' ? resource.error : undefined} retry={retry} />)}
+        {route.view === 'downloads' && <DownloadsPage show={route.show} />}
+        {route.view === 'settings' && <SettingsPage section={route.section} profile={profile} profiles={profiles} on_profiles_changed={on_profiles_changed} />}
+        {route.view === 'profiles' && <div className="page-gutter"><ProfilePicker profiles={profiles} current={profile} on_changed={on_profiles_changed} /></div>}
+        {route.view === 'missing' && <div className="not-found"><EmptyState title="That page is not in the catalog."><a className="button primary" href="#/">Back to Tonight</a></EmptyState></div>}
+      </Suspense>
     </main>
     {!watching && <TabBar route={route} />}
     <ReadyNotifications />

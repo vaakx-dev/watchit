@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest';
+import type { Transfer } from '../torrents/types';
+import { library_items, show_group } from './downloaded/library_groups';
+import { meta_lines, narrow_parts, wide_parts } from './downloading/status_parts';
+import { moved } from './queue/queue_order';
+import { readiness_text } from './readiness/readiness_text';
+import { sections } from './states';
+
+function transfer(overrides: Partial<Transfer> = {}): Transfer {
+  return {
+    id: 'tr-1',
+    info_hash: 'hash-1',
+    name: 'Movie 2025',
+    title_id: 'tt1111111',
+    kind: 'download',
+    state: 'downloading',
+    error: null,
+    files: [],
+    size_bytes: 2_000_000_000,
+    downloaded_bytes: 1_000_000_000,
+    progress: 0.5,
+    download_bps: 5_000_000,
+    upload_bps: 0,
+    peers: 12,
+    eta_seconds: 180,
+    added_at: 100,
+    notify_when_ready: false,
+    readiness: { state: 'unknown', ready_in_seconds: null, bitrate_bps: null },
+    queue_position: 0,
+    ...overrides,
+  };
+}
+
+describe('sections', () => {
+  it('partitions downloads into downloading, downloaded, and cached streams and sorts queue order', () => {
+    const list = [
+      transfer({ id: 'q2', kind: 'download', state: 'queued', progress: 0, queue_position: 2, added_at: 10 }),
+      transfer({ id: 'q1', kind: 'download', state: 'downloading', progress: 0.3, queue_position: 1, added_at: 20 }),
+      transfer({ id: 'done', kind: 'download', state: 'completed', progress: 1, queue_position: null, added_at: 30 }),
+      transfer({ id: 'seed', kind: 'download', state: 'seeding', progress: 1, queue_position: null, added_at: 40 }),
+      transfer({ id: 'err100', kind: 'download', state: 'error', progress: 1, queue_position: 3, added_at: 50 }),
+      transfer({ id: 'stream', kind: 'stream', state: 'downloading', progress: 0.2, queue_position: null, added_at: 60 }),
+    ];
+
+    const grouped = sections(list);
+    expect(grouped.downloading.map(item => item.id)).toEqual(['q1', 'q2', 'err100']);
+    expect(grouped.downloaded.map(item => item.id)).toEqual(['done', 'seed']);
+    expect(grouped.cached.map(item => item.id)).toEqual(['stream']);
+  });
+
+  it('conserves every transfer into exactly one section across generated lists', () => {
+    let seed = 7;
+    const next_int = (max: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % max;
+    };
+    const states: Transfer['state'][] = ['metadata', 'queued', 'downloading', 'paused', 'seeding', 'completed', 'error'];
+
+    for (let trial = 0; trial < 50; trial++) {
+      const list = Array.from({ length: next_int(15) }, (_, index) => transfer({
+        id: `t-${index}`,
+        kind: next_int(3) === 0 ? 'stream' : 'download',
+        state: states[next_int(states.length)]!,
+        progress: next_int(2) === 0 ? 1 : next_int(100) / 100,
+        queue_position: next_int(2) === 0 ? null : next_int(10),
+        added_at: next_int(1000),
+      }));
+      const grouped = sections(list);
+      const combined = [...grouped.downloading, ...grouped.downloaded, ...grouped.cached];
+      expect(combined).toHaveLength(list.length);
+      expect(new Set(combined.map(item => item.id)).size).toBe(list.length);
+
+      for (let index = 1; index < grouped.downloading.length; index++) {
+        const previous = grouped.downloading[index - 1]!;
+        const current = grouped.downloading[index]!;
+        const prev_pos = previous.queue_position ?? Number.MAX_SAFE_INTEGER;
+        const curr_pos = current.queue_position ?? Number.MAX_SAFE_INTEGER;
+        expect(prev_pos <= curr_pos).toBe(true);
+      }
+    }
+  });
+});
+
+describe('library_items and show_group', () => {
+  it('groups episodes and season packs by series, sorts seasons/episodes, and orders items by newest', () => {
+    const movie = transfer({ id: 'm1', title_id: 'tt9999999', added_at: 200, size_bytes: 5_000_000_000 });
+    const pack = transfer({
+      id: 's1-pack',
+      title_id: 'tt1234567',
+      added_at: 300,
+      size_bytes: 3_000_000_000,
+      files: [
+        { index: 0, name: 'S01E02.mkv', size_bytes: 1_500_000_000, progress: 1, title_id: 'tt1234567:1:2' },
+        { index: 1, name: 'S01E01.mkv', size_bytes: 1_500_000_000, progress: 1, title_id: 'tt1234567:1:1' },
+      ],
+    });
+    const single = transfer({
+      id: 's2-ep1',
+      title_id: 'tt1234567:2:1',
+      added_at: 150,
+      size_bytes: 1_200_000_000,
+      files: [{ index: 0, name: 'S02E01.mkv', size_bytes: 1_200_000_000, progress: 1, title_id: 'tt1234567:2:1' }],
+    });
+
+    const items = library_items([movie, single, pack]);
+    expect(items.map(item => item.kind)).toEqual(['show', 'movie']);
+    const group = show_group('tt1234567', [single, pack]);
+    expect(group.episodes).toBe(3);
+    expect(group.size).toBe(4_200_000_000);
+    expect(group.seasons.map(shelf => shelf.season)).toEqual([1, 2]);
+    expect(group.seasons[0]!.episodes.map(ep => ep.episode)).toEqual([1, 2]);
+    expect(group.seasons[0]!.episodes.every(ep => ep.pack)).toBe(true);
+    expect(group.seasons[1]!.episodes[0]!.pack).toBe(false);
+  });
+});
+
+describe('moved', () => {
+  it('reorders items without mutating the input array and preserves all elements', () => {
+    const original = ['a', 'b', 'c', 'd', 'e'];
+    for (let from = 0; from < original.length; from++) {
+      for (let to = 0; to < original.length; to++) {
+        const result = moved(original, from, to);
+        expect(original).toEqual(['a', 'b', 'c', 'd', 'e']);
+        expect(result).toHaveLength(original.length);
+        expect(result[to]).toBe(original[from]);
+        expect([...result].sort()).toEqual([...original].sort());
+      }
+    }
+  });
+});
+
+describe('readiness_text and status_parts', () => {
+  it('formats readiness states across wait durations', () => {
+    expect(readiness_text({ state: 'ready', ready_in_seconds: 0, bitrate_bps: 1000 })).toBe('Plays smoothly now');
+    expect(readiness_text({ state: 'unknown', ready_in_seconds: null, bitrate_bps: null })).toBeNull();
+    expect(readiness_text({ state: 'waiting', ready_in_seconds: null, bitrate_bps: null })).toBe('Waiting for download speed');
+    expect(readiness_text({ state: 'waiting', ready_in_seconds: 45, bitrate_bps: null })).toBe('Ready in under a minute');
+    expect(readiness_text({ state: 'waiting', ready_in_seconds: 90_000, bitrate_bps: null })).toBe('Ready in over a day');
+  });
+
+  it('produces status parts for queued, error, ready, and downloading transfers', () => {
+    expect(narrow_parts(transfer({ state: 'queued', size_bytes: 1024 }), 1)[0]).toBe('Waiting · next in line');
+    expect(narrow_parts(transfer({ state: 'error', error: 'Disk full' }), null)).toEqual([{ text: 'Disk full', tone: 'failed' }]);
+    expect(wide_parts(transfer({ readiness: { state: 'ready', ready_in_seconds: 0, bitrate_bps: 1 } }), null, '1080p')[0])
+      .toEqual({ text: 'Ready to watch', tone: 'ready' });
+    expect(meta_lines(transfer({ state: 'queued' }))).toEqual(['Queued']);
+    expect(meta_lines(transfer({ state: 'downloading', progress: 0.5, eta_seconds: 120, download_bps: 1_048_576 }))).toHaveLength(2);
+  });
+});

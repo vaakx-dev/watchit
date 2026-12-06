@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { read } from '../catalog/client';
 import type { TitleResult } from '../catalog/types';
 import { use_season_navigation } from '../catalog/use_season_navigation';
 import type { Library } from '../library/use_library';
@@ -14,11 +15,18 @@ import { use_fullscreen } from './player/use_fullscreen';
 import { resume_at } from './progress/resume';
 import { source_key } from './sources/types';
 import { use_sources } from './sources/use_sources';
+import './playback.css';
+import './player/player.css';
 
 export function WatchPage({ result, library }: { result: TitleResult; library: Library }) {
   const { title } = result;
   const root = useRef<HTMLDivElement>(null);
   const position = useRef(resume_at(result.resume));
+  const active_id = useRef(title.id);
+  if (active_id.current !== title.id) {
+    active_id.current = title.id;
+    position.current = resume_at(result.resume);
+  }
   const sources = use_sources(title, result.playback_source);
   const seasons = use_season_navigation(title.series ? title.id : null);
   const fullscreen = use_fullscreen(root);
@@ -26,14 +34,22 @@ export function WatchPage({ result, library }: { result: TitleResult; library: L
   const has_episodes = title.series !== null;
   const { selected } = sources;
   const playable = sources.selected !== undefined || sources.searching;
+  const next_id = seasons.navigation?.next?.id ?? null;
 
   useEffect(() => {
     if (playable) void library.remember(title.id);
   }, [library.remember, title.id, playable]);
 
+  useEffect(() => {
+    if (!next_id) return;
+    const controller = new AbortController();
+    void read(`/api/titles/${encodeURIComponent(next_id)}`, controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [next_id]);
+
   function stage() {
     if (selected?.kind === 'embed') return <EmbedStage title={title} provider={selected.provider} library={library} panel={panel} has_episodes={has_episodes} on_panel={set_panel} />;
-    if (selected) return <MediaStage key={source_key(selected)} title={title} source={selected} start={position.current} position={position}
+    if (selected) return <MediaStage key={`${title.id}:${source_key(selected)}`} title={title} source={selected} start={position.current} position={position}
       next={seasons.navigation?.next ?? null} library={library} panel={panel} has_episodes={has_episodes} fullscreen={fullscreen}
       switched_from={sources.switched_from} on_stall={sources.automatic_pick ? () => sources.skip_stalled(selected) : null} on_panel={set_panel} />;
     return <div className="stage embed-stage">

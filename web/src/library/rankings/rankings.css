@@ -1,5 +1,5 @@
-.rankings-page { padding-top: 14px; padding-bottom: var(--space-7); }
-.rankings-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; align-items: start; gap: 28px; }
+.rankings-page { max-width: 1280px; margin-inline: auto; padding-top: 18px; padding-bottom: var(--space-7); }
+.rankings-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; gap: var(--space-6); }
 .rankings-layout:not(:has(.rate-queue)) { grid-template-columns: minmax(0, 1fr); }
 .rankings-main { min-width: 0; }
 .ranking-toolbar { display: flex; flex-direction: row-reverse; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding-bottom: 10px; }
@@ -32,14 +32,19 @@
 .podium-poster .artwork-fallback.titled span { font-size: 10px; }
 .podium-number { margin-top: var(--space-1); font-size: 28px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .podium-place[data-rank="1"] .podium-number { color: var(--gold); }
+.podium-place[data-rank="2"] .podium-number { color: var(--silver); }
+.podium-place[data-rank="3"] .podium-number { color: var(--bronze); }
 .podium-title { max-width: 100%; margin-top: 3px; overflow: hidden; font-size: var(--type-meta); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .podium .stars { --star-size: 10.5px; }
 
 .ranked-list, .rate-queue ol { margin: 0; padding: 0; list-style: none; }
-.ranked-row { display: grid; grid-template-columns: 30px 36px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: 7px 0; }
+.ranked-row { display: grid; grid-template-columns: 32px 38px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); margin-inline: -10px; padding: 8px 10px; border-radius: var(--radius-button); transition: background-color .15s var(--ease-out); }
+.ranked-row:hover { background: var(--s1); }
 .ranked-row[data-dragging="true"] { position: relative; z-index: 1; border-radius: var(--radius-button); background: var(--s2); box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
 .ranked-number { font-size: 20px; font-weight: 900; line-height: 1; text-align: center; font-variant-numeric: tabular-nums; color: var(--t2); }
-.ranked-row:first-child .ranked-number { color: var(--gold); }
+.ranked-row:nth-child(1) .ranked-number { color: var(--gold); }
+.ranked-row:nth-child(2) .ranked-number { color: var(--silver); }
+.ranked-row:nth-child(3) .ranked-number { color: var(--bronze); }
 .ranked-poster { position: relative; display: block; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 4px; background: var(--s1); }
 .ranked-poster .artwork { position: absolute; inset: 0; }
 .ranked-poster .artwork-fallback.titled span { font-size: 8px; -webkit-line-clamp: 4; }
@@ -53,18 +58,19 @@
 .ranked-handle:disabled { cursor: default; }
 .ranked-row[data-dragging="true"] .ranked-handle { cursor: grabbing; }
 
+.rate-queue { padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); }
 .rate-queue h2 { margin-bottom: 10px; font-size: 14px; font-weight: 700; }
 .rate-queue h2 span { color: var(--t3); font-weight: 400; }
 .rate-queue-row { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: var(--space-3); padding: 7px 0; }
 .rate-queue .rating-control { --star-size: 14px; margin-top: 2px; }
 .rate-queue .rating-input { min-height: 0; }
 
-.ranking-tier { margin-bottom: 14px; }
-.tier-header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; }
+.ranking-tier { margin-bottom: 18px; }
+.tier-header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
 .tier-header h2 { font-size: 15px; font-weight: 700; }
 .tier-header h2 .stars { --star-size: 15px; }
 .tier-header > span { color: var(--t3); font-size: var(--type-meta); }
-.tier-strip { display: flex; gap: var(--space-2); margin: 0; padding: 0; overflow-x: auto; list-style: none; scrollbar-width: none; }
+.tier-strip { display: flex; gap: var(--space-2); margin: 0; padding: 2px 32px 4px 0; overflow-x: auto; list-style: none; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, var(--black) 0%, var(--black) calc(100% - 40px), transparent 100%); mask-image: linear-gradient(90deg, var(--black) 0%, var(--black) calc(100% - 40px), transparent 100%); }
 .tier-strip::-webkit-scrollbar { display: none; }
 .tier-poster, .tier-more { position: relative; display: block; flex: none; width: 66px; height: 99px; overflow: hidden; border-radius: var(--radius-still); }
 .tier-poster { background: var(--s1); }

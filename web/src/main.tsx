@@ -18,8 +18,6 @@ import './ui/near_end.css';
 import './ui/page_retry.css';
 import './discover/discover.css';
 import './catalog/title/title.css';
-import './playback/playback.css';
-import './playback/player/player.css';
 import './library/components/status_rating.css';
 import './library/rankings/rankings.css';
 import './downloads/locations/locations.css';

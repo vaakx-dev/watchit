@@ -28,7 +28,7 @@ function List({ episode, navigation, library }: { episode: Title; navigation: Ep
   const list = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: 'center' });
+    list.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [episode.id, navigation]);
 
   if (!navigation.items.length) return <p className="watch-note">This season has no episodes yet.</p>;

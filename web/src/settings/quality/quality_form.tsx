@@ -4,7 +4,7 @@ import { NumberInput, type NumberSpec } from '../controls/number_input';
 import { SettingGroup } from '../controls/setting_group';
 import { SettingRow } from '../controls/setting_row';
 import { save_quality, type QualityPreferences } from './api';
-import { BYTES_PER_GB, LANGUAGES, RESOLUTIONS, STANCES } from './options';
+import { apply_quality_preset, BYTES_PER_GB, LANGUAGES, QUALITY_PRESETS, quality_preset_of, RESOLUTIONS, STANCES } from './options';
 
 const SIZE: NumberSpec = { id: 'quality-size', label: 'Largest file', hint: 'Bigger releases are hidden.', unit: 'GB', scale: BYTES_PER_GB, min: 0.1, empty: 'No limit' };
 
@@ -24,8 +24,25 @@ export function QualityForm({ initial, track }: Props) {
     change({ ...quality, languages });
   }
 
+  const preset = quality_preset_of(quality);
+
   return <>
-    <SettingGroup>
+    <SettingGroup title="Default quality">
+      <SettingRow label="Preset" hint="Quickly configure resolution, size limit, and HDR." wide>
+        <div className="quality-presets" role="radiogroup" aria-label="Default quality">
+          {QUALITY_PRESETS.map(option => <button key={option.value} type="button" className="quality-preset"
+            role="radio" aria-checked={preset === option.value}
+            onClick={() => change(apply_quality_preset(quality, option.value))}>
+            <span className="quality-preset-head">
+              <strong>{option.label}</strong>
+              {option.recommended && <span className="quality-preset-badge">Recommended</span>}
+            </span>
+            <span className="quality-preset-desc">{option.description}</span>
+          </button>)}
+        </div>
+      </SettingRow>
+    </SettingGroup>
+    <SettingGroup title="Video">
       <SettingRow label="Preferred resolution" hint="Used first, then the closest lower one, then higher ones.">
         <Choices label="Preferred resolution" look="segmented" options={RESOLUTIONS} value={quality.resolution}
           on_change={resolution => change({ ...quality, resolution })} />

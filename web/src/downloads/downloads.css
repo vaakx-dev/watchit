@@ -1,23 +1,25 @@
-.downloads { max-width: 980px; padding-bottom: var(--space-7); }
-.downloads .empty-state { min-height: 260px; }
-.downloads-notice { margin-bottom: 14px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-panel); background: var(--s1); color: var(--t2); font-size: var(--type-card); }
+.downloads { max-width: 1160px; margin-inline: auto; padding-bottom: var(--space-7); }
+.downloads .empty-state { min-height: 260px; border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); }
+.downloads-notice { margin-bottom: 16px; padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); color: var(--t2); font-size: var(--type-card); }
 .downloads-failure { color: var(--dropped); font-size: var(--type-meta); }
 
-.downloads-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-4); margin-bottom: 14px; }
+.downloads-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-5); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-subtle); }
 .downloads-head h1 { font-size: var(--type-page); font-weight: 800; line-height: 1.15; letter-spacing: -.02em; }
-.downloads-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.downloads-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-full); background: var(--s1); color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .downloads-status > span + span::before { content: ''; display: inline-block; width: 3px; height: 3px; margin-right: 10px; border-radius: 50%; background: var(--t3); vertical-align: middle; }
 
-.downloads-section { margin-bottom: 14px; }
-.downloads-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; }
-.downloads-heading h2 { font-size: 16px; font-weight: 700; }
+.downloads-section { margin-bottom: var(--space-5); }
+.downloads-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
+.downloads-heading h2 { font-size: 15px; font-weight: 700; color: var(--t2); letter-spacing: .01em; }
 .downloads-link { color: var(--watched); font-size: var(--type-card); font-weight: 600; }
 .downloads-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-.download-list { margin: 0; padding: 0; list-style: none; }
-.download-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) 160px auto; align-items: center; gap: 12px; padding: 7px 0; -webkit-touch-callout: none; user-select: none; }
+.download-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); overflow: hidden; }
+.download-list > li + li { border-top: 1px solid var(--rule); }
+.download-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 170px auto; align-items: center; gap: 14px; padding: 12px 16px; -webkit-touch-callout: none; user-select: none; transition: background-color .15s var(--ease-out); }
+.download-row:hover { background: var(--s2); }
 .download-item[data-dragging] { opacity: .6; }
-.download-poster { position: relative; display: block; width: 42px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-still); background: var(--s1); }
+.download-poster { position: relative; display: block; width: 44px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-still); background: var(--s2); box-shadow: inset 0 0 0 1px var(--border-subtle); }
 .download-poster .artwork { position: absolute; inset: 0; }
 .download-poster .artwork-fallback.titled span { font-size: 8px; }
 .download-body { min-width: 0; }
@@ -26,11 +28,11 @@
 .download-name > a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .download-episode { flex: none; color: var(--t2); font-size: var(--type-card); font-weight: 700; }
 .download-sub { margin-top: 3px; overflow: hidden; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.download-sub > span + span::before { content: ' · '; color: var(--t2); }
-.download-sub [data-tone="ready"] { color: var(--watching); }
-.download-sub [data-tone="failed"] { color: var(--dropped); }
+.download-sub > span + span::before { content: ' · '; color: var(--t3); }
+.download-sub [data-tone="ready"] { color: var(--watching); font-weight: 600; }
+.download-sub [data-tone="failed"] { color: var(--dropped); font-weight: 600; }
 .download-sub[data-layout="narrow"] { display: none; }
-.download-progress { max-width: 360px; height: 3px; margin-top: 7px; overflow: hidden; border-radius: 2px; background: var(--s3); }
+.download-progress { max-width: 380px; height: 4px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--s3); }
 .download-progress span { display: block; width: var(--progress); height: 100%; background: var(--watched); transition: width .4s; }
 .download-progress:is([data-state="paused"], [data-state="metadata"]) span { background: var(--t3); }
 .download-meta { display: grid; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; line-height: 1.4; text-align: right; }
@@ -39,7 +41,7 @@
 
 .download-play { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--t1); color: var(--bg); }
 .download-play .lucide { width: 15px; height: 15px; margin-left: 2px; }
-.download-play:hover { background: #dcdce0; }
+.download-play:hover { background: var(--white-hover); }
 .download-open { display: grid; place-items: center; width: 34px; height: 34px; color: var(--t3); }
 .download-open .lucide { width: 20px; height: 20px; }
 .download-watch { height: auto; padding: 8px 12px; border-radius: var(--radius-full); font-size: 12.5px; font-weight: 700; }

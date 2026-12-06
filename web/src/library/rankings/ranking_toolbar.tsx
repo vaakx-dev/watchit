@@ -4,7 +4,7 @@ import type { RankingLayout, RankingsQuery } from '../../navigation/rankings';
 import { SystemSwitch } from './system/system_switch';
 import type { RankingSystem } from './system/use_ranking_system';
 
-export const LAYOUTS: Record<RankingSystem, readonly Choice<RankingLayout>[]> = {
+const LAYOUTS: Record<RankingSystem, readonly Choice<RankingLayout>[]> = {
   stars: [{ value: 'ranked', label: 'Ranked' }, { value: 'tiers', label: 'Tiers' }],
   duels: [{ value: 'duel', label: 'Duel' }, { value: 'ranked', label: 'Ranked' }],
 };

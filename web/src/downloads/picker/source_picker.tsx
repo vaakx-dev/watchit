@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { use_resource } from '../../catalog/api';
 import { FilterPanel } from '../../torrents/filters/filter_panel';
 import { FilterToolbar } from '../../torrents/filters/filter_toolbar';
 import { use_torrent_filters } from '../../torrents/filters/use_torrent_filters';
+import { filter_quick_sources, QUICK_SOURCE_FILTERS, type QuickSourceFilter } from '../../torrents/source_display';
 import type { TorrentResult, TorrentSearch, Transfer } from '../../torrents/types';
 import { use_add_download } from '../../torrents/use_add_download';
+import { Choices } from '../../ui/choices';
 import { notify_wanted } from '../notify/notify_choice';
 import { NotifySwitch } from '../notify/notify_switch';
 import { PickerRow } from './picker_row';
+import '../../torrents/source_display.css';
 
 const NO_RESULTS: TorrentResult[] = [];
 
@@ -25,13 +28,16 @@ type Props = {
 export function SourcePicker({ heading, url, season, start, on_close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [unfiltered, set_unfiltered] = useState(false);
+  const [quick, set_quick] = useState<QuickSourceFilter>('all');
   const { resource, retry } = use_resource<TorrentSearch>(url(unfiltered), { cache: false });
   const hidden = resource.status === 'ready' && !unfiltered ? resource.data.hidden : 0;
   const results = resource.status === 'ready' ? resource.data.results : NO_RESULTS;
-  const filters = use_torrent_filters(results, season);
-  const [filters_open, set_filters_open] = useState(true);
+  const quick_results = useMemo(() => filter_quick_sources(results, quick), [results, quick]);
+  const filters = use_torrent_filters(quick_results, season);
+  const [filters_open, set_filters_open] = useState(false);
   const { pending, error, run } = use_add_download(start);
-  const best = season ? null : results[0];
+  const best = season ? null : (results[0] ?? null);
+  const recommended_hash = results[0]?.info_hash ?? null;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -48,6 +54,7 @@ export function SourcePicker({ heading, url, season, start, on_close }: Props) {
       <button type="button" className="icon-button small ghost" aria-label="Close" onClick={() => dialog.current?.close()}><X /></button>
     </header>
     <div className="picker-filters">
+      <Choices look="chips" label="Quick filter" options={QUICK_SOURCE_FILTERS} value={quick} on_change={set_quick} />
       <FilterToolbar state={filters} open={filters_open} on_toggle={() => set_filters_open(!filters_open)} />
       {filters_open && results.length > 0 && <FilterPanel state={filters} />}
       {hidden > 0 && <p className="picker-hidden">
@@ -55,25 +62,27 @@ export function SourcePicker({ heading, url, season, start, on_close }: Props) {
       </p>}
     </div>
     <div className="picker-body" aria-busy={resource.status === 'loading'}>
-      {resource.status === 'loading' && <p className="picker-note" role="status">Searching Torrentio…</p>}
+      {resource.status === 'loading' && <p className="picker-note" role="status">Searching for sources…</p>}
       {resource.status === 'error' && <p className="picker-note" role="alert">
-        Torrent search failed: {resource.error} <button type="button" className="button ghost small" onClick={retry}>Try again</button>
+        Search failed: {resource.error} <button type="button" className="button ghost small" onClick={retry}>Try again</button>
       </p>}
-      {resource.status === 'ready' && !results.length && <p className="picker-note">No torrents were found.</p>}
-      {results.length > 0 && !filters.shown.length && <p className="picker-note">No results match these filters.</p>}
+      {resource.status === 'ready' && !results.length && <p className="picker-note">No torrents were found for this title.</p>}
+      {resource.status === 'ready' && results.length > 0 && !filters.shown.length && <p className="picker-note">No sources match your filters.</p>}
       {filters.shown.length > 0 && <ul className="picker-rows">
         {filters.shown.map(result => <PickerRow key={`${result.info_hash}/${result.file_index ?? ''}`} result={result} season={season}
-          disabled={pending} on_download={() => { void download(result); }} />)}
+          recommended={result.info_hash === recommended_hash && result.file_index === results[0]?.file_index}
+          disabled={pending} on_download={() => void download(result)} />)}
       </ul>}
     </div>
     <footer className="picker-foot">
+      {error && <p className="picker-error" role="alert">{error}</p>}
       <NotifySwitch />
-      {error && <p className="picker-error" role="alert">Download failed: {error}</p>}
       <div className="picker-actions">
         <button type="button" className="button secondary" onClick={() => dialog.current?.close()}>Cancel</button>
-        <button type="button" className="button primary" disabled={pending || (!season && !best)} onClick={() => { void download(best ?? null); }}>
-          <Sparkles />{pending ? 'Starting…' : 'Download best match'}
-        </button>
+        {(season || best) && <button type="button" className="button primary" disabled={pending || resource.status === 'loading'}
+          onClick={() => void download(best)}>
+          <Sparkles />Download recommended
+        </button>}
       </div>
     </footer>
   </dialog>;

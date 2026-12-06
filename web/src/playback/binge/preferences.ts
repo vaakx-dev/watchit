@@ -1,0 +1,49 @@
+import { useSyncExternalStore } from 'react';
+
+export interface BingePreferences {
+  pre_download_next: boolean;
+  auto_play_next: boolean;
+}
+
+const KEY = 'watchit.binge';
+const DEFAULTS: BingePreferences = { pre_download_next: true, auto_play_next: true };
+const listeners = new Set<() => void>();
+
+function load(): BingePreferences {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return DEFAULTS;
+    const parsed = JSON.parse(raw) as Partial<BingePreferences>;
+    return {
+      pre_download_next: typeof parsed.pre_download_next === 'boolean' ? parsed.pre_download_next : DEFAULTS.pre_download_next,
+      auto_play_next: typeof parsed.auto_play_next === 'boolean' ? parsed.auto_play_next : DEFAULTS.auto_play_next,
+    };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+let current = load();
+
+export function binge_preferences(): BingePreferences {
+  return current;
+}
+
+export function set_binge_preferences(patch: Partial<BingePreferences>) {
+  current = { ...current, ...patch };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(current));
+  } catch {
+    undefined;
+  }
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function use_binge_preferences(): BingePreferences {
+  return useSyncExternalStore(subscribe, binge_preferences);
+}

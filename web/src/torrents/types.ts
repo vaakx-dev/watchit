@@ -6,6 +6,7 @@ export type { Readiness } from '../generated/torrents/Readiness';
 export type { Resolution } from '../generated/torrents/Resolution';
 export type { ReadyEvent } from '../generated/torrents/ReadyEvent';
 export type { SeasonDownload } from '../generated/torrents/SeasonDownload';
+export type { SourceHealth } from '../generated/torrents/SourceHealth';
 export type { SpeedMode } from '../generated/torrents/SpeedMode';
 export type { SpeedSchedule } from '../generated/torrents/SpeedSchedule';
 export type { SpeedStatus } from '../generated/torrents/SpeedStatus';

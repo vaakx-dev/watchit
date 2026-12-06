@@ -1,14 +1,32 @@
 :root {
-  --bg: #0a0a0b;
-  --s1: #141416;
-  --s2: #1d1d20;
-  --s3: #28282c;
-  --line: #2a2a2e;
-  --rule: #1c1c1f;
+  --bg: #09090b;
+  --s1: #121215;
+  --s2: #1a1a1f;
+  --s3: #24242b;
+  --glass: rgb(12 12 16 / .82);
+  --glass-panel: rgb(14 14 18 / .9);
+  --border-subtle: rgb(255 255 255 / .07);
+  --border-strong: rgb(255 255 255 / .15);
+  --line: rgb(255 255 255 / .09);
+  --rule: rgb(255 255 255 / .06);
+  --shadow-card: 0 14px 34px rgb(0 0 0 / .46);
+  --shadow-panel: 0 24px 64px rgb(0 0 0 / .62);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
   --t1: #f4f4f5;
+  --t1-soft: #d4d4d8;
   --t2: #a1a1aa;
   --t3: #7a7a83;
-  --scrim: rgb(10 10 11 / .66);
+  --black: #000;
+  --white: #fff;
+  --white-hover: #dcdce0;
+  --ink-dark: #000;
+  --ink-muted: #52525b;
+  --ink-subtle: #3f3f46;
+  --player-ink: #eee;
+  --rank-stroke: #5d5d66;
+  --on-watching: #052e14;
+  --window-close: #c42b1c;
+  --scrim: rgb(9 9 11 / .68);
   --accent: #1faaff;
 
   --want: #d4d4d8;
@@ -21,6 +39,8 @@
   --star-off: #6b6b73;
   --imdb: #f5c518;
   --gold: #f5c518;
+  --silver: #cbd5e1;
+  --bronze: #d97706;
 
   --font: 'Archivo Variable', Arial, Helvetica, sans-serif;
   --type-display: 54px;

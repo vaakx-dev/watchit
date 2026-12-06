@@ -13,9 +13,9 @@
 .remote-address-actions, .remote-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .remote-actions { margin: var(--space-3) 0; }
 .remote-address-actions .button[aria-pressed="true"] { background: rgb(255 255 255 / .22); }
-.remote-qr { flex: 0 0 auto; display: grid; gap: var(--space-2); width: 192px; margin: 0; padding: var(--space-3); border-radius: var(--radius-panel); background: #fff; color: #000; }
+.remote-qr { flex: 0 0 auto; display: grid; gap: var(--space-2); width: 192px; margin: 0; padding: var(--space-3); border-radius: var(--radius-panel); background: var(--white); color: var(--ink-dark); }
 .remote-qr img { width: 168px; height: 168px; }
-.remote-qr figcaption { font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; color: #3f3f46; }
+.remote-qr figcaption { font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; color: var(--ink-subtle); }
 .remote .remote-hint { color: var(--t3); }
 .remote .remote-warning, .remote .remote-error { color: var(--dropped); }
 .remote .remote-error:empty { display: none; }

@@ -38,7 +38,7 @@
 .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--t2); transition: translate .15s, background-color .15s; }
 .flag-switch[data-flag="favorite"][aria-checked="true"] .switch { background: var(--fav); }
 .flag-switch[data-flag="recommended"][aria-checked="true"] .switch { background: var(--status, var(--t2)); }
-.flag-switch[aria-checked="true"] .switch::after { translate: 14px 0; background: #fff; }
+.flag-switch[aria-checked="true"] .switch::after { translate: 14px 0; background: var(--white); }
 
 .status-menu[data-layout="sheet"] { inset: auto 0 0; width: 100%; max-width: 520px; max-height: 88dvh; margin: 0 auto; padding: 0 10px calc(12px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; transition: translate .2s ease-out; }
 .status-menu[data-layout="sheet"]::backdrop { background: rgb(0 0 0 / .6); }
