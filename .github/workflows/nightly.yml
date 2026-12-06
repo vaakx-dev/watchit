@@ -121,6 +121,8 @@ jobs:
 
       - name: Fetch libmpv
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./desktop/libmpv/fetch.ps1
 
       - name: Fetch jellyfin-ffmpeg into server/playback/resources/ffmpeg
