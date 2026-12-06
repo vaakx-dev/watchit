@@ -1,6 +1,7 @@
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::describe::SourceHealth;
 use crate::release::{Hdr, Resolution};
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -19,6 +20,11 @@ pub struct TorrentResult {
     pub site: Option<String>,
     pub languages: Vec<String>,
     pub season_pack: bool,
+    pub quality_label: String,
+    pub health: SourceHealth,
+    pub summary: String,
+    pub recommended_reason: Option<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

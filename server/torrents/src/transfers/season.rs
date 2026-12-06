@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use futures::stream::{self, StreamExt};
 use watchit_core::{AppError, AppResult};
 
 use super::Transfers;
@@ -9,6 +10,8 @@ use crate::quality::Quality;
 use crate::search::Candidate;
 use crate::title_id::TitleId;
 
+const EPISODE_SEARCH_CONCURRENCY: usize = 6;
+
 pub struct SeasonRequest {
     pub series: String,
     pub season: u32,
@@ -16,10 +19,11 @@ pub struct SeasonRequest {
     pub notify_when_ready: bool,
 }
 
-fn best_pack(found: &[Candidate]) -> Option<&Candidate> {
+fn best_pack<'a>(found: &'a [Candidate], search: &crate::search::Search) -> Option<&'a Candidate> {
     found
         .iter()
         .filter(|candidate| candidate.result.seeders.is_none_or(|seeders| seeders > 0))
+        .filter(|candidate| !search.is_failed(&candidate.result.info_hash))
         .find(|candidate| candidate.result.season_pack)
 }
 
@@ -48,7 +52,7 @@ impl Transfers {
         let episodes = self.titles.season_episodes(&series, season).await;
         let first = episodes.first().copied().unwrap_or(1);
         let found = self.search.ranked(&TitleId::episode(&series, season, first), quality).await?.candidates;
-        if let Some(best) = best_pack(&found) {
+        if let Some(best) = best_pack(&found, &self.search) {
             return pack(best.result.info_hash.clone()).await;
         }
         if episodes.is_empty() {
@@ -56,15 +60,38 @@ impl Transfers {
                 "No season pack was found and the season's episode list is unavailable.",
             ));
         }
+        let searched: Vec<AppResult<(TitleId, Vec<Candidate>)>> = stream::iter(episodes)
+            .map(|number| {
+                let title = TitleId::episode(&series, season, number);
+                let first_found = (number == first).then(|| found.clone());
+                let search = self.search.clone();
+                let quality = quality.clone();
+                async move {
+                    let candidates = match first_found {
+                        Some(candidates) => candidates,
+                        None => search.ranked(&title, &quality).await?.candidates,
+                    };
+                    Ok((title, candidates))
+                }
+            })
+            .buffered(EPISODE_SEARCH_CONCURRENCY)
+            .collect()
+            .await;
+
         let mut added = Vec::new();
-        for number in episodes {
-            let title = TitleId::episode(&series, season, number);
-            let results = if number == first {
-                found.clone()
-            } else {
-                self.search.ranked(&title, quality).await?.candidates
+        for outcome in searched {
+            let (title, results) = outcome?;
+            let Some(best) = results
+                .iter()
+                .find(|candidate| {
+                    candidate.result.seeders.is_none_or(|seeders| seeders > 0)
+                        && !candidate.traits.cam
+                        && !self.search.is_failed(&candidate.result.info_hash)
+                })
+                .or_else(|| results.first())
+            else {
+                continue;
             };
-            let Some(best) = results.first() else { continue };
             let pick = Pick::files_or(&title.to_string(), best.result.file_index.map(|index| vec![index]), Choice::Main);
             added.push(self.add(&best.result.info_hash, pick, Kind::Download, notify_when_ready).await?);
         }

@@ -168,7 +168,10 @@ impl Torrents {
         let transfers = self.transfers().await?;
         let info_hash = info_hash.to_ascii_lowercase();
         let handle = transfers.ready_handle(&info_hash).await?;
-        transfers.select_file(&info_hash, file_index, &handle)?;
+        let (_, changed) = transfers.select_file(&info_hash, file_index)?;
+        if changed {
+            let _ = transfers.persist(&info_hash).await;
+        }
         transfers.resume_for_playback(&info_hash).await?;
         if transfers.complete_file(&info_hash, file_index) {
             return Ok(MediaSource::File(transfers.finished_path(&info_hash, &handle, file_index)?));

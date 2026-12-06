@@ -1,9 +1,8 @@
-use super::{Quality, Stance};
+use super::{Quality, QualityProfile, Stance};
 use crate::release::{Hdr, Resolution};
 use crate::search::Candidate;
 
 const UNKNOWN_RESOLUTION: u8 = 99;
-const ABOVE_PREFERRED: u8 = 10;
 const ASSUMED_LANGUAGE: &str = "en";
 
 fn primary(code: &str) -> &str {
@@ -21,11 +20,24 @@ impl Quality {
 
     pub fn resolution_rank(&self, resolution: Option<Resolution>) -> u8 {
         let Some(resolution) = resolution else { return UNKNOWN_RESOLUTION };
-        let (found, wanted) = (resolution as u8, self.resolution as u8);
-        if found >= wanted {
-            found - wanted
-        } else {
-            ABOVE_PREFERRED + wanted - found
+        match self.profile {
+            QualityProfile::Compact => match resolution {
+                Resolution::Hd => 0,
+                Resolution::FullHd => 1,
+                Resolution::Sd => 2,
+                Resolution::Qhd => 3,
+                Resolution::Uhd => 4,
+                Resolution::Low => 5,
+            },
+            QualityProfile::Balanced => match resolution {
+                Resolution::FullHd => 0,
+                Resolution::Hd => 1,
+                Resolution::Qhd => 2,
+                Resolution::Uhd => 3,
+                Resolution::Sd => 4,
+                Resolution::Low => 5,
+            },
+            QualityProfile::Best => resolution as u8,
         }
     }
 

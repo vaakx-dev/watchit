@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use librqbit::TorrentStatsState;
@@ -5,6 +6,8 @@ use watchit_core::{AppError, AppResult};
 
 use super::Transfers;
 use super::add::valid_info_hash;
+use super::entry::Entry;
+use super::evict::is_evictable;
 use super::model::{Kind, Transfer};
 use crate::locations::busy;
 
@@ -38,6 +41,9 @@ impl Transfers {
                 .filter(|_| resume && matches!(entry.progress().engine_state(), Some(TorrentStatsState::Error)));
             (refetch, restart)
         };
+        if change.paused == Some(false) {
+            self.search.clear_failed(&info_hash);
+        }
         self.persist(&info_hash).await?;
         if let Some(position) = change.queue_position {
             self.move_in_queue(&info_hash, position).await?;
@@ -64,6 +70,31 @@ impl Transfers {
             }
             entries.remove(&info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?
         };
+        if entry.record.kind == Kind::Stream && !entry.progress().finished() {
+            self.search.mark_failed(&info_hash);
+        }
+        self.finish_remove(info_hash, entry, delete_files).await
+    }
+
+    pub async fn evict(&self, info_hash: &str, watched_ids: &HashSet<String>) -> AppResult<bool> {
+        let protected = self.prebuffers.contains_hash(info_hash);
+        let auto_remove_watched = self.settings().auto_remove_watched;
+        let entry = {
+            let mut entries = self.entries();
+            if !entries
+                .get(info_hash)
+                .is_some_and(|entry| is_evictable(entry, protected, auto_remove_watched, watched_ids))
+            {
+                return Ok(false);
+            }
+            entries.remove(info_hash)
+        };
+        let Some(entry) = entry else { return Ok(false) };
+        self.finish_remove(info_hash.to_owned(), entry, true).await?;
+        Ok(true)
+    }
+
+    async fn finish_remove(&self, info_hash: String, entry: Entry, delete_files: bool) -> AppResult<()> {
         if let Some(task) = &entry.resolving {
             task.abort();
         }

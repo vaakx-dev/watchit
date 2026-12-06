@@ -1,17 +1,81 @@
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Deserialize;
 use watchit_core::{AppError, AppResult};
 
+use super::describe::SourceHealth;
 use super::languages;
 use super::result::{Candidate, TorrentResult, Traits};
 use crate::release::{Hdr, Resolution, audio, episode, video};
 use crate::title_id::TitleId;
+use crate::transfers::valid_info_hash;
 
 const ADDON: &str = "https://torrentio.strem.fun";
 const TIMEOUT: Duration = Duration::from_secs(20);
+const CACHE_TTL: Duration = Duration::from_secs(300);
+const CACHE_MAX_ENTRIES: usize = 256;
+
+#[derive(Clone)]
+struct CacheEntry {
+    inserted_at: Instant,
+    candidates: Vec<Candidate>,
+}
+
+#[derive(Clone)]
+pub struct Cache {
+    ttl: Duration,
+    max_entries: usize,
+    entries: Arc<Mutex<HashMap<String, CacheEntry>>>,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self::new(CACHE_TTL, CACHE_MAX_ENTRIES)
+    }
+}
+
+impl Cache {
+    pub fn new(ttl: Duration, max_entries: usize) -> Self {
+        Self {
+            ttl,
+            max_entries: max_entries.max(1),
+            entries: Arc::default(),
+        }
+    }
+
+    pub fn get_at(&self, key: &str, now: Instant) -> Option<Vec<Candidate>> {
+        let mut entries = self.entries.lock().expect("torrentio cache lock");
+        let entry = entries.get(key)?;
+        if now.saturating_duration_since(entry.inserted_at) >= self.ttl {
+            entries.remove(key);
+            return None;
+        }
+        Some(entry.candidates.clone())
+    }
+
+    pub fn put_at(&self, key: String, candidates: Vec<Candidate>, now: Instant) {
+        let mut entries = self.entries.lock().expect("torrentio cache lock");
+        entries.retain(|_, entry| now.saturating_duration_since(entry.inserted_at) < self.ttl);
+        if !entries.contains_key(&key) && entries.len() >= self.max_entries
+            && let Some(oldest) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.inserted_at)
+                .map(|(oldest_key, _)| oldest_key.clone())
+        {
+            entries.remove(&oldest);
+        }
+        entries.insert(
+            key,
+            CacheEntry {
+                inserted_at: now,
+                candidates,
+            },
+        );
+    }
+}
 
 #[derive(Deserialize)]
 struct Response {
@@ -42,9 +106,13 @@ static SEEDERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"👤\s*(\d+)").e
 static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"💾\s*([\d.]+)\s*(B|kB|KB|MB|GB|TB)\b").expect("valid size regex"));
 static SITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⚙\u{FE0F}?\s*(.+?)\s*$").expect("valid site regex"));
 
-pub async fn streams(http: &reqwest::Client, title: &TitleId) -> AppResult<Vec<Candidate>> {
+pub async fn streams(http: &reqwest::Client, cache: &Cache, title: &TitleId) -> AppResult<Vec<Candidate>> {
+    let key = title.to_string();
+    if let Some(cached) = cache.get_at(&key, Instant::now()) {
+        return Ok(cached);
+    }
     let kind = if title.is_episode() { "series" } else { "movie" };
-    let url = format!("{ADDON}/stream/{kind}/{title}.json");
+    let url = format!("{ADDON}/stream/{kind}/{key}.json");
     let response = http
         .get(url)
         .timeout(TIMEOUT)
@@ -58,7 +126,9 @@ pub async fn streams(http: &reqwest::Client, title: &TitleId) -> AppResult<Vec<C
         .json()
         .await
         .map_err(|_| unavailable("Torrent search returned an unreadable response."))?;
-    Ok(body.streams.into_iter().filter_map(|stream| candidate(stream, title)).collect())
+    let candidates: Vec<Candidate> = body.streams.into_iter().filter_map(|stream| candidate(stream, title)).collect();
+    cache.put_at(key, candidates.clone(), Instant::now());
+    Ok(candidates)
 }
 
 fn unavailable(message: &str) -> AppError {
@@ -66,10 +136,7 @@ fn unavailable(message: &str) -> AppError {
 }
 
 fn candidate(stream: Stream, title: &TitleId) -> Option<Candidate> {
-    let info_hash = stream.info_hash?.to_ascii_lowercase();
-    if info_hash.len() != 40 || !info_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
+    let info_hash = valid_info_hash(&stream.info_hash?).ok()?;
     let lines: Vec<&str> = stream.title.lines().map(str::trim).collect();
     let stats_at = lines
         .iter()
@@ -123,6 +190,11 @@ fn candidate(stream: Stream, title: &TitleId) -> Option<Candidate> {
             site: SITE.captures(stats).map(|found| found[1].to_owned()),
             languages: language_line.map(languages::from_flags).unwrap_or_default(),
             season_pack,
+            quality_label: String::new(),
+            health: SourceHealth::Poor,
+            summary: String::new(),
+            recommended_reason: None,
+            tags: Vec::new(),
         },
         traits,
         trackers,
@@ -169,4 +241,58 @@ fn size_bytes(stats: &str) -> Option<u64> {
         _ => 1024f64.powi(4),
     };
     Some((value * unit).round() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_candidate(hash: &str) -> Candidate {
+        Candidate {
+            result: TorrentResult {
+                info_hash: hash.to_owned(),
+                file_index: Some(0),
+                name: hash.to_owned(),
+                filename: None,
+                resolution: None,
+                hdr: Vec::new(),
+                video_codec: None,
+                audio: None,
+                size_bytes: None,
+                seeders: Some(10),
+                site: None,
+                languages: Vec::new(),
+                season_pack: false,
+                quality_label: String::new(),
+                health: SourceHealth::Poor,
+                summary: String::new(),
+                recommended_reason: None,
+                tags: Vec::new(),
+            },
+            traits: Traits {
+                dolby_vision_without_fallback: false,
+                remux: false,
+                disc_image: false,
+                cam: false,
+                three_d: false,
+            },
+            trackers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cache_expires_and_evicts_oldest() {
+        let start = Instant::now();
+        let cache = Cache::new(Duration::from_secs(60), 2);
+        cache.put_at("tt0000001".to_owned(), vec![sample_candidate("a")], start);
+        cache.put_at("tt0000002".to_owned(), vec![sample_candidate("b")], start + Duration::from_secs(10));
+        assert_eq!(cache.get_at("tt0000001", start + Duration::from_secs(59)).map(|v| v.len()), Some(1));
+        assert!(cache.get_at("tt0000001", start + Duration::from_secs(60)).is_none());
+
+        cache.put_at("tt0000001".to_owned(), vec![sample_candidate("a")], start + Duration::from_secs(20));
+        cache.put_at("tt0000003".to_owned(), vec![sample_candidate("c")], start + Duration::from_secs(30));
+        assert!(cache.get_at("tt0000002", start + Duration::from_secs(35)).is_none());
+        assert!(cache.get_at("tt0000001", start + Duration::from_secs(35)).is_some());
+        assert!(cache.get_at("tt0000003", start + Duration::from_secs(35)).is_some());
+    }
 }

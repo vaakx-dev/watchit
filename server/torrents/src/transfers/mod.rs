@@ -2,9 +2,11 @@ pub mod add;
 mod control;
 mod engine_view;
 mod entry;
+pub mod evict;
 mod events;
 pub mod model;
 pub mod pick;
+pub mod prebuffer;
 mod reader;
 mod record;
 pub mod routes;
@@ -28,6 +30,8 @@ pub use add::valid_info_hash;
 pub use entry::{Entry, Progress};
 pub use events::TransferEvent;
 pub use record::{Choice, Pick};
+#[cfg(test)]
+pub use record::{FileRecord, Record};
 pub use season::SeasonRequest;
 pub use store::create_tables;
 
@@ -50,6 +54,7 @@ pub struct Transfers {
     events: broadcast::Sender<TransferEvent>,
     pub resolved: Notify,
     pub importing: AtomicBool,
+    pub prebuffers: prebuffer::Prebuffers,
     wake: Notify,
 }
 
@@ -79,6 +84,7 @@ impl Transfers {
             events: broadcast::channel(EVENT_BUFFER).0,
             resolved: Notify::new(),
             importing: AtomicBool::new(false),
+            prebuffers: prebuffer::Prebuffers::default(),
             wake: Notify::new(),
         })
     }

@@ -12,6 +12,16 @@ use crate::release::Resolution;
 
 const MAX_LANGUAGES: usize = 8;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export_to = "torrents/")]
+pub enum QualityProfile {
+    Compact,
+    #[default]
+    Balanced,
+    Best,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export_to = "torrents/")]
@@ -25,6 +35,8 @@ pub enum Stance {
 #[serde(deny_unknown_fields)]
 #[ts(export_to = "torrents/", rename = "QualityPreferences")]
 pub struct Quality {
+    #[serde(default)]
+    pub profile: QualityProfile,
     pub resolution: Resolution,
     pub hdr: Stance,
     pub dolby_vision: Stance,
@@ -36,7 +48,8 @@ pub struct Quality {
 impl Default for Quality {
     fn default() -> Self {
         Self {
-            resolution: Resolution::Uhd,
+            profile: QualityProfile::Balanced,
+            resolution: Resolution::FullHd,
             hdr: Stance::Allow,
             dolby_vision: Stance::Allow,
             max_size_bytes: None,
@@ -73,6 +86,19 @@ impl Quality {
         Self {
             max_size_bytes: None,
             hide_cam: false,
+            ..self.clone()
+        }
+    }
+
+    pub fn with_profile(&self, profile: QualityProfile) -> Self {
+        let resolution = match profile {
+            QualityProfile::Compact => Resolution::Hd,
+            QualityProfile::Balanced => Resolution::FullHd,
+            QualityProfile::Best => Resolution::Uhd,
+        };
+        Self {
+            profile,
+            resolution,
             ..self.clone()
         }
     }

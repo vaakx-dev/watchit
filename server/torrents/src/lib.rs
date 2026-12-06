@@ -19,9 +19,9 @@ use axum::Router;
 use axum::routing::{get, patch, post};
 use ts_rs::{Config, ExportError, TS};
 
-pub use media::{MediaSource, TorrentFile, raw_path};
+pub use media::{MediaSource, TorrentFile};
 pub use service::Torrents;
-pub use titles::{NoTitles, TitleName, Titles};
+pub use titles::{TitleName, Titles};
 
 pub fn router(torrents: Torrents) -> Router {
     Router::new()
@@ -31,6 +31,11 @@ pub fn router(torrents: Torrents) -> Router {
         .route("/api/torrents/{info_hash}/{file_index}/raw", get(media::raw::raw))
         .route("/api/transfers", get(transfers::routes::list).post(transfers::routes::create))
         .route("/api/transfers/events", get(transfers::routes::events))
+        .route("/api/transfers/prebuffer", post(transfers::routes::start_prebuffer).delete(transfers::routes::clear_prebuffers))
+        .route(
+            "/api/transfers/prebuffer/{title_id}",
+            get(transfers::routes::prebuffer_status).delete(transfers::routes::cancel_prebuffer),
+        )
         .route("/api/transfers/season", post(transfers::routes::season))
         .route("/api/transfers/speed", patch(bandwidth::routes::update))
         .route("/api/transfers/{id}", patch(transfers::routes::update).delete(transfers::routes::remove))
@@ -45,6 +50,8 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     transfers::routes::NewTransfer::export_all(config)?;
     transfers::routes::SeasonDownload::export_all(config)?;
     transfers::routes::TransferPatch::export_all(config)?;
+    transfers::routes::PrebufferRequest::export_all(config)?;
+    transfers::prebuffer::PrebufferStatus::export_all(config)?;
     notify::ReadyNotice::export_all(config)?;
     bandwidth::routes::SpeedPatch::export_all(config)?;
     settings::Settings::export_all(config)?;

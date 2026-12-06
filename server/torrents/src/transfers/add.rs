@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use watchit_core::{AppError, AppResult};
+
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 
 use super::entry::Entry;
 use super::model::{Kind, Transfer};
@@ -51,12 +54,24 @@ impl Transfers {
                     if entry.record.trackers.is_empty() {
                         entry.record.trackers = trackers;
                     }
-                    match &entry.handle {
-                        Some(handle) => {
-                            let available = engine::files_of(handle).map_err(AppError::internal)?;
-                            entry.files = pick::resolve(&[pick], &available, &entry.record.name, &entry.files);
+                    if entry.handle.is_some() {
+                        let resolved = pick::resolve(&[pick], &entry.available, &entry.record.name, &[]);
+                        if kind == Kind::Stream
+                            && let Some(focus) = resolved
+                                .iter()
+                                .find(|file| crate::release::files::is_video(&file.name))
+                                .map(|file| file.index)
+                        {
+                            entry.focus = Some(focus);
                         }
-                        None => entry.record.picks.push(pick),
+                        for file in resolved {
+                            if !entry.files.iter().any(|known| known.index == file.index) {
+                                entry.files.push(file);
+                            }
+                        }
+                        entry.files.sort_by_key(|file| file.index);
+                    } else {
+                        entry.record.picks.push(pick);
                     }
                     true
                 }
@@ -104,9 +119,10 @@ impl Transfers {
                 .get(&hash)
                 .map(|entry| entry.record.trackers.clone())
                 .unwrap_or_default();
-            let outcome = match engine::resolve(&transfers.session, &hash, &trackers).await {
-                Ok(metadata) => transfers.attach(&hash, metadata).await,
-                Err(error) => Err(AppError::internal(format!("{error:#}"))),
+            let outcome = match tokio::time::timeout(RESOLVE_TIMEOUT, engine::resolve(&transfers.session, &hash, &trackers)).await {
+                Ok(Ok(metadata)) => transfers.attach(&hash, metadata).await,
+                Ok(Err(error)) => Err(AppError::internal(format!("{error:#}"))),
+                Err(_) => Err(AppError::internal("Timed out while fetching torrent metadata.")),
             };
             if let Err(error) = outcome {
                 transfers.fail(&hash, error.message).await;
@@ -118,6 +134,7 @@ impl Transfers {
     }
 
     async fn fail(&self, info_hash: &str, message: String) {
+        self.search.mark_failed(info_hash);
         if let Some(entry) = self.entries().get_mut(info_hash) {
             entry.record.error = Some(message);
             entry.resolving = None;
@@ -149,7 +166,11 @@ impl Transfers {
             .map_err(|error| AppError::internal(format!("{error:#}")))?;
         let attached = match self.entries().get_mut(info_hash) {
             Some(entry) => {
-                entry.attach(handle.clone());
+                entry.attach(handle.clone(), metadata.files);
+                if !entry.record.picks.is_empty() {
+                    entry.files = pick::resolve(&entry.record.picks, &entry.available, &entry.record.name, &entry.files);
+                    entry.record.picks.clear();
+                }
                 entry.resolving = None;
                 entry.record.error = None;
                 true

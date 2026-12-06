@@ -5,6 +5,8 @@ use ts_rs::TS;
 use watchit_core::{AppError, AppResult, Viewer};
 
 use super::TorrentResult;
+use crate::quality::QualityProfile;
+use crate::search::LocalHints;
 use crate::service::Torrents;
 use crate::title_id::TitleId;
 
@@ -14,6 +16,7 @@ pub struct SearchQuery {
     season: Option<u32>,
     #[serde(default)]
     unfiltered: bool,
+    profile: Option<QualityProfile>,
 }
 
 #[derive(Serialize, TS)]
@@ -30,8 +33,16 @@ pub async fn search(State(torrents): State<Torrents>, viewer: Viewer, Query(quer
         (title, None) => title,
     };
     let quality = torrents.quality(viewer.profile).await?;
+    let quality = match query.profile {
+        Some(profile) => quality.with_profile(profile),
+        None => quality,
+    };
     let quality = if query.unfiltered { quality.without_filters() } else { quality };
-    let found = torrents.search().ranked(&title, &quality).await?;
+    let hints = match torrents.transfers().await {
+        Ok(transfers) => transfers.local_hints(&title),
+        Err(_) => LocalHints::default(),
+    };
+    let found = torrents.search().ranked_with_hints(&title, &quality, &hints).await?;
     Ok(Json(SearchResponse {
         results: found.candidates.into_iter().map(|candidate| candidate.result).collect(),
         hidden: found.hidden,

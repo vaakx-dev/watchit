@@ -13,10 +13,12 @@ use watchit_core::{AppError, AppResult, JsonBody, Viewer};
 
 use super::control::Change;
 use super::model::{Kind, Transfer};
+use super::prebuffer::PrebufferStatus;
 use super::record::{Choice, Pick};
 use super::{SeasonRequest, TransferEvent};
 use crate::bandwidth::SpeedStatus;
 use crate::locations::Disk;
+use crate::quality::QualityProfile;
 use crate::service::Torrents;
 use crate::title_id::TitleId;
 
@@ -71,6 +73,16 @@ pub struct TransferPatch {
     #[serde(default)]
     #[ts(optional)]
     queue_position: Option<u32>,
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "torrents/")]
+pub struct PrebufferRequest {
+    title_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    profile: Option<QualityProfile>,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +151,37 @@ pub async fn update(State(torrents): State<Torrents>, Path(id): Path<String>, Js
 pub async fn remove(State(torrents): State<Torrents>, Path(id): Path<String>, Query(query): Query<DeleteQuery>) -> AppResult<StatusCode> {
     let transfers = torrents.transfers().await?;
     transfers.remove(&id, query.delete_files).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn start_prebuffer(
+    State(torrents): State<Torrents>,
+    viewer: Viewer,
+    JsonBody(body): JsonBody<PrebufferRequest>,
+) -> AppResult<Json<PrebufferStatus>> {
+    let quality = torrents.quality(viewer.profile).await?;
+    let quality = match body.profile {
+        Some(profile) => quality.with_profile(profile),
+        None => quality,
+    };
+    let transfers = torrents.transfers().await?;
+    transfers.start_prebuffer(&body.title_id, quality).await.map(Json)
+}
+
+pub async fn prebuffer_status(State(torrents): State<Torrents>, Path(title_id): Path<String>) -> AppResult<Json<PrebufferStatus>> {
+    let transfers = torrents.transfers().await?;
+    transfers.prebuffer_status(&title_id).map(Json)
+}
+
+pub async fn cancel_prebuffer(State(torrents): State<Torrents>, Path(title_id): Path<String>) -> AppResult<StatusCode> {
+    let transfers = torrents.transfers().await?;
+    transfers.cancel_prebuffer(&title_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn clear_prebuffers(State(torrents): State<Torrents>) -> AppResult<StatusCode> {
+    let transfers = torrents.transfers().await?;
+    transfers.clear_prebuffers().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

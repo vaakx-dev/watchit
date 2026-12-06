@@ -36,12 +36,12 @@ impl Transfers {
                 .unwrap_or_else(|| queue::next_rank(&self.entries()));
             match handle {
                 Some(handle) => {
+                    let available = engine::files_of(&handle).unwrap_or_default();
                     if !entry.record.picks.is_empty() {
-                        let available = engine::files_of(&handle).unwrap_or_default();
                         entry.files = pick::resolve(&entry.record.picks, &available, &entry.record.name, &entry.files);
                         entry.record.picks.clear();
                     }
-                    entry.attach(handle);
+                    entry.attach(handle, available);
                 }
                 None => {
                     if !entry.files.is_empty() {

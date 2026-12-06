@@ -13,6 +13,20 @@ use crate::title_id::TitleId;
 use crate::transfers::model::Kind;
 use crate::transfers::{Entry, Transfers};
 
+struct PendingSource {
+    index: usize,
+    name: String,
+}
+
+struct PendingJob {
+    info_hash: String,
+    handle: Handle,
+    title_id: String,
+    labels: Vec<String>,
+    video: PendingSource,
+    subtitles: Vec<PendingSource>,
+}
+
 struct Source {
     index: usize,
     name: String,
@@ -27,11 +41,11 @@ struct Job {
     subtitles: Vec<Source>,
 }
 
-fn source(transfers: &Transfers, handle: &Handle, index: usize, name: &str) -> Option<Source> {
-    let path = transfers.disk_path(handle, index).ok()?;
+fn resolve_source(transfers: &Transfers, handle: &Handle, pending: PendingSource) -> Option<Source> {
+    let path = transfers.disk_path(handle, pending.index).ok()?;
     Some(Source {
-        index,
-        name: name.to_owned(),
+        index: pending.index,
+        name: pending.name,
         path,
     })
 }
@@ -42,7 +56,7 @@ fn labels(entry: &Entry, file_name: &str) -> Vec<String> {
     resolution.into_iter().chain([entry.record.info_hash[..8].to_owned()]).collect()
 }
 
-fn jobs_of(transfers: &Transfers, entry: &Entry) -> Vec<Job> {
+fn jobs_of(entry: &Entry) -> Vec<PendingJob> {
     let Some(handle) = entry
         .handle
         .as_ref()
@@ -73,17 +87,21 @@ fn jobs_of(transfers: &Transfers, entry: &Entry) -> Vec<Job> {
         if owned.iter().any(|subtitle| !entry.file_complete(subtitle.index)) {
             continue;
         }
-        let Some(video) = source(transfers, handle, file.index, &file.name) else {
-            continue;
-        };
-        jobs.push(Job {
+        jobs.push(PendingJob {
             info_hash: entry.record.info_hash.clone(),
+            handle: Arc::clone(handle),
             title_id: wanted.title_id.to_owned(),
             labels: labels(entry, &file.name),
-            video,
+            video: PendingSource {
+                index: file.index,
+                name: file.name.clone(),
+            },
             subtitles: owned
                 .iter()
-                .filter_map(|subtitle| source(transfers, handle, subtitle.index, &subtitle.name))
+                .map(|subtitle| PendingSource {
+                    index: subtitle.index,
+                    name: subtitle.name.clone(),
+                })
                 .collect(),
         });
     }
@@ -133,18 +151,36 @@ impl Transfers {
         if self.importing.swap(true, Ordering::AcqRel) {
             return;
         }
-        let jobs: Vec<Job> = self.entries().values().flat_map(|entry| jobs_of(self, entry)).collect();
+        let jobs: Vec<PendingJob> = self.entries().values().flat_map(jobs_of).collect();
         if jobs.is_empty() {
             self.importing.store(false, Ordering::Release);
             return;
         }
         let transfers = Arc::clone(self);
         tokio::spawn(async move {
-            for job in jobs {
-                transfers.import(job).await;
+            for pending in jobs {
+                if let Some(job) = transfers.resolve_job(pending) {
+                    transfers.import(job).await;
+                }
             }
             transfers.importing.store(false, Ordering::Release);
         });
+    }
+
+    fn resolve_job(&self, pending: PendingJob) -> Option<Job> {
+        let video = resolve_source(self, &pending.handle, pending.video)?;
+        let subtitles = pending
+            .subtitles
+            .into_iter()
+            .filter_map(|subtitle| resolve_source(self, &pending.handle, subtitle))
+            .collect();
+        Some(Job {
+            info_hash: pending.info_hash,
+            title_id: pending.title_id,
+            labels: pending.labels,
+            video,
+            subtitles,
+        })
     }
 
     async fn library_base(&self, title_id: &str) -> Option<PathBuf> {

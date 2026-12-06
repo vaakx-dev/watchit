@@ -11,11 +11,16 @@ pub use store::{create_table, load, save};
 
 use crate::bandwidth::{Schedule, WhileWatching};
 
+const DEFAULT_DISK_BUDGET_BYTES: u64 = 50 * 1024 * 1024 * 1024;
 const DEFAULT_SEED_RATIO: f64 = 1.0;
 const DEFAULT_MAX_ACTIVE: u32 = 3;
 const DEFAULT_ALT_DOWNLOAD_BPS: u32 = 1024 * 1024;
 const DEFAULT_ALT_UPLOAD_BPS: u32 = 256 * 1024;
 const DEFAULT_WHILE_WATCHING_BPS: u32 = 1024 * 1024;
+
+fn default_auto_remove_watched() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -34,13 +39,15 @@ pub struct Settings {
     pub schedule: Schedule,
     pub while_watching: WhileWatching,
     pub while_watching_bps: Option<u32>,
+    #[serde(default = "default_auto_remove_watched")]
+    pub auto_remove_watched: bool,
 }
 
 impl Settings {
     pub fn defaults(download_dir: PathBuf) -> Self {
         Self {
             download_dir,
-            disk_budget_bytes: None,
+            disk_budget_bytes: Some(DEFAULT_DISK_BUDGET_BYTES),
             max_download_bps: None,
             max_upload_bps: None,
             seed_ratio: Some(DEFAULT_SEED_RATIO),
@@ -51,6 +58,7 @@ impl Settings {
             schedule: Schedule::defaults(),
             while_watching: WhileWatching::Pause,
             while_watching_bps: Some(DEFAULT_WHILE_WATCHING_BPS),
+            auto_remove_watched: true,
         }
     }
 

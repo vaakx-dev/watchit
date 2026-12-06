@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::admission::Admission;
 use crate::locations::root_of;
 use crate::settings::Settings;
+use crate::transfers::evict::STREAM_IDLE_PAUSE_SECS;
 use crate::transfers::model::Kind;
 use crate::transfers::{Entry, Progress};
 
@@ -42,7 +43,7 @@ fn seeding_done(entry: &Entry, progress: &Progress, settings: &Settings) -> bool
     settings.seeding_done(ratio, entry.record.seeded_seconds / 60)
 }
 
-fn slot(entry: &Entry, settings: &Settings, admission: &mut Admission) -> Slot {
+fn slot(entry: &Entry, settings: &Settings, admission: &mut Admission, now: i64, prebuffering: bool) -> Slot {
     let progress = entry.progress();
     if entry.handle.is_none() {
         Slot::Resolving
@@ -57,7 +58,11 @@ fn slot(entry: &Entry, settings: &Settings, admission: &mut Admission) -> Slot {
             Slot::Seeding
         }
     } else if entry.record.kind == Kind::Stream {
-        Slot::Streaming
+        if !prebuffering && now.saturating_sub(entry.record.last_used_at) >= STREAM_IDLE_PAUSE_SECS {
+            Slot::Paused
+        } else {
+            Slot::Streaming
+        }
     } else {
         match admission.admit(&root_of(&entry.record.download_dir), progress.remaining()) {
             Ok(()) => Slot::Active,
@@ -74,11 +79,18 @@ pub fn used_by_drive(entries: &HashMap<String, Entry>) -> HashMap<PathBuf, u64> 
     used
 }
 
-pub fn assign_slots(entries: &mut HashMap<String, Entry>, settings: &Settings, used: HashMap<PathBuf, u64>) {
+pub fn assign_slots(
+    entries: &mut HashMap<String, Entry>,
+    settings: &Settings,
+    used: HashMap<PathBuf, u64>,
+    now: i64,
+    prebuffering: &HashSet<String>,
+) {
     let mut admission = Admission::new(settings, used);
     let mut line: Vec<&mut Entry> = entries.values_mut().collect();
     line.sort_by_key(|entry| (entry.queue_rank, entry.record.added_at));
     for entry in line {
-        entry.slot = slot(entry, settings, &mut admission);
+        let protected = prebuffering.contains(&entry.record.info_hash);
+        entry.slot = slot(entry, settings, &mut admission, now, protected);
     }
 }

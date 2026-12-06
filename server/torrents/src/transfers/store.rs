@@ -151,3 +151,21 @@ pub fn delete(conn: &Connection, info_hash: &str) -> AppResult<()> {
     conn.execute("DELETE FROM transfers WHERE info_hash = ?1", [info_hash])?;
     Ok(())
 }
+
+pub fn watched_ids(conn: &Connection) -> AppResult<std::collections::HashSet<String>> {
+    let has_table: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'library_entries')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_table {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut query = conn.prepare_cached("SELECT DISTINCT id FROM library_entries WHERE status = 'watched'")?;
+    let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+    let mut ids = std::collections::HashSet::new();
+    for row in rows {
+        ids.insert(row?);
+    }
+    Ok(ids)
+}

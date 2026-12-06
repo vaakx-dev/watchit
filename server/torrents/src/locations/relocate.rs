@@ -7,7 +7,7 @@ use watchit_core::{AppError, AppResult};
 
 use super::mover::{Relocation, move_files, remove_empty_parents};
 use super::volume::{free_bytes, same_volume};
-use crate::engine::{self, AddRequest, Handle, Metadata};
+use crate::engine::{self, AddRequest, Handle, Metadata, MetadataFile};
 use crate::transfers::add::valid_info_hash;
 use crate::transfers::model::{Kind, Transfer};
 use crate::transfers::snapshot::snapshot;
@@ -18,7 +18,6 @@ const RESTORE_ATTEMPTS: u32 = 50;
 const RESTORE_WAIT: Duration = Duration::from_millis(100);
 
 pub struct Moving {
-    pub target: PathBuf,
     pub before: Transfer,
 }
 
@@ -75,7 +74,7 @@ impl Transfers {
                     None
                 }
                 Some(handle) => {
-                    self.begin_move(entry, &target);
+                    self.begin_move(entry);
                     Some(Job {
                         info_hash: info_hash.clone(),
                         handle,
@@ -99,14 +98,11 @@ impl Transfers {
         self.transfer(&info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))
     }
 
-    fn begin_move(&self, entry: &mut Entry, target: &Path) {
+    fn begin_move(&self, entry: &mut Entry) {
         let before = snapshot(entry);
         entry.detach();
         entry.file_error = None;
-        entry.relocation = Some(Moving {
-            target: target.to_path_buf(),
-            before,
-        });
+        entry.relocation = Some(Moving { before });
     }
 
     pub async fn relocate_all(self: &Arc<Self>) {
@@ -147,13 +143,12 @@ impl Transfers {
                 entry.relocation = None;
                 entry.file_error = outcome.err();
                 match reattached {
-                    Ok(handle) => {
+                    Ok((handle, available)) => {
                         entry.record.download_dir = location;
-                        entry.attach(handle);
+                        entry.attach(handle, available);
                         entry.record.error = None;
                         if !entry.record.picks.is_empty() {
-                            let available = engine::files_of(entry.handle.as_ref().expect("handle just set")).unwrap_or_default();
-                            entry.files = pick::resolve(&entry.record.picks, &available, &entry.record.name, &entry.files);
+                            entry.files = pick::resolve(&entry.record.picks, &entry.available, &entry.record.name, &entry.files);
                             entry.record.picks.clear();
                         }
                     }
@@ -233,19 +228,21 @@ impl Transfers {
         let _ = tokio::fs::remove_file(&kept).await;
     }
 
-    async fn reattach(&self, job: &Job, location: &Path) -> anyhow::Result<Handle> {
+    async fn reattach(&self, job: &Job, location: &Path) -> anyhow::Result<(Handle, Vec<MetadataFile>)> {
         self.restore_progress(&job.info_hash).await;
         let metadata = Metadata::of(&job.handle)?;
+        let output_folder = output_under(&job.handle, &job.from_dir, location);
         let request = {
             let entries = self.entries();
             let entry = entries.get(&job.info_hash).ok_or_else(|| anyhow::anyhow!("The transfer was removed."))?;
             AddRequest {
-                output_folder: output_under(&job.handle, &job.from_dir, location),
+                output_folder,
                 only_files: entry.files.iter().map(|file| file.index).collect(),
                 paused: entry.record.paused || entry.record.kind == Kind::Download,
                 trackers: entry.record.trackers.clone(),
             }
         };
-        engine::add_resolved(&self.session, &metadata, request).await
+        let handle = engine::add_resolved(&self.session, &metadata, request).await?;
+        Ok((handle, metadata.files))
     }
 }

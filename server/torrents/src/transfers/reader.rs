@@ -6,9 +6,12 @@ use axum::http::StatusCode;
 use tokio::io::{AsyncRead, AsyncSeek};
 use watchit_core::{AppError, AppResult};
 
-use super::record::FileRecord;
+use super::pick;
+use super::record::{Choice, Pick};
 use super::{Transfers, now};
-use crate::engine::{self, Handle, MetadataFile};
+use crate::engine::{Handle, MetadataFile};
+use crate::release::episode;
+use crate::title_id::TitleId;
 
 const METADATA_WAIT: Duration = Duration::from_secs(90);
 
@@ -38,13 +41,32 @@ impl Drop for ReaderGuard {
     }
 }
 
+fn selected_title_id(record_title_id: &str, path: &str, torrent_name: &str) -> String {
+    let series = TitleId::parse(record_title_id).ok().map(|parsed| match parsed {
+        TitleId::Title(id) => id,
+        TitleId::Episode { series, .. } => series,
+    });
+    if let (Some(series), Some(found)) = (series, episode::file_episode(path, torrent_name)) {
+        return TitleId::episode(&series, found.season, found.episode).to_string();
+    }
+    record_title_id.to_owned()
+}
+
 fn engine_error(error: anyhow::Error) -> AppError {
     AppError::new(StatusCode::BAD_GATEWAY, format!("{error:#}"))
 }
 
+struct ReadStart {
+    name: String,
+    len: u64,
+    guard: ReaderGuard,
+    changed: bool,
+    sync_files: Option<std::collections::HashSet<usize>>,
+}
+
 impl Transfers {
-    pub async fn ready_handle(&self, info_hash: &str) -> AppResult<Handle> {
-        let waiting = tokio::time::timeout(METADATA_WAIT, async {
+    pub async fn wait_for_metadata(&self, info_hash: &str, timeout: Duration) -> AppResult<Handle> {
+        let waiting = tokio::time::timeout(timeout, async {
             loop {
                 let resolved = self.resolved.notified();
                 tokio::pin!(resolved);
@@ -62,48 +84,109 @@ impl Transfers {
                 resolved.await;
             }
         });
-        waiting
-            .await
-            .map_err(|_| AppError::new(StatusCode::GATEWAY_TIMEOUT, "Torrent metadata did not arrive in time.").retry_after(5))?
+        waiting.await.map_err(|_| {
+            self.search.mark_failed(info_hash);
+            AppError::new(StatusCode::GATEWAY_TIMEOUT, "Torrent metadata did not arrive in time.").retry_after(5)
+        })?
     }
 
-    pub fn select_file(&self, info_hash: &str, index: usize, handle: &Handle) -> AppResult<MetadataFile> {
-        let available = engine::files_of(handle).map_err(engine_error)?;
-        let file = available
-            .into_iter()
+    pub async fn ready_handle(&self, info_hash: &str) -> AppResult<Handle> {
+        self.wait_for_metadata(info_hash, METADATA_WAIT).await
+    }
+
+    pub async fn file_head(&self, info_hash: &str, index: usize) -> AppResult<(String, u64)> {
+        self.ready_handle(info_hash).await?;
+        let entries = self.entries();
+        let entry = entries.get(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+        let file = entry
+            .available
+            .iter()
             .find(|file| file.index == index)
             .ok_or_else(|| AppError::not_found("File not found in torrent."))?;
+        Ok((file.path.clone(), file.size_bytes))
+    }
+
+    pub fn select_file(&self, info_hash: &str, index: usize) -> AppResult<(MetadataFile, bool)> {
         let mut entries = self.entries();
         let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
-        if !entry.files.iter().any(|known| known.index == index) {
-            entry.files.push(FileRecord {
-                index,
-                name: file.path.clone(),
-                size_bytes: file.size_bytes,
-                title_id: None,
-            });
-            entry.files.sort_by_key(|known| known.index);
+        let file = entry
+            .available
+            .iter()
+            .find(|file| file.index == index)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("File not found in torrent."))?;
+        let changed = !entry.files.iter().any(|known| known.index == index);
+        if changed {
+            let title_id = selected_title_id(&entry.record.title_id, &file.path, &entry.record.name);
+            let pick = Pick {
+                title_id,
+                choice: Choice::Files { indexes: vec![index] },
+            };
+            entry.files = pick::resolve(&[pick], &entry.available, &entry.record.name, &entry.files);
         }
         entry.record.last_used_at = now();
         entry.focus = Some(index);
+        if entry.prebuffer_file == Some(index) {
+            entry.prebuffer_file = None;
+        }
         drop(entries);
+        self.prebuffers.claim(info_hash, index);
         self.wake();
-        Ok(file)
+        Ok((file, changed))
     }
 
-    fn start_reading(self: &Arc<Self>, info_hash: &str, index: usize, handle: &Handle) -> AppResult<(String, u64, ReaderGuard)> {
-        let file = self.select_file(info_hash, index, handle)?;
-        if let Some(entry) = self.entries().get_mut(info_hash) {
-            entry.readers += 1;
+    pub fn select_prebuffer_file(&self, info_hash: &str, index: usize) -> AppResult<bool> {
+        let mut entries = self.entries();
+        let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+        let file = entry
+            .available
+            .iter()
+            .find(|file| file.index == index)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("File not found in torrent."))?;
+        let changed = !entry.files.iter().any(|known| known.index == index);
+        if changed {
+            let title_id = selected_title_id(&entry.record.title_id, &file.path, &entry.record.name);
+            let pick = Pick {
+                title_id,
+                choice: Choice::Files { indexes: vec![index] },
+            };
+            entry.files = pick::resolve(&[pick], &entry.available, &entry.record.name, &entry.files);
         }
-        Ok((
-            file.path,
-            file.size_bytes,
-            ReaderGuard {
+        entry.record.last_used_at = now();
+        entry.prebuffer_file = Some(index);
+        drop(entries);
+        self.wake();
+        Ok(changed)
+    }
+
+    fn start_reading(self: &Arc<Self>, info_hash: &str, index: usize) -> AppResult<ReadStart> {
+        let (file, changed) = self.select_file(info_hash, index)?;
+        let sync_files = {
+            let mut entries = self.entries();
+            let Some(entry) = entries.get_mut(info_hash) else {
+                return Err(AppError::not_found("Transfer not found."));
+            };
+            entry.readers += 1;
+            let progress = entry.progress();
+            let wanted = crate::queue::wanted_files(entry, &progress);
+            let missing_in_engine = entry
+                .engine
+                .as_ref()
+                .and_then(|view| view.only_files.as_ref())
+                .is_none_or(|only| !only.contains(&index));
+            (changed || missing_in_engine).then(|| wanted.into_iter().collect())
+        };
+        Ok(ReadStart {
+            name: file.path,
+            len: file.size_bytes,
+            guard: ReaderGuard {
                 transfers: Arc::clone(self),
                 info_hash: info_hash.to_owned(),
             },
-        ))
+            changed,
+            sync_files,
+        })
     }
 
     pub fn disk_path(&self, handle: &Handle, index: usize) -> AppResult<PathBuf> {
@@ -120,7 +203,16 @@ impl Transfers {
 
     pub async fn open_file(self: &Arc<Self>, info_hash: &str, index: usize) -> AppResult<OpenedFile> {
         let handle = self.ready_handle(info_hash).await?;
-        let (name, len, guard) = self.start_reading(info_hash, index, &handle)?;
+        let ReadStart {
+            name,
+            len,
+            guard,
+            changed,
+            sync_files,
+        } = self.start_reading(info_hash, index)?;
+        if changed {
+            let _ = self.persist(info_hash).await;
+        }
         if self.complete_file(info_hash, index) {
             let file = tokio::fs::File::open(self.finished_path(info_hash, &handle, index)?)
                 .await
@@ -131,6 +223,12 @@ impl Transfers {
                 reader: Box::new(file),
                 guard,
             });
+        }
+        if let Some(files) = sync_files {
+            let _ = self.session.update_only_files(&handle, &files).await;
+        }
+        if crate::engine::is_paused(&handle) {
+            let _ = self.session.unpause(&handle).await;
         }
         handle.wait_until_initialized().await.map_err(engine_error)?;
         let stream = handle.clone().stream(index).await.map_err(engine_error)?;

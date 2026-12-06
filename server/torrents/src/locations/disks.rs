@@ -5,6 +5,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::volume::{free_bytes, root_of};
+use crate::queue;
 use crate::transfers::Transfers;
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -17,17 +18,9 @@ pub struct Disk {
 }
 
 impl Transfers {
-    pub fn used_by_drive(&self) -> BTreeMap<PathBuf, u64> {
-        let mut used = BTreeMap::new();
-        for entry in self.entries().values() {
-            *used.entry(root_of(&entry.record.download_dir)).or_insert(0) += entry.progress().downloaded_bytes;
-        }
-        used
-    }
-
     pub fn disks(&self) -> Vec<Disk> {
         let settings = self.settings();
-        let mut drives = self.used_by_drive();
+        let mut drives: BTreeMap<PathBuf, u64> = queue::used_by_drive(&self.entries()).into_iter().collect();
         drives.entry(root_of(&settings.download_dir)).or_insert(0);
         drives
             .into_iter()

@@ -1,18 +1,15 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use librqbit::TorrentStatsState;
 use librqbit::limits::LimitsConfig;
 
-use super::Transfers;
-use super::entry::Entry;
-use super::model::Kind;
+use super::evict::{self, EvictPolicy, STREAM_CACHE_BUDGET_BYTES};
+use super::{Transfers, now, store};
 use crate::bandwidth;
 use crate::engine::{self, Handle};
-use crate::locations::root_of;
 use crate::queue;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -41,8 +38,9 @@ impl Transfers {
             last = Instant::now();
             self.refresh_engine().await;
             self.account(elapsed);
-            self.sample_readiness(elapsed).await;
             self.reconcile().await;
+            self.sample_readiness(elapsed).await;
+            self.emit_changes();
             self.import_finished();
             ticks += 1;
             if ticks.is_multiple_of(PERSIST_EVERY) {
@@ -65,6 +63,11 @@ impl Transfers {
             };
             entry.live_uploaded = uploaded;
             entry.record.uploaded_bytes += delta;
+            if matches!(progress.engine_state(), Some(TorrentStatsState::Error)) {
+                self.search.mark_failed(&entry.record.info_hash);
+            } else if progress.finished() {
+                self.search.clear_failed(&entry.record.info_hash);
+            }
             if progress.is_live() && progress.finished() {
                 entry.seeding_millis += elapsed.as_millis() as u64;
                 entry.record.seeded_seconds += entry.seeding_millis / 1000;
@@ -82,11 +85,13 @@ impl Transfers {
         }
     }
 
-    fn plan(&self) -> Vec<Action> {
+    fn plan(&self, watched_ids: &HashSet<String>) -> Vec<Action> {
         let settings = self.settings();
+        let current_time = now();
+        let prebuffering = self.prebuffers.hashes();
         let mut entries = self.entries();
         let used = queue::used_by_drive(&entries);
-        queue::assign_slots(&mut entries, &settings, used.clone());
+        queue::assign_slots(&mut entries, &settings, used.clone(), current_time, &prebuffering);
         let limits = bandwidth::steer_background(&mut entries, self.bandwidth.background());
         let mut actions: Vec<Action> = limits.into_iter().map(|(handle, limits)| Action::Limit(handle, limits)).collect();
 
@@ -107,28 +112,26 @@ impl Transfers {
             }
         }
 
-        if let Some(budget) = settings.disk_budget_bytes {
-            let mut over: HashMap<PathBuf, u64> = used.into_iter().map(|(drive, bytes)| (drive, bytes.saturating_sub(budget))).collect();
-            let mut evictable: Vec<&Entry> = entries
-                .values()
-                .filter(|entry| entry.record.kind == Kind::Stream && entry.readers == 0 && entry.relocation.is_none())
-                .collect();
-            evictable.sort_by_key(|entry| entry.record.last_used_at);
-            for entry in evictable {
-                let excess = over.entry(root_of(&entry.record.download_dir)).or_insert(0);
-                if *excess == 0 {
-                    continue;
-                }
-                *excess = excess.saturating_sub(entry.progress().downloaded_bytes);
-                actions.push(Action::Evict(entry.record.info_hash.clone()));
-            }
-        }
+        let candidates = evict::candidates(&entries, &prebuffering, watched_ids);
+        let policy = EvictPolicy {
+            disk_budget_bytes: settings.disk_budget_bytes,
+            stream_cache_budget_bytes: STREAM_CACHE_BUDGET_BYTES,
+            auto_remove_watched: settings.auto_remove_watched,
+            now: current_time,
+        };
+        let evictions = evict::plan_evictions(&candidates, &policy);
+        actions.extend(evictions.into_iter().map(Action::Evict));
         actions
     }
 
     pub async fn reconcile(&self) {
         self.steer_bandwidth().await;
-        let actions = self.plan();
+        let watched_ids = if self.entries().is_empty() {
+            HashSet::new()
+        } else {
+            self.db.run(|conn| store::watched_ids(conn)).await.unwrap_or_default()
+        };
+        let actions = self.plan(&watched_ids);
         let acted = !actions.is_empty();
         for action in actions {
             let outcome = match action {
@@ -140,7 +143,11 @@ impl Transfers {
                     handle.set_ratelimits(limits);
                     Ok(())
                 }
-                Action::Evict(hash) => self.remove(&hash, true).await.map_err(|error| anyhow::anyhow!(error.message)),
+                Action::Evict(hash) => self
+                    .evict(&hash, &watched_ids)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| anyhow::anyhow!(error.message)),
             };
             if let Err(error) = outcome {
                 tracing::warn!(error = format!("{error:#}"), "transfer scheduling step failed");

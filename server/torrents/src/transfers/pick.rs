@@ -120,3 +120,133 @@ pub fn resolve(picks: &[Pick], available: &[MetadataFile], torrent_name: &str, e
     }
     chosen.into_values().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0
+        }
+
+        fn usize(&mut self, max: usize) -> usize {
+            (self.next() as usize) % max
+        }
+    }
+
+    fn file(index: usize, path: &str, size_bytes: u64) -> MetadataFile {
+        MetadataFile {
+            index,
+            path: path.to_owned(),
+            size_bytes,
+        }
+    }
+
+    #[test]
+    fn resolves_season_pack_with_subtitles_and_ignores_samples() {
+        let available = vec![
+            file(0, "Show.S01E01.1080p.mkv", 1_500_000_000),
+            file(1, "Show.S01E01.1080p.en.srt", 40_000),
+            file(2, "Show.S01E02.1080p.mkv", 1_600_000_000),
+            file(3, "Show.S02E01.1080p.mkv", 1_700_000_000),
+            file(4, "Sample/Show.S01E01.sample.mkv", 50_000_000),
+        ];
+        let picks = vec![Pick {
+            title_id: "tt1234567".to_owned(),
+            choice: Choice::Season { season: 1 },
+        }];
+        let chosen = resolve(&picks, &available, "Show.S01-S02.1080p", &[]);
+        let indexes: Vec<usize> = chosen.iter().map(|item| item.index).collect();
+        assert_eq!(indexes, vec![0, 1, 2]);
+        assert_eq!(chosen[0].title_id.as_deref(), Some("tt1234567:1:1"));
+        assert_eq!(chosen[1].title_id, None);
+        assert_eq!(chosen[2].title_id.as_deref(), Some("tt1234567:1:2"));
+    }
+
+    #[test]
+    fn merges_picks_without_overwriting_existing_title_ids() {
+        let available = vec![
+            file(0, "Show.S01E01.mkv", 1_000_000),
+            file(1, "Show.S01E02.mkv", 1_000_000),
+        ];
+        let first = resolve(
+            &[Pick {
+                title_id: "tt1234567:1:1".to_owned(),
+                choice: Choice::Files { indexes: vec![0] },
+            }],
+            &available,
+            "Show.S01",
+            &[],
+        );
+        let second = resolve(
+            &[Pick {
+                title_id: "tt1234567:1:2".to_owned(),
+                choice: Choice::Files { indexes: vec![1] },
+            }],
+            &available,
+            "Show.S01",
+            &first,
+        );
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[0].title_id.as_deref(), Some("tt1234567:1:1"));
+        assert_eq!(second[1].title_id.as_deref(), Some("tt1234567:1:2"));
+    }
+
+    #[test]
+    fn seeded_resolve_is_sorted_unique_and_idempotent() {
+        let mut rng = Rng(0x91C4_5EED_0001);
+        for _ in 0..80 {
+            let count = rng.usize(10) + 1;
+            let available: Vec<MetadataFile> = (0..count)
+                .map(|idx| {
+                    let season = (rng.usize(3) + 1) as u32;
+                    let ep = (idx + 1) as u32;
+                    let path = match rng.usize(4) {
+                        0 => format!("Show.S{season:02}E{ep:02}.mkv"),
+                        1 => format!("Show.S{season:02}E{ep:02}.en.srt"),
+                        2 => format!("Sample/Show.S{season:02}E{ep:02}.sample.mkv"),
+                        _ => format!("Extras/Featurette.{idx}.mp4"),
+                    };
+                    file(idx, &path, (rng.next() % 2_000_000) + 1000)
+                })
+                .collect();
+            let picks = vec![
+                Pick {
+                    title_id: "tt7654321".to_owned(),
+                    choice: match rng.usize(4) {
+                        0 => Choice::Main,
+                        1 => Choice::All,
+                        2 => Choice::Season {
+                            season: (rng.usize(3) + 1) as u32,
+                        },
+                        _ => Choice::Files {
+                            indexes: vec![rng.usize(count)],
+                        },
+                    },
+                },
+            ];
+            let once = resolve(&picks, &available, "Show.S01-S03", &[]);
+            let twice = resolve(&picks, &available, "Show.S01-S03", &once);
+
+            let valid: HashSet<usize> = available.iter().map(|item| item.index).collect();
+            let mut seen = HashSet::new();
+            for pair in once.windows(2) {
+                assert!(pair[0].index < pair[1].index);
+            }
+            for item in &once {
+                assert!(valid.contains(&item.index));
+                assert!(seen.insert(item.index));
+            }
+            assert_eq!(once.len(), twice.len());
+            for (a, b) in once.iter().zip(&twice) {
+                assert_eq!((a.index, &a.name, a.size_bytes, &a.title_id), (b.index, &b.name, b.size_bytes, &b.title_id));
+            }
+        }
+    }
+}

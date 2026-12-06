@@ -188,3 +188,63 @@ pub fn file_episode(path: &str, torrent_name: &str) -> Option<EpisodeNumber> {
         })?;
     Some(EpisodeNumber { season, episode })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0
+        }
+
+        fn range(&mut self, low: u32, high: u32) -> u32 {
+            low + (self.next() % u64::from(high - low + 1)) as u32
+        }
+    }
+
+    #[test]
+    fn parses_common_episode_and_pack_patterns() {
+        assert_eq!(season_episode("Show.S02E05.1080p.WEB-DL"), Some((2, vec![5])));
+        assert_eq!(season_episode("Show.S01E01-E03.mkv"), Some((1, vec![1, 2, 3])));
+        assert_eq!(season_episode("Show 3x07 Title"), Some((3, vec![7])));
+        assert_eq!(
+            file_episode("Season 04/Episode 09.mkv", "Show.Complete"),
+            Some(EpisodeNumber { season: 4, episode: 9 })
+        );
+        assert_eq!(
+            file_episode("05.mkv", "Show.S02.1080p.BluRay"),
+            Some(EpisodeNumber { season: 2, episode: 5 })
+        );
+        assert!(coverage("Show.S01-S03.Complete.1080p").is_pack_for(2));
+        assert!(!coverage("Show.S01-S03.Complete.1080p").is_pack_for(4));
+        assert!(coverage("Show.Complete.Series.1080p").is_pack_for(7));
+        assert!(!coverage("Show.S02E05.1080p").is_pack_for(2));
+    }
+
+    #[test]
+    fn seeded_episode_roundtrip_and_pack_properties() {
+        let mut rng = Rng(0x5EED_E915_0DE5);
+        for _ in 0..200 {
+            let season = rng.range(1, 30);
+            let ep = rng.range(1, 99);
+            let sxxeyy = format!("Series.Name.S{season:02}E{ep:02}.1080p.WEB-DL.mkv");
+            assert_eq!(file_episode(&sxxeyy, "Series.Name"), Some(EpisodeNumber { season, episode: ep }));
+            assert!(!coverage(&sxxeyy).is_pack_for(season));
+
+            let xformat = format!("Series {season}x{ep:02}.mkv");
+            assert_eq!(file_episode(&xformat, "Series"), Some(EpisodeNumber { season, episode: ep }));
+
+            let span = rng.range(0, 8);
+            let end = season + span;
+            let pack = format!("Series.Name.S{season:02}-S{end:02}.1080p.BluRay");
+            let cov = coverage(&pack);
+            for probe in 1..=(end + 2) {
+                assert_eq!(cov.is_pack_for(probe), probe >= season && probe <= end);
+            }
+        }
+    }
+}

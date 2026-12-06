@@ -7,7 +7,7 @@ use tokio::task::AbortHandle;
 use super::engine_view::EngineView;
 use super::model::Transfer;
 use super::record::{FileRecord, Record};
-use crate::engine::Handle;
+use crate::engine::{Handle, MetadataFile};
 use crate::locations::{LibraryLink, Moving};
 use crate::queue::Slot;
 use crate::readiness::Tracker;
@@ -15,6 +15,7 @@ use crate::readiness::Tracker;
 pub struct Entry {
     pub record: Record,
     pub files: Vec<FileRecord>,
+    pub available: Vec<MetadataFile>,
     pub handle: Option<Handle>,
     pub engine: Option<EngineView>,
     pub resolving: Option<AbortHandle>,
@@ -25,6 +26,7 @@ pub struct Entry {
     pub queue_rank: i64,
     pub queue_position: Option<u32>,
     pub focus: Option<usize>,
+    pub prebuffer_file: Option<usize>,
     pub sent: Option<Transfer>,
     pub readiness: Tracker,
     pub relocation: Option<Moving>,
@@ -45,6 +47,7 @@ impl Entry {
         Self {
             record,
             files,
+            available: Vec::new(),
             handle: None,
             engine: None,
             resolving: None,
@@ -55,6 +58,7 @@ impl Entry {
             queue_rank: 0,
             queue_position: None,
             focus: None,
+            prebuffer_file: None,
             sent: None,
             readiness: Tracker::default(),
             relocation: None,
@@ -68,13 +72,15 @@ impl Entry {
         self.files.iter().map(|file| file.index).collect()
     }
 
-    pub fn attach(&mut self, handle: Handle) {
+    pub fn attach(&mut self, handle: Handle, available: Vec<MetadataFile>) {
         self.handle = Some(handle);
+        self.available = available;
         self.engine = None;
     }
 
     pub fn detach(&mut self) {
         self.handle = None;
+        self.available.clear();
         self.engine = None;
     }
 
