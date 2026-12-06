@@ -1,8 +1,8 @@
-mod address;
+pub mod address;
 mod qr;
 mod routes;
 mod status;
-mod tailscale;
+pub mod tailscale;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

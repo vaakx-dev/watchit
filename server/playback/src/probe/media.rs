@@ -69,6 +69,18 @@ pub struct SubtitleStream {
 }
 
 impl Media {
+    pub fn direct_fallback() -> Self {
+        Self {
+            formats: Vec::new(),
+            start: 0.0,
+            duration: None,
+            video: None,
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+            chapters: Vec::new(),
+        }
+    }
+
     pub fn is_matroska(&self) -> bool {
         self.formats.iter().any(|format| format == "matroska")
     }

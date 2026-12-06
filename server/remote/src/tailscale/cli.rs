@@ -34,7 +34,14 @@ fn on_path() -> Vec<PathBuf> {
 }
 
 pub fn find() -> Option<PathBuf> {
-    on_path().into_iter().chain(install_locations()).find(|candidate| candidate.is_file())
+    #[cfg(target_os = "android")]
+    {
+        None
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        on_path().into_iter().chain(install_locations()).find(|candidate| candidate.is_file())
+    }
 }
 
 pub struct Output {

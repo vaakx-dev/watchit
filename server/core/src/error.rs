@@ -42,6 +42,10 @@ impl AppError {
         Self::new(StatusCode::UNAUTHORIZED, message)
     }
 
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
+
     pub fn signed_out() -> Self {
         Self::unauthorized(format!(
             "Sign in first: POST /api/profiles/:id/session, then send its token in the {SESSION_HEADER} header."

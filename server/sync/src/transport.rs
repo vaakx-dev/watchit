@@ -1,0 +1,109 @@
+use std::time::Duration;
+
+use reqwest::header::AUTHORIZATION;
+use serde::{Deserialize, Serialize};
+use watchit_core::{AppError, AppResult, Db};
+
+use crate::clock::now_ms;
+use crate::pairing::{PingResponse, normalize_base_url};
+use crate::state::{self, SyncRecord};
+use crate::store::{self, SyncPeer, Transport};
+
+pub const LAN_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
+pub const TAILSCALE_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeOutcome {
+    pub transport: Transport,
+    pub active_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExchangeRequest {
+    pub peer_id: String,
+    pub peer_name: String,
+    pub since_ts: i64,
+    #[serde(default)]
+    pub changes: Vec<SyncRecord>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExchangeResponse {
+    pub server_ts: i64,
+    #[serde(default)]
+    pub changes: Vec<SyncRecord>,
+}
+
+async fn ping(client: &reqwest::Client, base_url: &str, timeout: Duration) -> Option<PingResponse> {
+    let url = format!("{base_url}/api/pairing/ping");
+    let response = client.get(url).timeout(timeout).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json::<PingResponse>().await.ok()
+}
+
+pub async fn probe_peer(client: &reqwest::Client, peer: &SyncPeer) -> ProbeOutcome {
+    for candidate in &peer.lan_urls {
+        let Some(base) = normalize_base_url(candidate) else {
+            continue;
+        };
+        if ping(client, &base, LAN_PROBE_TIMEOUT).await.is_some() {
+            return ProbeOutcome {
+                transport: Transport::Lan,
+                active_url: Some(base),
+            };
+        }
+    }
+    if let Some(tailscale) = peer.tailscale_url.as_deref().and_then(normalize_base_url) {
+        if ping(client, &tailscale, TAILSCALE_PROBE_TIMEOUT).await.is_some() {
+            return ProbeOutcome {
+                transport: Transport::Tailscale,
+                active_url: Some(tailscale),
+            };
+        }
+    }
+    ProbeOutcome {
+        transport: Transport::Offline,
+        active_url: None,
+    }
+}
+
+pub async fn exchange_with_peer(
+    client: &reqwest::Client,
+    db: &Db,
+    peer: &SyncPeer,
+    active_url: &str,
+) -> AppResult<i64> {
+    let local_device = db.run(|conn| store::ensure_device(conn)).await?;
+    let since_ts = peer.last_synced_at.unwrap_or(0);
+    let (_, outgoing) = db.run(move |conn| state::export_changes(conn, since_ts)).await?;
+    let request = ExchangeRequest {
+        peer_id: local_device.device_id,
+        peer_name: local_device.device_name,
+        since_ts,
+        changes: outgoing,
+    };
+    let url = format!("{active_url}/api/sync/exchange");
+    let response = client
+        .post(url)
+        .header(AUTHORIZATION, format!("Bearer {}", peer.token))
+        .timeout(EXCHANGE_TIMEOUT)
+        .json(&request)
+        .send()
+        .await
+        .map_err(|error| AppError::bad_gateway(format!("Sync exchange failed: {error}")))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(AppError::bad_gateway(format!("Peer rejected sync exchange ({status}): {body}")));
+    }
+    let payload: ExchangeResponse = response
+        .json()
+        .await
+        .map_err(|error| AppError::bad_gateway(format!("Invalid sync exchange response: {error}")))?;
+    let incoming = payload.changes;
+    db.run(move |conn| state::apply_changes(conn, &incoming)).await?;
+    Ok(payload.server_ts.max(now_ms()))
+}

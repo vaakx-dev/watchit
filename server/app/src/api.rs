@@ -15,6 +15,7 @@ use watchit_party::Party;
 use watchit_playback::Playback;
 use watchit_profiles::Profiles;
 use watchit_remote::Remote;
+use watchit_sync::SyncService;
 use watchit_torrents::Torrents;
 
 use crate::auth::{Auth, authenticate, require_viewer};
@@ -38,6 +39,7 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
     catalog.set_personal(Arc::new(library.clone()))?;
     let torrents = Torrents::open(context, Arc::new(CatalogTitles::new(catalog.clone(), context.db.clone())))?;
     let sources = Arc::new(TorrentSources::new(torrents.clone(), listen));
+    let sync = SyncService::open(context, listen)?;
     let signed_in = Router::new()
         .merge(watchit_torrents::router(torrents))
         .merge(watchit_playback::router(Playback::open(context, sources, ffmpeg_dir)?))
@@ -46,11 +48,13 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
         .merge(watchit_library::router(library))
         .merge(watchit_party::router(Party::open(context)))
         .merge(watchit_remote::router(Remote::new(listen)))
+        .merge(watchit_sync::router(sync.clone()))
         .merge(crate::about::router())
         .layer(middleware::from_fn(require_viewer));
     let router = Router::new()
         .merge(watchit_profiles::router(profiles))
         .merge(watchit_artwork::router(artwork))
+        .merge(watchit_sync::peer_router(sync))
         .merge(signed_in)
         .route("/api", any(not_found))
         .route("/api/{*path}", any(not_found))

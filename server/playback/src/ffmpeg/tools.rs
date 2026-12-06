@@ -12,9 +12,25 @@ pub struct Tools {
 
 impl Tools {
     pub fn in_dir(dir: &Path) -> Self {
+        let (ffmpeg_name, ffprobe_name) = if cfg!(windows) {
+            ("ffmpeg.exe", "ffprobe.exe")
+        } else {
+            ("ffmpeg", "ffprobe")
+        };
         Self {
-            ffmpeg: dir.join("ffmpeg.exe"),
-            ffprobe: dir.join("ffprobe.exe"),
+            ffmpeg: dir.join(ffmpeg_name),
+            ffprobe: dir.join(ffprobe_name),
+        }
+    }
+
+    pub fn available(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            false
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.ffmpeg.is_file() && self.ffprobe.is_file()
         }
     }
 

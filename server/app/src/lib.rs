@@ -73,6 +73,70 @@ impl Server {
     }
 }
 
+pub struct EmbeddedConfig {
+    pub data_dir: PathBuf,
+    pub port: u16,
+    pub web_dir: Option<PathBuf>,
+    pub ffmpeg_dir: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct ShutdownHandle {
+    background: Background,
+}
+
+impl ShutdownHandle {
+    pub fn stop(&self) {
+        self.background.stop();
+    }
+}
+
+pub struct EmbeddedServer {
+    pub port: u16,
+    pub addr: SocketAddr,
+    pub shutdown_handle: ShutdownHandle,
+    server: Server,
+}
+
+impl EmbeddedServer {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn shutdown_handle(&self) -> ShutdownHandle {
+        self.shutdown_handle.clone()
+    }
+
+    pub async fn shutdown(self) {
+        self.server.shutdown().await;
+    }
+}
+
+pub async fn start_embedded(config: EmbeddedConfig) -> anyhow::Result<EmbeddedServer> {
+    let ffmpeg_dir = config.ffmpeg_dir.unwrap_or_else(|| config.data_dir.join("ffmpeg"));
+    let server = start(Config {
+        data_dir: config.data_dir,
+        listen: SocketAddr::from(([127, 0, 0, 1], config.port)),
+        web_dir: config.web_dir,
+        ffmpeg_dir,
+    })
+    .await?;
+    let addr = server.addr();
+    let shutdown_handle = ShutdownHandle {
+        background: server.background.clone(),
+    };
+    Ok(EmbeddedServer {
+        port: addr.port(),
+        addr,
+        shutdown_handle,
+        server,
+    })
+}
+
 pub async fn start(config: Config) -> anyhow::Result<Server> {
     let context = Context::open(config.data_dir)?;
     start_checkpointing(&context);

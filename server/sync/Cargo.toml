@@ -1,0 +1,23 @@
+[package]
+name = "watchit-sync"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+futures = "0.3.34"
+hex = "0.4.3"
+rand = "0.10.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+rusqlite = "0.40.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+tracing = "0.1.44"
+watchit-core = { version = "0.2.0", path = "../core" }
+watchit-remote = { version = "0.2.0", path = "../remote" }

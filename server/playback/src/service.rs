@@ -82,16 +82,46 @@ impl Playback {
             sessions: Mutex::default(),
             sweep_count: AtomicU32::new(0),
         });
-        let (tools, encoders) = (playback.tools.clone(), playback.encoders.clone());
-        context.background.spawn(async move {
-            encoders.get_or_init(|| detect(&tools)).await;
-        });
+        if playback.tools.available() {
+            let (tools, encoders) = (playback.tools.clone(), playback.encoders.clone());
+            context.background.spawn(async move {
+                encoders.get_or_init(|| detect(&tools)).await;
+            });
+        }
         context.background.spawn(sweep(Arc::downgrade(&playback), context.background.stopping()));
         Ok(playback)
     }
 
     pub async fn create(&self, viewer: &Viewer, request: CreateSession) -> AppResult<PlaybackSession> {
         let source = request.source.clone();
+        if !self.tools.available() {
+            let (input, external) = tokio::join!(
+                self.sources.resolve(viewer, &source),
+                self.external_subtitles(viewer, &source),
+            );
+            let input = input?;
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let token = self.tokens.mint(viewer.profile, &session_prefix(&id));
+            let direct_url = self.tokens.url(viewer.profile, &raw_path(&source));
+            let parts = SessionParts {
+                id: id.clone(),
+                title_id: request.title_id,
+                owner: viewer.profile,
+                source,
+                input,
+                media: Arc::new(Media::direct_fallback()),
+                mode: Mode::Direct,
+                job: None,
+                token,
+                direct_url,
+                converts_subtitles: false,
+                external,
+            };
+            let session = Session::new(parts);
+            let response = session.response.clone();
+            self.lock_sessions().insert(id, Arc::new(session));
+            return Ok(response);
+        }
         let needs_encoders = request.client.player != Player::Mpv;
         let (resolved, external, encoders) = tokio::join!(
             self.resolve_and_probe(viewer, &source),
