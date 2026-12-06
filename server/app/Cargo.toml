@@ -19,15 +19,15 @@ tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzi
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ts-rs = "12.0.1"
-watchit-artwork = { version = "0.2.0", path = "../artwork" }
-watchit-catalog = { version = "0.2.0", path = "../catalog" }
-watchit-core = { version = "0.2.0", path = "../core" }
-watchit-library = { version = "0.2.0", path = "../library" }
-watchit-party = { version = "0.2.0", path = "../party" }
-watchit-playback = { version = "0.2.0", path = "../playback" }
-watchit-profiles = { version = "0.2.0", path = "../profiles" }
-watchit-torrents = { version = "0.2.0", path = "../torrents" }
-watchit-remote = { version = "0.2.0", path = "../remote" }
-watchit-sync = { version = "0.2.0", path = "../sync" }
+watchit-artwork = { version = "0.3.0", path = "../artwork" }
+watchit-catalog = { version = "0.3.0", path = "../catalog" }
+watchit-core = { version = "0.3.0", path = "../core" }
+watchit-library = { version = "0.3.0", path = "../library" }
+watchit-party = { version = "0.3.0", path = "../party" }
+watchit-playback = { version = "0.3.0", path = "../playback" }
+watchit-profiles = { version = "0.3.0", path = "../profiles" }
+watchit-torrents = { version = "0.3.0", path = "../torrents" }
+watchit-remote = { version = "0.3.0", path = "../remote" }
+watchit-sync = { version = "0.3.0", path = "../sync" }
 async-trait = "0.1.92"
 serde = { version = "1", features = ["derive"] }

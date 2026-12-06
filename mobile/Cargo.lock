@@ -7359,7 +7359,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-artwork"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "fast_image_resize",
@@ -7384,7 +7384,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-catalog"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "chrono",
@@ -7404,7 +7404,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7423,7 +7423,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-library"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "chrono",
@@ -7438,7 +7438,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-mobile"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jni 0.21.1",
  "ndk-context",
@@ -7453,7 +7453,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-party"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7471,7 +7471,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-playback"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "reqwest 0.12.28",
@@ -7487,7 +7487,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-profiles"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7509,7 +7509,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-remote"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "if-addrs",
@@ -7523,7 +7523,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7551,7 +7551,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-sync"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7573,7 +7573,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-torrents"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
