@@ -36,7 +36,10 @@ impl Player {
         let prop = args.get(0).and_then(Value::as_str).ok_or("missing prop")?;
         let result = match args.get(1) {
             Some(Value::Bool(value)) => self.mpv.set_property(prop, *value),
-            Some(Value::Number(value)) => self.mpv.set_property(prop, value.as_f64().unwrap_or(0.0)),
+            Some(Value::Number(value)) => match value.as_i64() {
+                Some(whole) => self.mpv.set_property(prop, whole),
+                None => self.mpv.set_property(prop, value.as_f64().unwrap_or(0.0)),
+            },
             Some(Value::String(value)) => self.mpv.set_property(prop, value.as_str()),
             _ => return Err("unsupported value".into()),
         };

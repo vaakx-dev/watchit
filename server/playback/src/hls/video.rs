@@ -62,6 +62,19 @@ impl Encode {
         args
     }
 
+    pub fn software_fallback(&self) -> Option<Self> {
+        if !self.nvenc && !self.gpu_decode {
+            return None;
+        }
+        let mut fallback = self.clone();
+        fallback.nvenc = false;
+        fallback.gpu_decode = false;
+        if fallback.target.keep_hdr.take().is_some() {
+            fallback.target.tonemap = true;
+        }
+        Some(fallback)
+    }
+
     fn gpu_graph(&self) -> String {
         let VideoTarget {
             width,
@@ -204,4 +217,61 @@ fn bitrate_args(bitrate: u64) -> Vec<String> {
 
 pub fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(codec: &str, pixel_format: &str, bit_depth: u32, transfer: Transfer) -> VideoStream {
+        VideoStream {
+            index: 0,
+            codec: codec.into(),
+            pixel_format: pixel_format.into(),
+            bit_depth,
+            width: 3840,
+            height: 2160,
+            frame_rate: Some(24.0),
+            transfer,
+            dolby_vision: None,
+        }
+    }
+
+    #[test]
+    fn software_fallback_downgrades_nvenc_hdr_to_cpu_tonemap_h264() {
+        let stream = video("hevc", "yuv420p10le", 10, Transfer::Pq);
+        let target = VideoTarget {
+            width: 1920,
+            height: 1080,
+            keep_hdr: Some(Transfer::Pq),
+            tonemap: false,
+        };
+        let gpu = Encode::new(&stream, target, true, 144, None);
+        assert!(gpu.nvenc && gpu.gpu_decode);
+        assert!(gpu.output_args().iter().any(|arg| arg == "hevc_nvenc"));
+
+        let cpu = gpu.software_fallback().expect("hardware encode has fallback");
+        assert!(!cpu.nvenc && !cpu.gpu_decode);
+        assert!(cpu.target.keep_hdr.is_none());
+        assert!(cpu.target.tonemap);
+        assert!(cpu.input_args().is_empty());
+        assert!(cpu.output_args().iter().any(|arg| arg == "libx264"));
+        assert!(cpu.software_fallback().is_none());
+    }
+
+    #[test]
+    fn software_fallback_downgrades_nvenc_sdr_without_enabling_tonemap() {
+        let stream = video("h264", "yuv420p", 8, Transfer::Sdr);
+        let target = VideoTarget {
+            width: 1280,
+            height: 720,
+            keep_hdr: None,
+            tonemap: false,
+        };
+        let gpu = Encode::new(&stream, target, true, 144, None);
+        let cpu = gpu.software_fallback().expect("hardware encode has fallback");
+        assert!(!cpu.nvenc && !cpu.gpu_decode);
+        assert!(!cpu.target.tonemap);
+        assert!(cpu.output_args().iter().any(|arg| arg == "libx264"));
+    }
 }

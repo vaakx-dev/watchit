@@ -1,15 +1,16 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
 use tokio::sync::{Notify, OnceCell, oneshot};
 use watchit_core::{AppError, AppResult, Background};
 
 use super::fragments::read_init;
 use super::recipe::Recipe;
 use super::run::{RunEvent, RunExit, spawn};
-use super::segments::SEGMENT_SECONDS;
+use super::segments::{SEGMENT_SECONDS, Segment};
 use crate::ffmpeg::Tools;
 
 const RESTART_GAP: usize = (24.0 / SEGMENT_SECONDS) as usize;
@@ -23,7 +24,7 @@ pub struct Job {
 }
 
 struct Inner {
-    recipe: Recipe,
+    segments: Vec<Segment>,
     tools: Tools,
     background: Background,
     directory: PathBuf,
@@ -32,12 +33,21 @@ struct Inner {
 }
 
 struct State {
+    recipe: Recipe,
     ready: BTreeMap<usize, PathBuf>,
     run: Option<Run>,
     runs: u64,
     last_request: usize,
     last_access: Instant,
     waiting: usize,
+}
+
+enum SegmentAction {
+    Ready(PathBuf),
+    Wait(u64),
+    Start { fallback: bool },
+    Superseded,
+    Failed,
 }
 
 struct Run {
@@ -64,7 +74,9 @@ impl Run {
 
 impl Job {
     pub fn start(recipe: Recipe, tools: Tools, background: Background, directory: PathBuf, first: usize) -> AppResult<Self> {
+        let segments = recipe.segments.clone();
         let state = State {
+            recipe,
             ready: BTreeMap::new(),
             run: None,
             runs: 0,
@@ -73,7 +85,7 @@ impl Job {
             waiting: 0,
         };
         let inner = Arc::new(Inner {
-            recipe,
+            segments,
             tools,
             background,
             directory,
@@ -87,8 +99,8 @@ impl Job {
         })
     }
 
-    pub fn recipe(&self) -> &Recipe {
-        &self.inner.recipe
+    pub fn segments(&self) -> &[Segment] {
+        &self.inner.segments
     }
 
     pub async fn init(&self) -> AppResult<&[u8]> {
@@ -106,24 +118,45 @@ impl Job {
     pub async fn segment(&self, index: usize) -> AppResult<PathBuf> {
         let _waiting = Waiting::enter(&self.inner);
         let mut starts = 0;
+        let mut watching_run = None;
         loop {
             let changed = self.inner.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
+            let init_locked = self.init.initialized();
             {
                 let mut state = self.inner.lock();
-                state.last_request = index;
-                state.last_access = Instant::now();
-                if let Some(path) = state.ready.get(&index) {
-                    return Ok(path.clone());
-                }
-                let covered = state.run.as_ref().is_some_and(|run| run.covers(index));
-                if !covered {
-                    if starts == MAX_STARTS_PER_REQUEST {
+                match next_action(&state, index, watching_run, starts, init_locked) {
+                    SegmentAction::Ready(path) => {
+                        state.last_request = index;
+                        state.last_access = Instant::now();
+                        return Ok(path);
+                    }
+                    SegmentAction::Wait(run_id) => {
+                        state.last_request = index;
+                        state.last_access = Instant::now();
+                        watching_run = Some(run_id);
+                    }
+                    SegmentAction::Start { fallback } => {
+                        state.last_request = index;
+                        state.last_access = Instant::now();
+                        if fallback && let Some(software) = state.recipe.software_fallback() {
+                            tracing::warn!("hardware video encode failed, falling back to software");
+                            state.recipe = software;
+                        }
+                        starts += 1;
+                        self.inner.start_run(&mut state, index)?;
+                        watching_run = state.run.as_ref().map(|run| run.id);
+                    }
+                    SegmentAction::Superseded => {
+                        return Err(AppError::new(
+                            StatusCode::CONFLICT,
+                            format!("Seek superseded segment {index}."),
+                        ));
+                    }
+                    SegmentAction::Failed => {
                         return Err(failure(&state, index));
                     }
-                    starts += 1;
-                    self.inner.start_run(&mut state, index)?;
                 }
             }
             changed.await;
@@ -163,17 +196,19 @@ impl Inner {
         }
         state.runs += 1;
         let id = state.runs;
-        let end = self.recipe.run_end(first);
+        let end = state.recipe.run_end(first);
+        let args = state.recipe.arguments(first, end);
         let (stop, stopped) = oneshot::channel();
         let directory = self.directory.join(format!("run-{id}"));
+        let run_dir = directory.clone();
         let weak = Arc::downgrade(self);
         spawn(
             &self.tools,
             &self.background,
             &directory,
-            &self.recipe.arguments(first, end),
+            &args,
             stopped,
-            move |event| on_event(&weak, id, event),
+            move |event| on_event(&weak, id, &run_dir, event),
         )
         .map_err(AppError::internal)?;
         state.run = Some(Run {
@@ -188,8 +223,43 @@ impl Inner {
     }
 }
 
-fn on_event(inner: &Weak<Inner>, id: u64, event: RunEvent) {
+fn next_action(
+    state: &State,
+    index: usize,
+    watching_run: Option<u64>,
+    starts: u32,
+    init_locked: bool,
+) -> SegmentAction {
+    if let Some(path) = state.ready.get(&index) {
+        return SegmentAction::Ready(path.clone());
+    }
+    if let Some(run) = &state.run
+        && run.covers(index)
+    {
+        return SegmentAction::Wait(run.id);
+    }
+    if let (Some(watched), Some(run)) = (watching_run, &state.run)
+        && run.id != watched
+        && run.exit.is_none()
+    {
+        return SegmentAction::Superseded;
+    }
+    if starts >= MAX_STARTS_PER_REQUEST {
+        return SegmentAction::Failed;
+    }
+    let hardware_failed = state
+        .run
+        .as_ref()
+        .is_some_and(|run| matches!(run.exit, Some(RunExit::Failed(_))) && run.latest.is_none());
+    let can_fallback = hardware_failed
+        && state.recipe.software_fallback().is_some()
+        && (!init_locked || !state.recipe.changes_codec_on_fallback());
+    SegmentAction::Start { fallback: can_fallback }
+}
+
+fn on_event(inner: &Weak<Inner>, id: u64, run_dir: &Path, event: RunEvent) {
     let Some(inner) = inner.upgrade() else { return };
+    let mut ready_snapshot = None;
     {
         let mut state = inner.lock();
         let throttle_after = state.last_request + THROTTLE_SEGMENTS;
@@ -202,7 +272,11 @@ fn on_event(inner: &Weak<Inner>, id: u64, event: RunEvent) {
                         run.stop();
                     }
                 }
-                state.ready.insert(index, path);
+                if let Some(previous) = state.ready.insert(index, path.clone())
+                    && previous != path
+                {
+                    remove_segment_file(&previous);
+                }
                 discard_distant(&mut state);
             }
             RunEvent::Exit(exit) => {
@@ -210,8 +284,12 @@ fn on_event(inner: &Weak<Inner>, id: u64, event: RunEvent) {
                     run.exit = Some(exit);
                     run.stop = None;
                 }
+                ready_snapshot = Some(state.ready.values().cloned().collect::<HashSet<_>>());
             }
         }
+    }
+    if let Some(ready) = ready_snapshot {
+        cleanup_run_dir(run_dir, &ready);
     }
     inner.changed.notify_waiters();
 }
@@ -221,9 +299,27 @@ fn discard_distant(state: &mut State) {
     let distant: Vec<usize> = state.ready.keys().copied().filter(|index| !kept.contains(index)).collect();
     for index in distant {
         if let Some(path) = state.ready.remove(&index) {
-            let _ = std::fs::remove_file(path);
+            remove_segment_file(&path);
         }
     }
+}
+
+fn remove_segment_file(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
+fn cleanup_run_dir(directory: &Path, ready: &HashSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !ready.contains(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir(directory);
 }
 
 fn failure(state: &State, index: usize) -> AppError {
@@ -245,5 +341,178 @@ impl<'a> Waiting<'a> {
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.0.lock().waiting -= 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::Mode;
+    use crate::decide::{Decision, VideoPlan, VideoTarget};
+    use crate::ffmpeg::Encoders;
+    use crate::probe::{Media, Transfer, VideoStream};
+    use crate::source::SourceInput;
+
+    fn sample_recipe(keep_hdr: Option<Transfer>, nvenc: bool) -> Recipe {
+        let media = Media {
+            formats: vec!["matroska".into()],
+            start: 0.0,
+            duration: Some(1200.0),
+            video: Some(VideoStream {
+                index: 0,
+                codec: "hevc".into(),
+                pixel_format: "yuv420p10le".into(),
+                bit_depth: 10,
+                width: 3840,
+                height: 2160,
+                frame_rate: Some(24.0),
+                transfer: keep_hdr.unwrap_or(Transfer::Sdr),
+                dolby_vision: None,
+            }),
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+        };
+        let decision = Decision {
+            mode: Mode::Transcode,
+            reasons: Vec::new(),
+            video: Some(VideoPlan::Encode(VideoTarget {
+                width: 1920,
+                height: 1080,
+                keep_hdr,
+                tonemap: false,
+            })),
+            audio: None,
+            burn_in: None,
+        };
+        let encoders = Encoders {
+            h264_nvenc: nvenc,
+            hevc_nvenc: nvenc,
+        };
+        Recipe::new(SourceInput::File(PathBuf::from("movie.mkv")), &media, &decision, None, encoders).unwrap()
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("watchit-job-{label}-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn cleanup_run_dir_removes_unannounced_partials_and_empty_dirs() {
+        let dir = TempDir::new("cleanup");
+        let run1 = dir.0.join("run-1");
+        let run2 = dir.0.join("run-2");
+        std::fs::create_dir_all(&run1).unwrap();
+        std::fs::create_dir_all(&run2).unwrap();
+
+        let kept = run1.join("0.mp4");
+        let partial1 = run1.join("1.mp4");
+        let partial2 = run2.join("5.mp4");
+        std::fs::write(&kept, b"ready").unwrap();
+        std::fs::write(&partial1, b"partial").unwrap();
+        std::fs::write(&partial2, b"partial").unwrap();
+
+        let ready = HashSet::from([kept.clone()]);
+        cleanup_run_dir(&run1, &ready);
+        cleanup_run_dir(&run2, &ready);
+
+        assert!(kept.exists());
+        assert!(!partial1.exists());
+        assert!(run1.exists());
+        assert!(!partial2.exists());
+        assert!(!run2.exists());
+    }
+
+    #[test]
+    fn discard_distant_evicts_outside_window_and_reaps_empty_run_dir() {
+        let dir = TempDir::new("distant");
+        let run1 = dir.0.join("run-1");
+        std::fs::create_dir_all(&run1).unwrap();
+        let old = run1.join("0.mp4");
+        std::fs::write(&old, b"old").unwrap();
+
+        let run2 = dir.0.join("run-2");
+        std::fs::create_dir_all(&run2).unwrap();
+        let near = run2.join("200.mp4");
+        std::fs::write(&near, b"near").unwrap();
+
+        let mut state = State {
+            recipe: sample_recipe(None, false),
+            ready: BTreeMap::from([(0, old.clone()), (200, near.clone())]),
+            run: None,
+            runs: 2,
+            last_request: 200,
+            last_access: Instant::now(),
+            waiting: 0,
+        };
+        discard_distant(&mut state);
+
+        assert!(!state.ready.contains_key(&0));
+        assert!(state.ready.contains_key(&200));
+        assert!(!old.exists());
+        assert!(!run1.exists());
+        assert!(near.exists());
+    }
+
+    #[test]
+    fn rapid_seek_supersedes_stale_waiter_without_restarting() {
+        let state = State {
+            recipe: sample_recipe(None, true),
+            ready: BTreeMap::new(),
+            run: Some(Run {
+                id: 2,
+                first: 100,
+                end: 150,
+                latest: None,
+                exit: None,
+                stop: None,
+            }),
+            runs: 2,
+            last_request: 100,
+            last_access: Instant::now(),
+            waiting: 1,
+        };
+        assert!(matches!(next_action(&state, 10, Some(1), 1, false), SegmentAction::Superseded));
+        assert!(matches!(next_action(&state, 102, Some(2), 1, false), SegmentAction::Wait(2)));
+        assert!(matches!(next_action(&state, 180, None, 0, false), SegmentAction::Start { fallback: false }));
+    }
+
+    #[test]
+    fn hardware_failure_triggers_software_fallback_when_codec_is_compatible() {
+        let failed_run = Run {
+            id: 1,
+            first: 0,
+            end: 150,
+            latest: None,
+            exit: Some(RunExit::Failed("nvenc failed".into())),
+            stop: None,
+        };
+        let state_hdr = State {
+            recipe: sample_recipe(Some(Transfer::Pq), true),
+            ready: BTreeMap::new(),
+            run: Some(failed_run),
+            runs: 1,
+            last_request: 0,
+            last_access: Instant::now(),
+            waiting: 1,
+        };
+        assert!(matches!(next_action(&state_hdr, 0, Some(1), 1, false), SegmentAction::Start { fallback: true }));
+        assert!(matches!(next_action(&state_hdr, 0, Some(1), 1, true), SegmentAction::Start { fallback: false }));
+
+        let state_sdr = State {
+            recipe: sample_recipe(None, true),
+            ..state_hdr
+        };
+        assert!(matches!(next_action(&state_sdr, 0, Some(1), 1, true), SegmentAction::Start { fallback: true }));
     }
 }

@@ -5,26 +5,27 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::source::SourceInput;
 
-pub struct ByteReader {
-    input: SourceInput,
-    client: reqwest::Client,
+pub struct ByteReader<'a> {
+    input: &'a SourceInput,
+    client: &'a reqwest::Client,
 }
 
-impl ByteReader {
-    pub fn new(input: SourceInput) -> Self {
-        Self {
-            input,
-            client: reqwest::Client::new(),
-        }
+impl<'a> ByteReader<'a> {
+    pub fn new(input: &'a SourceInput, client: &'a reqwest::Client) -> Self {
+        Self { input, client }
     }
 
     pub async fn read(&self, start: u64, length: u64) -> Result<Vec<u8>, String> {
-        match &self.input {
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        match self.input {
             SourceInput::Url(url) => self.read_url(url, start, length).await,
             SourceInput::File(path) => {
                 let mut file = tokio::fs::File::open(path).await.map_err(|error| error.to_string())?;
                 file.seek(SeekFrom::Start(start)).await.map_err(|error| error.to_string())?;
-                let mut bytes = Vec::with_capacity(length as usize);
+                let capacity = usize::try_from(length).unwrap_or(0).min(1024 * 1024);
+                let mut bytes = Vec::with_capacity(capacity);
                 file.take(length).read_to_end(&mut bytes).await.map_err(|error| error.to_string())?;
                 Ok(bytes)
             }
@@ -32,7 +33,10 @@ impl ByteReader {
     }
 
     async fn read_url(&self, url: &str, start: u64, length: u64) -> Result<Vec<u8>, String> {
-        let range = format!("bytes={start}-{}", start + length - 1);
+        let end = start
+            .checked_add(length - 1)
+            .ok_or_else(|| "Range end overflow".to_owned())?;
+        let range = format!("bytes={start}-{end}");
         let response = self
             .client
             .get(url)

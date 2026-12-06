@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde::Deserialize;
 use watchit_core::{AppError, AppResult};
@@ -7,6 +8,7 @@ use super::media::{AudioStream, DolbyVision, Media, SubtitleKind, SubtitleStream
 use crate::ffmpeg::Tools;
 use crate::source::SourceInput;
 
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const TEXT_SUBTITLES: [&str; 7] = ["subrip", "ass", "ssa", "webvtt", "mov_text", "text", "microdvd"];
 const IMAGE_SUBTITLES: [&str; 4] = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
 
@@ -36,6 +38,7 @@ struct Stream {
     avg_frame_rate: Option<String>,
     r_frame_rate: Option<String>,
     color_transfer: Option<String>,
+    duration: Option<String>,
     channels: Option<u32>,
     #[serde(default)]
     disposition: HashMap<String, i64>,
@@ -52,12 +55,13 @@ struct SideData {
 }
 
 pub async fn probe(tools: &Tools, input: &SourceInput) -> AppResult<Media> {
-    let output = tools
-        .ffprobe()
+    let mut command = tools.ffprobe();
+    command
         .args(["-v", "error", "-show_format", "-show_streams", "-of", "json"])
-        .arg(input.ffmpeg_input())
-        .output()
+        .arg(input.ffmpeg_input());
+    let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
         .await
+        .map_err(|_| AppError::new(axum::http::StatusCode::GATEWAY_TIMEOUT, "Timed out reading the video."))?
         .map_err(AppError::internal)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -77,13 +81,15 @@ fn media(output: Output) -> Media {
         .and_then(|format| format.format_name.as_deref())
         .unwrap_or_default()
         .split(',')
+        .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect();
     let start = format.as_ref().and_then(|format| seconds(format.start_time.as_deref())).unwrap_or(0.0);
     let duration = format
         .as_ref()
         .and_then(|format| seconds(format.duration.as_deref()))
-        .filter(|duration| *duration > 0.0);
+        .filter(|duration| *duration > 0.0)
+        .or_else(|| stream_duration(&output.streams));
     let streams = &output.streams;
     let video = of_type(streams, "video")
         .filter(|stream| !flag(stream, "attached_pic"))
@@ -169,6 +175,29 @@ fn seconds(value: Option<&str>) -> Option<f64> {
     value?.parse::<f64>().ok().filter(|seconds| seconds.is_finite())
 }
 
+fn stream_duration(streams: &[Stream]) -> Option<f64> {
+    streams
+        .iter()
+        .filter_map(|stream| {
+            seconds(stream.duration.as_deref())
+                .or_else(|| tag(stream, "DURATION").as_deref().and_then(hms_seconds))
+                .filter(|duration| *duration > 0.0)
+        })
+        .reduce(f64::max)
+}
+
+fn hms_seconds(value: &str) -> Option<f64> {
+    let mut parts = value.trim().split(':');
+    let hours: f64 = parts.next()?.parse().ok()?;
+    let minutes: f64 = parts.next()?.parse().ok()?;
+    let secs: f64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let total = hours * 3600.0 + minutes * 60.0 + secs;
+    (total.is_finite() && total > 0.0).then_some(total)
+}
+
 fn rate(value: Option<&str>) -> Option<f64> {
     let (numerator, denominator) = value?.split_once('/')?;
     let rate = numerator.parse::<f64>().ok()? / denominator.parse::<f64>().ok()?;
@@ -208,4 +237,80 @@ fn dolby_vision(stream: &Stream) -> Option<DolbyVision> {
         _ => None,
     };
     Some(DolbyVision { base })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ffprobe_json_with_mkv_stream_duration_fallback_and_hdr() {
+        let json = r#"{
+            "format": { "format_name": "matroska,webm", "start_time": "0.000000" },
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "mjpeg",
+                    "disposition": { "attached_pic": 1 }
+                },
+                {
+                    "index": 1,
+                    "codec_type": "video",
+                    "codec_name": "hevc",
+                    "pix_fmt": "yuv420p10le",
+                    "width": 3840,
+                    "height": 2160,
+                    "avg_frame_rate": "24000/1001",
+                    "color_transfer": "smpte2084",
+                    "disposition": { "default": 1 },
+                    "tags": { "DURATION": "01:02:03.500000000" },
+                    "side_data_list": [
+                        { "side_data_type": "DOVI configuration record", "dv_bl_signal_compatibility_id": 1 }
+                    ]
+                },
+                {
+                    "index": 2,
+                    "codec_type": "audio",
+                    "codec_name": "eac3",
+                    "channels": 6,
+                    "disposition": { "default": 1 },
+                    "tags": { "language": "eng", "title": "Surround" }
+                },
+                {
+                    "index": 3,
+                    "codec_type": "subtitle",
+                    "codec_name": "subrip",
+                    "tags": { "language": "und" }
+                },
+                {
+                    "index": 4,
+                    "codec_type": "subtitle",
+                    "codec_name": "hdmv_pgs_subtitle"
+                }
+            ]
+        }"#;
+        let parsed: Output = serde_json::from_str(json).unwrap();
+        let parsed = media(parsed);
+        assert_eq!(parsed.formats, vec!["matroska", "webm"]);
+        assert!((parsed.duration.unwrap() - 3723.5).abs() < 1e-6);
+        let video = parsed.video.expect("video stream");
+        assert_eq!(video.index, 1);
+        assert_eq!(video.bit_depth, 10);
+        assert_eq!(video.transfer, Transfer::Pq);
+        assert_eq!(video.displayed_transfer(), Some(Transfer::Pq));
+        assert_eq!(video.hdr_label(), Some("DV"));
+        assert_eq!(parsed.audio.len(), 1);
+        assert_eq!(parsed.audio[0].language.as_deref(), Some("eng"));
+        assert_eq!(parsed.subtitles.len(), 2);
+        assert_eq!(parsed.subtitles[0].kind, SubtitleKind::Text);
+        assert_eq!(parsed.subtitles[0].language, None);
+        assert_eq!(parsed.subtitles[1].kind, SubtitleKind::Image);
+    }
+
+    #[test]
+    fn empty_format_name_produces_empty_formats_list() {
+        let parsed: Output = serde_json::from_str(r#"{"format": {"format_name": ""}, "streams": []}"#).unwrap();
+        assert!(media(parsed).formats.is_empty());
+    }
 }

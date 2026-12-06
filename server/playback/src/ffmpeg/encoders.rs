@@ -16,36 +16,29 @@ struct Probe {
     options: &'static [&'static str],
 }
 
-const PROBES: [Probe; 3] = [
-    Probe {
-        encoder: "h264_nvenc",
-        format: "yuv420p",
-        options: &["-preset", "p4", "-profile:v", "high"],
-    },
-    Probe {
-        encoder: "hevc_nvenc",
-        format: "p010le",
-        options: &["-preset", "p4", "-profile:v", "main10"],
-    },
-    Probe {
-        encoder: "av1_nvenc",
-        format: "yuv420p",
-        options: &["-preset", "p4"],
-    },
-];
+const H264_PROBE: Probe = Probe {
+    encoder: "h264_nvenc",
+    format: "yuv420p",
+    options: &["-preset", "p4", "-profile:v", "high"],
+};
+
+const HEVC_PROBE: Probe = Probe {
+    encoder: "hevc_nvenc",
+    format: "p010le",
+    options: &["-preset", "p4", "-profile:v", "main10"],
+};
 
 pub async fn detect(tools: &Tools) -> Encoders {
+    let (h264_nvenc, hevc_nvenc) = tokio::join!(works(tools, &H264_PROBE), works(tools, &HEVC_PROBE));
     let mut working = Vec::new();
-    for probe in &PROBES {
-        if works(tools, probe).await {
-            working.push(probe.encoder);
-        }
+    if h264_nvenc {
+        working.push(H264_PROBE.encoder);
+    }
+    if hevc_nvenc {
+        working.push(HEVC_PROBE.encoder);
     }
     tracing::info!(?working, "hardware video encoders");
-    Encoders {
-        h264_nvenc: working.contains(&"h264_nvenc"),
-        hevc_nvenc: working.contains(&"hevc_nvenc"),
-    }
+    Encoders { h264_nvenc, hevc_nvenc }
 }
 
 async fn works(tools: &Tools, probe: &Probe) -> bool {
@@ -57,7 +50,9 @@ async fn works(tools: &Tools, probe: &Probe) -> bool {
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=1280x720:rate=24:duration=0.5",
+            "testsrc2=size=320x240:rate=24",
+            "-frames:v",
+            "1",
             "-vf",
             &filter,
             "-c:v",

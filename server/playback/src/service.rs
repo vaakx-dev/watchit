@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use tokio::sync::OnceCell;
 use watchit_core::{AppError, AppResult, Background, Context, StreamTokens, Viewer};
 
 use crate::api::{CreateSession, Mode, PlaybackSession, Player};
+use crate::cache::BoundedCache;
 use crate::decide::{VideoPlan, decide};
 use crate::external::{self, ExternalSubtitle};
 use crate::ffmpeg::{Encoders, Tools, detect};
@@ -15,15 +16,24 @@ use crate::hls::{Job, Recipe, segment_at, vod_playlist};
 use crate::keyframes::keyframes;
 use crate::probe::{Media, probe};
 use crate::session::{Session, SessionParts};
-use crate::source::{SourceRef, SourceResolver};
+use crate::source::{SourceInput, SourceRef, SourceResolver};
 use crate::subtitles::Subtitles;
 use crate::urls::{raw_path, session_prefix};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(15);
 const JOB_IDLE: Duration = Duration::from_secs(60);
 const SESSION_IDLE: Duration = Duration::from_secs(60 * 60);
-
-type Cache<K, V> = Mutex<HashMap<K, Arc<OnceCell<V>>>>;
+const MEDIA_CACHE_CAPACITY: usize = 64;
+const KEYFRAME_CACHE_CAPACITY: usize = 64;
+const SUBTITLE_CLEANUP_SWEEPS: u32 = 40;
+const DISCARD_RETRY_DELAYS: [Duration; 6] = [
+    Duration::from_millis(100),
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
 
 pub struct Playback {
     tools: Tools,
@@ -31,11 +41,13 @@ pub struct Playback {
     sessions_dir: PathBuf,
     sources: Arc<dyn SourceResolver>,
     tokens: StreamTokens,
+    http: reqwest::Client,
     encoders: Arc<OnceCell<Encoders>>,
-    media: Cache<SourceRef, Arc<Media>>,
-    keyframes: Cache<SourceRef, Option<Vec<f64>>>,
+    media: BoundedCache<SourceRef, Arc<Media>>,
+    keyframes: BoundedCache<SourceRef, Option<Vec<f64>>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     subtitles: Subtitles,
+    sweep_count: AtomicU32,
 }
 
 impl Playback {
@@ -47,17 +59,21 @@ impl Playback {
             std::fs::remove_dir_all(&sessions_dir)?;
         }
         std::fs::create_dir_all(&sessions_dir)?;
+        let subtitles = Subtitles::new(tools.clone(), work_dir.join("subtitles"));
+        subtitles.cleanup_startup();
         let playback = Arc::new(Self {
-            subtitles: Subtitles::new(tools.clone(), work_dir.join("subtitles")),
+            subtitles,
             tools,
             background: context.background.clone(),
             sessions_dir,
             sources,
             tokens: context.tokens.clone(),
+            http: reqwest::Client::new(),
             encoders: Arc::new(OnceCell::new()),
-            media: Mutex::default(),
-            keyframes: Mutex::default(),
+            media: BoundedCache::new(MEDIA_CACHE_CAPACITY),
+            keyframes: BoundedCache::new(KEYFRAME_CACHE_CAPACITY),
             sessions: Mutex::default(),
+            sweep_count: AtomicU32::new(0),
         });
         let (tools, encoders) = (playback.tools.clone(), playback.encoders.clone());
         context.background.spawn(async move {
@@ -68,10 +84,20 @@ impl Playback {
     }
 
     pub async fn create(&self, viewer: &Viewer, request: CreateSession) -> AppResult<PlaybackSession> {
-        let encoders = *self.encoders.get_or_init(|| detect(&self.tools)).await;
         let source = request.source.clone();
-        let input = self.sources.resolve(viewer, &source).await?;
-        let media = cached(&self.media, &source, || async { probe(&self.tools, &input).await.map(Arc::new) }).await?;
+        let needs_encoders = request.client.player != Player::Mpv;
+        let (resolved, external, encoders) = tokio::join!(
+            self.resolve_and_probe(viewer, &source),
+            self.external_subtitles(viewer, &source),
+            async {
+                if needs_encoders {
+                    *self.encoders.get_or_init(|| detect(&self.tools)).await
+                } else {
+                    Encoders::default()
+                }
+            },
+        );
+        let (input, media) = resolved?;
         let decision = decide(&media, &request, encoders)?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         tracing::info!(session = %id, title = %request.title_id, mode = ?decision.mode, reasons = ?decision.reasons, "playback session");
@@ -80,22 +106,24 @@ impl Playback {
             _ => {
                 let copies_video = matches!(decision.video, Some(VideoPlan::Copy));
                 let keyframes = if copies_video {
-                    cached(&self.keyframes, &source, || async { Ok(keyframes(&input, &media).await) }).await?
+                    self.keyframes
+                        .get_or_try_init(&source, || async { Ok(keyframes(&self.http, &input, &media).await) })
+                        .await?
                 } else {
                     None
                 };
                 let recipe = Recipe::new(input.clone(), &media, &decision, keyframes, encoders)?;
                 let first = segment_at(&recipe.segments, request.start_seconds.unwrap_or(0.0));
-                Some(Job::start(
-                    recipe,
-                    self.tools.clone(),
-                    self.background.clone(),
-                    self.sessions_dir.join(&id),
-                    first,
-                )?)
+                let session_dir = self.sessions_dir.join(&id);
+                match Job::start(recipe, self.tools.clone(), self.background.clone(), session_dir.clone(), first) {
+                    Ok(job) => Some(job),
+                    Err(error) => {
+                        let _ = tokio::fs::remove_dir_all(&session_dir).await;
+                        return Err(error);
+                    }
+                }
             }
         };
-        let external = self.external_subtitles(viewer, &source).await;
         let token = self.tokens.mint(viewer.profile, &session_prefix(&id));
         let direct_url = self.tokens.url(viewer.profile, &raw_path(&source));
         let converts_subtitles = request.client.player == Player::Browser;
@@ -118,6 +146,15 @@ impl Playback {
         Ok(response)
     }
 
+    async fn resolve_and_probe(&self, viewer: &Viewer, source: &SourceRef) -> AppResult<(SourceInput, Arc<Media>)> {
+        let input = self.sources.resolve(viewer, source).await?;
+        let media = self
+            .media
+            .get_or_try_init(source, || async { probe(&self.tools, &input).await.map(Arc::new) })
+            .await?;
+        Ok((input, media))
+    }
+
     pub fn delete(&self, viewer: &Viewer, id: &str) -> AppResult<()> {
         let mut sessions = self.lock_sessions();
         let owned = sessions.get(id).is_some_and(|session| session.owner == viewer.profile || viewer.admin);
@@ -133,7 +170,7 @@ impl Playback {
     pub fn playlist(&self, id: &str) -> AppResult<String> {
         let session = self.session(id)?;
         let job = session.job.as_ref().ok_or_else(not_found)?;
-        Ok(vod_playlist(&job.recipe().segments, &session.token))
+        Ok(vod_playlist(job.segments(), &session.token))
     }
 
     pub async fn init(&self, id: &str) -> AppResult<Vec<u8>> {
@@ -147,7 +184,7 @@ impl Playback {
     pub async fn segment(&self, id: &str, index: usize) -> AppResult<PathBuf> {
         let session = self.session(id)?;
         let job = session.job.as_ref().ok_or_else(not_found)?;
-        if index >= job.recipe().segments.len() {
+        if index >= job.segments().len() {
             return Err(not_found());
         }
         let path = job.segment(index).await;
@@ -196,11 +233,13 @@ impl Playback {
         self.subtitles.webvtt(&session.source, &session.input, stream).await
     }
 
-    fn shutdown(&self) {
+    async fn shutdown(&self) {
         let sessions: Vec<_> = self.lock_sessions().drain().map(|(_, session)| session).collect();
         for job in sessions.iter().filter_map(|session| session.job.as_ref()) {
             job.pause();
         }
+        drop(sessions);
+        remove_directory_with_retries(&self.sessions_dir, &DISCARD_RETRY_DELAYS[..3]).await;
     }
 
     fn session(&self, id: &str) -> AppResult<Arc<Session>> {
@@ -220,12 +259,7 @@ impl Playback {
         let directory = self.sessions_dir.join(&session.id);
         self.background.spawn(async move {
             drop(session);
-            for _ in 0..10 {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                if tokio::fs::remove_dir_all(&directory).await.is_ok() || !directory.exists() {
-                    return;
-                }
-            }
+            remove_directory_with_retries(&directory, &DISCARD_RETRY_DELAYS).await;
         });
     }
 
@@ -242,6 +276,22 @@ impl Playback {
                 job.pause();
             }
         }
+        let sweeps = self.sweep_count.fetch_add(1, Ordering::Relaxed) + 1;
+        if sweeps.is_multiple_of(SUBTITLE_CLEANUP_SWEEPS) {
+            self.subtitles.cleanup();
+        }
+    }
+}
+
+async fn remove_directory_with_retries(directory: &Path, delays: &[Duration]) {
+    if !directory.exists() || tokio::fs::remove_dir_all(directory).await.is_ok() {
+        return;
+    }
+    for delay in delays {
+        tokio::time::sleep(*delay).await;
+        if !directory.exists() || tokio::fs::remove_dir_all(directory).await.is_ok() {
+            return;
+        }
     }
 }
 
@@ -257,24 +307,8 @@ async fn sweep(playback: Weak<Playback>, stopping: impl Future<Output = ()>) {
         playback.sweep_once();
     }
     if let Some(playback) = playback.upgrade() {
-        playback.shutdown();
+        playback.shutdown().await;
     }
-}
-
-async fn cached<K, V, F, Fut>(cache: &Cache<K, V>, key: &K, init: F) -> AppResult<V>
-where
-    K: Eq + Hash + Clone,
-    V: Clone,
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = AppResult<V>>,
-{
-    let cell = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(key.clone())
-        .or_default()
-        .clone();
-    cell.get_or_try_init(init).await.cloned()
 }
 
 fn not_found() -> AppError {

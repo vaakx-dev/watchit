@@ -36,6 +36,7 @@ impl Recipe {
     pub fn new(input: SourceInput, media: &Media, decision: &Decision, keyframes: Option<Vec<f64>>, encoders: Encoders) -> AppResult<Self> {
         let duration = media
             .duration
+            .filter(|duration| duration.is_finite() && *duration > 0.0)
             .ok_or_else(|| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, "The video has no known duration."))?;
         let (video, segments, keyframes) = match (decision.video, &media.video) {
             (Some(VideoPlan::Copy), Some(stream)) => {
@@ -80,6 +81,20 @@ impl Recipe {
             .position(|segment| segment.start >= limit)
             .map_or(self.segments.len(), |offset| first + offset);
         after.max(first + 1)
+    }
+
+    pub fn software_fallback(&self) -> Option<Self> {
+        let Some(Video::Encode(encode)) = &self.video else {
+            return None;
+        };
+        let fallback = encode.software_fallback()?;
+        let mut recipe = self.clone();
+        recipe.video = Some(Video::Encode(fallback));
+        Some(recipe)
+    }
+
+    pub fn changes_codec_on_fallback(&self) -> bool {
+        matches!(&self.video, Some(Video::Encode(encode)) if encode.target.keep_hdr.is_some())
     }
 
     pub fn arguments(&self, first: usize, end: usize) -> Vec<String> {

@@ -15,6 +15,7 @@ fn main() {
     }
     let commands = tauri_build::AppManifest::new().commands(&[
         "mpv_message",
+        "set_fullscreen",
         "maximize_button_area",
         "show_system_menu",
         "check_for_updates",

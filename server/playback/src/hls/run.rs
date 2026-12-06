@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
@@ -18,7 +19,7 @@ pub enum RunEvent {
     Exit(RunExit),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunExit {
     Finished,
     Stopped,
@@ -44,15 +45,10 @@ pub fn spawn(
         .spawn()?;
     let stderr = child.stderr.take().expect("stderr is piped");
     let directory = directory.to_path_buf();
+    let shutting_down = background.stopping();
     background.spawn(async move {
         let reading = read_stderr(stderr, directory, &on_event);
-        let (status, stopped, tail) = supervise(child, stop, reading).await;
-        let exit = match status {
-            _ if stopped => RunExit::Stopped,
-            Ok(status) if status.success() => RunExit::Finished,
-            Ok(status) => RunExit::Failed(format!("ffmpeg exited with {status}: {tail}")),
-            Err(error) => RunExit::Failed(error.to_string()),
-        };
+        let exit = supervise(child, stop, shutting_down, reading).await;
         if let RunExit::Failed(error) = &exit {
             tracing::warn!(%error, "ffmpeg run failed");
         }
@@ -64,20 +60,42 @@ pub fn spawn(
 async fn supervise(
     mut child: Child,
     mut stop: oneshot::Receiver<()>,
+    shutting_down: impl Future<Output = ()>,
     reading: impl Future<Output = String>,
-) -> (std::io::Result<ExitStatus>, bool, String) {
-    let waiting = async {
-        let stopped = tokio::select! {
-            _ = child.wait() => false,
-            _ = &mut stop => {
-                let _ = child.kill().await;
-                true
+) -> RunExit {
+    tokio::pin!(shutting_down);
+    tokio::pin!(reading);
+    let mut tail = None;
+    let exited: std::io::Result<ExitStatus> = loop {
+        tokio::select! {
+            status = child.wait() => break status,
+            output = &mut reading, if tail.is_none() => {
+                tail = Some(output);
             }
-        };
-        (child.wait().await, stopped)
+            _ = &mut stop => {
+                terminate(&mut child).await;
+                return RunExit::Stopped;
+            }
+            _ = &mut shutting_down => {
+                terminate(&mut child).await;
+                return RunExit::Stopped;
+            }
+        }
     };
-    let ((status, stopped), tail) = tokio::join!(waiting, reading);
-    (status, stopped, tail)
+    let tail = match tail {
+        Some(output) => output,
+        None => reading.await,
+    };
+    match exited {
+        Ok(status) if status.success() => RunExit::Finished,
+        Ok(status) => RunExit::Failed(format!("ffmpeg exited with {status}: {tail}")),
+        Err(error) => RunExit::Failed(error.to_string()),
+    }
+}
+
+async fn terminate(child: &mut Child) {
+    let _ = child.kill().await;
+    let _ = child.wait().await;
 }
 
 async fn read_stderr(stderr: ChildStderr, directory: PathBuf, on_event: &impl Fn(RunEvent)) -> String {
@@ -105,4 +123,19 @@ fn ended_segment(line: &str) -> Option<usize> {
         return None;
     }
     segment_index(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ended_segment_parses_valid_ffmpeg_lines_only() {
+        assert_eq!(ended_segment("[segment @ 0x1] segment:'0.mp4' count:0 ended"), Some(0));
+        assert_eq!(ended_segment("segment:'42.mp4' ended"), Some(42));
+        assert_eq!(ended_segment("segment:'42.mp4' started"), None);
+        assert_eq!(ended_segment("segment:'init.mp4' ended"), None);
+        assert_eq!(ended_segment("segment:'-1.mp4' ended"), None);
+        assert_eq!(ended_segment("unrelated log line"), None);
+    }
 }

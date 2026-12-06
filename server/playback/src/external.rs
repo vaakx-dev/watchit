@@ -62,8 +62,8 @@ fn codec(path: &str) -> Option<&'static str> {
 }
 
 fn split(path: &str) -> (String, String) {
-    let lower = path.to_ascii_lowercase();
-    let (folder, name) = lower.rsplit_once('/').unwrap_or(("", &lower));
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    let (folder, name) = normalized.rsplit_once('/').unwrap_or(("", &normalized));
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     (folder.to_owned(), stem.to_owned())
 }
@@ -99,11 +99,57 @@ pub fn matching(files: &[SourceFile], video: u32) -> Vec<Candidate> {
             belongs.then(|| Candidate {
                 file_index: file.index,
                 language: language_of(&stem, &video_stem),
-                title: file.path.rsplit('/').next().unwrap_or(&file.path).to_owned(),
+                title: file.path.rsplit(['/', '\\']).next().unwrap_or(&file.path).to_owned(),
                 codec,
             })
         })
         .collect();
     found.sort_by(|a, b| a.title.cmp(&b.title));
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(index: u32, path: &str) -> SourceFile {
+        SourceFile {
+            index,
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn matches_external_subtitles_across_slash_and_backslash_paths() {
+        let files = vec![
+            file(0, r"Season 1\Show.S01E01.mkv"),
+            file(1, r"Season 1\Show.S01E02.mkv"),
+            file(2, r"Season 1\Subs\Show.S01E01.eng.srt"),
+            file(3, r"Season 1\Subs\Show.S01E01\spanish.vtt"),
+            file(4, r"Season 1\Subs\Show.S01E02.eng.srt"),
+        ];
+        let matched = matching(&files, 0);
+        assert_eq!(matched.len(), 2);
+        assert_eq!(matched[0].file_index, 2);
+        assert_eq!(matched[0].language.as_deref(), Some("eng"));
+        assert_eq!(matched[0].codec, "subrip");
+        assert_eq!(matched[0].title, "Show.S01E01.eng.srt");
+        assert_eq!(matched[1].file_index, 3);
+        assert_eq!(matched[1].language.as_deref(), Some("spa"));
+        assert_eq!(matched[1].codec, "webvtt");
+    }
+
+    #[test]
+    fn sole_video_matches_all_supported_subtitle_files() {
+        let files = vec![
+            file(0, "Movie.2024.mkv"),
+            file(1, "Subs/English.srt"),
+            file(2, "Subs/Japanese.ass"),
+            file(3, "Extras/notes.txt"),
+        ];
+        let matched = matching(&files, 0);
+        assert_eq!(matched.len(), 2);
+        assert_eq!(matched[0].language.as_deref(), Some("eng"));
+        assert_eq!(matched[1].language.as_deref(), Some("jpn"));
+    }
 }

@@ -1,4 +1,5 @@
 mod api;
+mod cache;
 mod decide;
 mod external;
 mod ffmpeg;
@@ -11,6 +12,7 @@ mod session;
 mod source;
 mod subtitles;
 mod urls;
+mod webvtt;
 
 use ts_rs::{Config, ExportError, TS};
 

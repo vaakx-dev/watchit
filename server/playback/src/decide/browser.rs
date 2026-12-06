@@ -12,7 +12,7 @@ pub fn supports(list: &[String], name: &str) -> bool {
 }
 
 pub fn frame_box(client: &ClientProfile) -> (u32, u32) {
-    (client.max_height * 16 / 9, client.max_height)
+    (client.max_height.saturating_mul(16) / 9, client.max_height)
 }
 
 pub fn container_reasons(media: &Media, audio: Option<&AudioStream>, client: &ClientProfile) -> Vec<Reason> {

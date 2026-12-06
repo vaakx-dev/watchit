@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod fullscreen;
 mod notifications;
 mod player;
 mod server;
@@ -34,6 +35,7 @@ fn main() {
         .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
             player::bridge::mpv_message,
+            fullscreen::set_fullscreen,
             title_bar::snap_button::maximize_button_area,
             title_bar::system_menu::show_system_menu,
             updates::check_for_updates,
