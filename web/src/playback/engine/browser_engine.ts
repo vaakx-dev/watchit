@@ -1,5 +1,6 @@
 import type Hls from 'hls.js';
 import { create_state_store } from './state_store';
+import { apply_cue_offset, clamp_subtitle_offset, type CueBaseline } from './subtitle_offset';
 import type { Engine, EngineTrack, Media, SubtitleFile, TimeRange } from './types';
 import { remember_volume, saved_volume } from './volume_memory';
 
@@ -13,8 +14,11 @@ function subtitle_track(file: SubtitleFile): EngineTrack {
 
 export function create_browser_engine(video: HTMLVideoElement): Engine {
   const store = create_state_store();
+  const baselines = new WeakMap<object, CueBaseline>();
   let hls: Hls | null = null;
   let loading = 0;
+  let current_speed = 1;
+  let current_offset = 0;
   video.volume = saved_volume() / 100;
 
   const sync = () => store.update({
@@ -34,8 +38,15 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   video.addEventListener('seeking', () => store.update({ waiting: true, time: video.currentTime }));
   video.addEventListener('error', () => store.update({ error: video.error?.message || 'This video could not be played.', waiting: false }));
 
+  function sync_subtitle_cues() {
+    for (const track of Array.from(video.textTracks)) {
+      if (track.cues) apply_cue_offset(Array.from(track.cues), current_offset, baselines);
+    }
+  }
+
   function show_subtitle(id: number | null) {
     for (const track of Array.from(video.textTracks)) track.mode = track.id === String(id) ? 'showing' : 'disabled';
+    sync_subtitle_cues();
     store.update({ subtitle: id });
   }
 
@@ -48,6 +59,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
       element.src = file.url;
       element.label = file.title ?? file.language ?? `Track ${file.id}`;
       if (file.language) element.srclang = file.language;
+      element.addEventListener('load', sync_subtitle_cues);
       video.append(element);
     }
     store.update({ subtitle_tracks: files.map(subtitle_track) });
@@ -79,10 +91,11 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     load(media) {
       const attempt = ++loading;
       release();
-      store.reset('volume', 'muted');
-      store.update({ volume: Math.round(video.volume * 100), muted: video.muted });
+      store.reset('volume', 'muted', 'speed', 'subtitle_offset');
+      store.update({ volume: Math.round(video.volume * 100), muted: video.muted, speed: current_speed, subtitle_offset: current_offset });
       video.addEventListener('loadedmetadata', () => {
         if (attempt !== loading) return;
+        video.playbackRate = current_speed;
         if (media.start > 0 && media.protocol === 'file') video.currentTime = media.start;
         attach_subtitles(media.subtitles, media.subtitle);
       }, { once: true });
@@ -101,6 +114,31 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     set_muted: muted => { video.muted = muted; },
     select_audio: () => undefined,
     select_subtitle: show_subtitle,
+    load_external_subtitle: sub => {
+      for (const existing of Array.from(video.querySelectorAll('track[data-external="true"]'))) existing.remove();
+      const element = document.createElement('track');
+      element.kind = 'subtitles';
+      element.id = 'external-subtitle';
+      element.dataset.external = 'true';
+      element.src = sub.url;
+      element.label = sub.label;
+      if (sub.lang) element.srclang = sub.lang;
+      element.addEventListener('load', sync_subtitle_cues);
+      video.append(element);
+      for (const track of Array.from(video.textTracks)) track.mode = track.id === 'external-subtitle' ? 'showing' : 'disabled';
+      sync_subtitle_cues();
+      store.update({ subtitle: null });
+    },
+    set_speed: speed => {
+      current_speed = speed;
+      video.playbackRate = speed;
+      store.update({ speed });
+    },
+    set_subtitle_offset: seconds => {
+      current_offset = clamp_subtitle_offset(seconds);
+      sync_subtitle_cues();
+      store.update({ subtitle_offset: current_offset });
+    },
     destroy: () => {
       loading++;
       release();

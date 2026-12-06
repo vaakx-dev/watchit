@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { FastForward, RotateCcw, RotateCw } from 'lucide-react';
 import { episode_code } from '../../catalog/episodes';
 import type { EpisodeEntry, Title } from '../../catalog/types';
 import type { Library } from '../../library/use_library';
@@ -8,11 +9,17 @@ import { use_next_preload } from '../binge/use_next_preload';
 import { desktop } from '../engine/mpv_bridge';
 import { use_engine } from '../engine/use_engine';
 import type { Panel } from '../panels/panel';
+import { PartyHud } from '../party/party_hud';
+import type { PartyController } from '../party/use_party';
+import { use_party_sync } from '../party/use_party_sync';
 import { use_progress_report } from '../progress/use_progress_report';
+import { should_show_ending, skip_segment_label } from '../segments/segments';
+import { use_segments } from '../segments/use_segments';
 import { use_session } from '../session/use_session';
 import { source_label, type PlaySource } from '../sources/types';
 import { use_file_source } from '../sources/use_file_source';
 import { use_stall_fallback } from '../sources/use_stall_fallback';
+import { external_subtitle_vtt_url, use_external_subtitles } from '../subtitles/external';
 import { Bezel } from './bezel';
 import { ControlBar } from './control_bar';
 import { ENDING_SECONDS, EndingCard } from './ending_card';
@@ -21,7 +28,10 @@ import { stage_message } from './stage_message';
 import { StageStatus } from './stage_status';
 import { back_href, TopBar } from './top_bar';
 import { use_idle } from './use_idle';
+import { use_media_session } from './use_media_session';
+import { use_pip } from './use_pip';
 import { use_shortcuts } from './use_shortcuts';
+import { use_show_prefs } from './use_show_prefs';
 import { use_stage_load } from './use_stage_load';
 import { use_surface_clicks } from './use_surface_clicks';
 import { use_tracks } from './use_tracks';
@@ -34,6 +44,7 @@ type Props = {
   next: EpisodeEntry | null;
   library: Library;
   panel: Panel | null;
+  party: PartyController;
   has_episodes: boolean;
   fullscreen: { active: boolean; toggle: () => void };
   switched_from: PlaySource | null;
@@ -49,19 +60,32 @@ function use_transparent_window(active: boolean) {
   }, [active]);
 }
 
-export function MediaStage({ title, source, start, position, next, library, panel, has_episodes, fullscreen, switched_from, on_stall, on_panel }: Props) {
+export function MediaStage({ title, source, start, position, next, library, panel, party, has_episodes, fullscreen, switched_from, on_stall, on_panel }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const { engine, state } = use_engine(video);
+  const pip = use_pip(video);
+  const show_prefs = use_show_prefs(title.series?.id ?? title.id, engine);
   const { file, transfer, error: source_error } = use_file_source(title.id, source);
   const playback = use_session(title.id, file, start);
   const { session } = playback;
   const { audio, subtitles, text_subtitle } = use_tracks(engine, state, playback);
   const [menu, set_menu] = useState<SettingsMenuPage | null>(null);
   const [bezel, set_bezel] = useState<{ paused: boolean; count: number } | null>(null);
+  const [seek_ripple, set_seek_ripple] = useState<{ zone: 'left' | 'right'; delta: number; count: number } | null>(null);
   const [dragging, set_dragging] = useState(false);
   const [dismissed, set_dismissed] = useState(false);
+  const applied_audio = useRef<string | null>(null);
+  const applied_sub = useRef<string | null>(null);
   const duration = session?.duration_seconds ?? state.duration;
-  const ending = !dismissed && duration !== null && (state.ended || (state.time > 0 && duration - state.time <= ENDING_SECONDS));
+  const info_hash = source.kind === 'local' ? source.file.info_hash : source.kind === 'torrent' ? source.result.info_hash : null;
+  const seek = (seconds: number) => {
+    const clamped = Math.min(Math.max(seconds, 0), duration ?? seconds);
+    engine?.seek(clamped);
+    if (party.state && party.can_control) party.send_intent('seek', clamped);
+  };
+  const { segments, skip } = use_segments(title.id, session?.id ?? null, state.time, seek);
+  const external_subtitles = use_external_subtitles(title.id, menu === 'subtitles');
+  const ending = should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
   const idle = use_idle(state.paused || menu !== null || panel !== null || dragging || ending);
   const error = source_error ?? playback.error ?? state.error;
   const captioned = framed && !fullscreen.active;
@@ -77,19 +101,116 @@ export function MediaStage({ title, source, start, position, next, library, pane
   use_transparent_window(engine?.kind === 'mpv');
   use_stall_fallback(on_stall !== null && session === null, transfer, () => on_stall?.());
   use_stage_load(engine, session, playback.start, text_subtitle);
+  use_party_sync({
+    party,
+    engine,
+    engine_state: state,
+    session_ready: session !== null,
+    title_id: title.id,
+    info_hash,
+    duration,
+    user_speed: show_prefs.speed,
+  });
   use_progress_report(title.id, { time: state.time, duration, paused: state.paused, ready: session !== null && !state.waiting }, saved => {
     if (saved.entry.status !== (library.entries[title.id]?.status ?? null)) library.refresh();
   });
   useEffect(() => { if (session) position.current = state.time; }, [position, session, state.time]);
 
-  const toggle_play = () => { if (state.paused) engine?.play(); else engine?.pause(); };
-  const seek = (seconds: number) => engine?.seek(Math.min(Math.max(seconds, 0), duration ?? seconds));
+  useEffect(() => {
+    if (!session || !show_prefs.audio_lang || applied_audio.current === session.id) return;
+    const lang = show_prefs.audio_lang.toLowerCase();
+    const mpv_match = engine?.kind === 'mpv' ? state.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
+    const web_match = engine?.kind !== 'mpv' ? session.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
+    const match = mpv_match ?? web_match;
+    if (match === undefined) return;
+    applied_audio.current = session.id;
+    if (match !== audio.selected) audio.select(match);
+  }, [audio, engine?.kind, session, show_prefs.audio_lang, state.audio_tracks]);
+
+  useEffect(() => {
+    if (!session || !show_prefs.subtitle_lang || applied_sub.current === session.id) return;
+    const lang = show_prefs.subtitle_lang.toLowerCase();
+    const mpv_match = engine?.kind === 'mpv' ? state.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
+    const web_match = engine?.kind !== 'mpv' ? session.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
+    const match = mpv_match ?? web_match;
+    if (match === undefined) return;
+    applied_sub.current = session.id;
+    if (match !== subtitles.selected) subtitles.select(match);
+  }, [engine?.kind, session, show_prefs.subtitle_lang, state.subtitle_tracks, subtitles]);
+
+  const play_action = () => {
+    engine?.play();
+    if (party.state && party.can_control) party.send_intent('play', state.time);
+  };
+  const pause_action = () => {
+    engine?.pause();
+    if (party.state && party.can_control) party.send_intent('pause', state.time);
+  };
+  const toggle_play = () => { if (state.paused) play_action(); else pause_action(); };
+  const audio_menu = {
+    ...audio,
+    select: (id: number | null) => {
+      if (session) applied_audio.current = session.id;
+      audio.select(id);
+      const chosen = state.audio_tracks.find(track => track.id === id)?.language
+        ?? session?.audio_tracks.find(track => track.index === id)?.language
+        ?? null;
+      if (chosen) show_prefs.remember_audio_lang(chosen);
+    },
+  };
+  const subtitle_menu = {
+    ...subtitles,
+    select: (id: number | null) => {
+      if (session) applied_sub.current = session.id;
+      external_subtitles.set_selected_id(null);
+      subtitles.select(id);
+      const chosen = id === null ? null : (
+        state.subtitle_tracks.find(track => track.id === id)?.language
+        ?? session?.subtitle_tracks.find(track => track.index === id)?.language
+        ?? null
+      );
+      show_prefs.remember_subtitle_lang(chosen);
+    },
+  };
+  const external_menu = {
+    items: external_subtitles.items,
+    loading: external_subtitles.loading,
+    selected_id: external_subtitles.selected_id,
+    select: (sub: { id: string; lang: string; label: string; url: string }) => {
+      if (session) applied_sub.current = session.id;
+      external_subtitles.set_selected_id(sub.id);
+      engine?.load_external_subtitle({ label: sub.label, lang: sub.lang, url: external_subtitle_vtt_url(sub.url) });
+      show_prefs.remember_subtitle_lang(sub.lang);
+    },
+  };
   const toggle_play_with_bezel = () => {
     set_bezel(current => ({ paused: !state.paused, count: (current?.count ?? 0) + 1 }));
     toggle_play();
   };
   const toggle_subtitles = () => subtitles.select(subtitles.selected === null ? subtitles.options[0]?.id ?? null : null);
-  const clicks = use_surface_clicks(toggle_play_with_bezel, fullscreen.toggle);
+  const clicks = use_surface_clicks({
+    on_click: toggle_play_with_bezel,
+    on_double_click: fullscreen.toggle,
+    on_tap_toggle_controls: () => { if (idle.shown) idle.sleep(); else idle.wake(); },
+    on_double_tap_seek: (delta, zone) => {
+      seek(state.time + delta);
+      set_seek_ripple(current => ({ zone, delta, count: (current?.count ?? 0) + 1 }));
+    },
+  });
+
+  use_media_session({
+    title,
+    playing: session !== null && !state.paused && !state.ended,
+    ended: state.ended,
+    time: state.time,
+    duration,
+    speed: state.speed,
+    has_next: next !== null,
+    on_play: play_action,
+    on_pause: pause_action,
+    on_seek: seek,
+    on_next: go_next,
+  });
 
   use_shortcuts({
     toggle_play: toggle_play_with_bezel,
@@ -118,6 +239,11 @@ export function MediaStage({ title, source, start, position, next, library, pane
       switched={switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`}
       starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)} on_sources={() => on_panel('sources')} />
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
+    {seek_ripple && <div key={seek_ripple.count} className="seek-ripple" data-zone={seek_ripple.zone} aria-hidden="true">
+      {seek_ripple.zone === 'left' ? <RotateCcw /> : <RotateCw />}
+      <span>{seek_ripple.delta > 0 ? `+${seek_ripple.delta}s` : `${seek_ripple.delta}s`}</span>
+    </div>}
+    {party.state && <PartyHud state={party.state} on_open={() => on_panel(panel === 'party' ? null : 'party')} />}
     <div className="player-overlay" data-shown={idle.shown || undefined}>
       <div className="player-gradient top" />
       <div className="player-gradient bottom" />
@@ -126,13 +252,19 @@ export function MediaStage({ title, source, start, position, next, library, pane
       </div>
       {captioned && <WindowControls active={idle.shown} />}
       <div className="player-bottom" onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
-        <ControlBar state={state} duration={duration} audio={audio} subtitles={subtitles} source_label={source_label(source)} menu={menu} panel={panel}
+        <ControlBar state={state} duration={duration} audio={audio_menu} subtitles={subtitle_menu} external_subtitles={external_menu} speed={show_prefs.speed}
+          subtitle_timing={{ offset: show_prefs.subtitle_offset, earlier: show_prefs.nudge_earlier, later: show_prefs.nudge_later, reset: show_prefs.reset_subtitle_offset }}
+          source_label={source_label(source)} menu={menu} panel={panel} party_active={party.state !== null} pip={pip}
           has_episodes={has_episodes} next_label={next ? `Next episode, ${episode_code(next)}${preload.ready_for_instant_play ? ' · Ready for instant play' : ''}` : null}
-          next_ready={preload.ready_for_instant_play} fullscreen={fullscreen} on_menu={set_menu} on_panel={on_panel}
+          next_ready={preload.ready_for_instant_play} fullscreen={fullscreen} on_menu={set_menu} on_panel={on_panel} on_speed={show_prefs.set_speed}
           on_toggle_play={toggle_play} on_toggle_subtitles={toggle_subtitles} on_next={go_next} on_seek={seek} on_drag={set_dragging}
           on_volume={volume => engine?.set_volume(volume)} on_mute={muted => engine?.set_muted(muted)} />
       </div>
     </div>
+    {skip && !ending && <button type="button" className="skip-pill" onClick={() => seek(skip.end_secs)} onPointerDown={event => event.stopPropagation()}>
+      <FastForward aria-hidden="true" />
+      <span>{skip_segment_label(skip.kind === 'recap' ? 'recap' : 'intro')}</span>
+    </button>}
     {ending && <EndingCard title={title} next={next} ended={state.ended} preload={preload} library={library} on_next={go_next} on_dismiss={() => set_dismissed(true)} />}
   </div>;
 }

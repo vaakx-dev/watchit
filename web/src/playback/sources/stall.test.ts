@@ -22,6 +22,7 @@ function make_transfer(overrides: Partial<Transfer> = {}): Transfer {
     eta_seconds: 120,
     added_at: 1000,
     notify_when_ready: false,
+    pinned: false,
     readiness: { state: 'waiting', ready_in_seconds: 10, bitrate_bps: 2_000_000 },
     queue_position: 0,
     ...overrides,

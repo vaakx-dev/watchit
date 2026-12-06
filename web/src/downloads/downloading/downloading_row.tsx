@@ -1,6 +1,7 @@
 import { bytes } from '../../torrents/format';
 import type { Transfer } from '../../torrents/types';
 import { DownloadRow, type Reorder } from '../row/download_row';
+import { PinButton } from '../row/pin_button';
 import { Poster } from '../row/poster';
 import { present, StatusText } from '../row/status_text';
 import { use_quality, use_transfer_title } from '../titles';
@@ -26,9 +27,12 @@ export function DownloadingRow({ transfer, place, reorder }: { transfer: Transfe
     meta={meta_lines(transfer).map(line => <span key={line}>{line}</span>)}
     progress={transfer.state === 'queued' || transfer.state === 'error' ? undefined : transfer}
     trailing={run => {
-      if (transfer.readiness.state === 'ready' && transfer.state !== 'error') return <a className="button primary small download-watch" href={`#/watch/${transfer.title_id}`}>Watch</a>;
-      if (transfer.state === 'queued' && place !== null) return <QueueNumber place={place} />;
-      return <ProgressRing transfer={transfer} name={label} run={run} />;
+      const action = transfer.readiness.state === 'ready' && transfer.state !== 'error'
+        ? <a className="button primary small download-watch" href={`#/watch/${transfer.title_id}`}>Watch</a>
+        : transfer.state === 'queued' && place !== null
+          ? <QueueNumber place={place} />
+          : <ProgressRing transfer={transfer} name={label} run={run} />;
+      return <><PinButton transfer={transfer} />{action}</>;
     }}
     menu={{
       heading: { artwork: title?.artwork ?? '', name: label, detail },

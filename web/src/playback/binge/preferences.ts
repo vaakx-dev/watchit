@@ -3,10 +3,11 @@ import { useSyncExternalStore } from 'react';
 export interface BingePreferences {
   pre_download_next: boolean;
   auto_play_next: boolean;
+  auto_skip_intros: boolean;
 }
 
 const KEY = 'watchit.binge';
-const DEFAULTS: BingePreferences = { pre_download_next: true, auto_play_next: true };
+const DEFAULTS: BingePreferences = { pre_download_next: true, auto_play_next: true, auto_skip_intros: false };
 const listeners = new Set<() => void>();
 
 function load(): BingePreferences {
@@ -17,6 +18,7 @@ function load(): BingePreferences {
     return {
       pre_download_next: typeof parsed.pre_download_next === 'boolean' ? parsed.pre_download_next : DEFAULTS.pre_download_next,
       auto_play_next: typeof parsed.auto_play_next === 'boolean' ? parsed.auto_play_next : DEFAULTS.auto_play_next,
+      auto_skip_intros: typeof parsed.auto_skip_intros === 'boolean' ? parsed.auto_skip_intros : DEFAULTS.auto_skip_intros,
     };
   } catch {
     return DEFAULTS;

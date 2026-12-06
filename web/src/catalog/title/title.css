@@ -36,6 +36,15 @@
 .title-action[aria-pressed="true"] { color: var(--t1); }
 .title-action .stars { --star-size: 10px; height: 24px; align-items: center; }
 .title-icons .status-trigger.labelled { width: 100%; }
+.follow-control { position: relative; }
+.follow-control .title-action[aria-pressed="true"] .lucide { color: var(--accent); }
+.follow-popover { position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; display: grid; gap: var(--space-2); min-width: 210px; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--glass-panel); backdrop-filter: blur(18px) saturate(140%); box-shadow: var(--shadow-panel); }
+.follow-popover-label { color: var(--t2); font-size: var(--type-meta); font-weight: 600; }
+.follow-counts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.follow-count { height: 30px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--s2); color: var(--t2); font-size: var(--type-meta); font-weight: 700; transition: background-color .15s var(--ease-out), color .15s var(--ease-out), border-color .15s var(--ease-out); }
+.follow-count:hover { background: var(--s3); color: var(--t1); }
+.follow-count[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 18%, var(--s2)); color: var(--accent); }
+.follow-unfollow { justify-self: start; color: var(--dropped); }
 .rate-sheet .rating-control { --star-size: 32px; }
 
 .trailer-dialog { width: min(960px, calc(100vw - 2 * var(--gutter)), calc((100dvh - 150px) * 16 / 9)); max-width: none; max-height: none; padding: 0; border: 0; border-radius: var(--radius-panel); background: var(--s1); color: var(--t1); box-shadow: 0 24px 64px rgb(0 0 0 / .6); }

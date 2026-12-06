@@ -1,6 +1,6 @@
-import { isTauri } from '@tauri-apps/api/core';
+import { IS_DESKTOP } from '../platform/platform';
 
-export const framed = isTauri();
+export const framed = IS_DESKTOP;
 
 export function mark_frame() {
   if (framed) document.documentElement.classList.add('framed');

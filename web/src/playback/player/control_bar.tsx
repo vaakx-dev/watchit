@@ -1,10 +1,11 @@
-import { Captions, ListVideo, Maximize, Minimize, Pause, Play, Settings, SkipForward } from 'lucide-react';
+import { Captions, ListVideo, Maximize, Minimize, Pause, PictureInPicture2, Play, Settings, SkipForward, Users } from 'lucide-react';
 import type { EngineState } from '../engine/types';
 import type { Panel } from '../panels/panel';
 import { PlayerButton } from './player_button';
 import { SeekBar } from './seek_bar';
-import { SettingsMenu, type SettingsMenuPage } from './settings_menu';
+import { SettingsMenu, type ExternalSubtitleMenu, type SettingsMenuPage, type SubtitleTimingControls } from './settings_menu';
 import { TimeDisplay } from './time_display';
+import type { PipState } from './use_pip';
 import type { TrackMenu } from './use_tracks';
 import { Volume } from './volume';
 
@@ -13,15 +14,21 @@ type Props = {
   duration: number | null;
   audio: TrackMenu;
   subtitles: TrackMenu;
+  external_subtitles: ExternalSubtitleMenu;
+  speed: number;
+  subtitle_timing: SubtitleTimingControls;
   source_label: string;
   menu: SettingsMenuPage | null;
   panel: Panel | null;
+  party_active: boolean;
   has_episodes: boolean;
   next_label: string | null;
   next_ready: boolean;
+  pip: PipState;
   fullscreen: { active: boolean; toggle: () => void };
   on_menu: (menu: SettingsMenuPage | null) => void;
   on_panel: (panel: Panel | null) => void;
+  on_speed: (speed: number) => void;
   on_toggle_play: () => void;
   on_toggle_subtitles: () => void;
   on_next: () => void;
@@ -53,13 +60,16 @@ export function ControlBar(props: Props) {
       </div>
       <div className="player-pill control-group">
         {props.has_episodes && <PlayerButton label="Episodes" pressed={panel === 'episodes'} on_click={() => props.on_panel(panel === 'episodes' ? null : 'episodes')}><ListVideo /></PlayerButton>}
+        <PlayerButton label="Watch Party" pressed={panel === 'party' || props.party_active} on_click={() => props.on_panel(panel === 'party' ? null : 'party')}><Users /></PlayerButton>
         {subtitles.options.length > 0 && <PlayerButton label="Subtitles" shortcut="c" pressed={subtitles.selected !== null} on_click={props.on_toggle_subtitles}><Captions /></PlayerButton>}
         <PlayerButton label="Settings" expanded={menu !== null} on_click={() => props.on_menu(menu ? null : 'main')}><Settings /></PlayerButton>
+        {props.pip.supported && <PlayerButton label={props.pip.active ? 'Exit Picture in Picture' : 'Picture in Picture'} pressed={props.pip.active} on_click={props.pip.toggle}><PictureInPicture2 /></PlayerButton>}
         <PlayerButton label={fullscreen.active ? 'Exit full screen' : 'Full screen'} shortcut="f" on_click={fullscreen.toggle}>
           {fullscreen.active ? <Minimize /> : <Maximize />}
         </PlayerButton>
       </div>
     </div>
-    {menu && <SettingsMenu page={menu} audio={props.audio} subtitles={subtitles} source_label={props.source_label} on_page={props.on_menu} on_sources={open_sources} />}
+    {menu && <SettingsMenu page={menu} audio={props.audio} subtitles={subtitles} external_subtitles={props.external_subtitles} speed={props.speed} subtitle_timing={props.subtitle_timing}
+      source_label={props.source_label} on_speed={props.on_speed} on_page={props.on_menu} on_sources={open_sources} />}
   </div>;
 }

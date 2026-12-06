@@ -79,7 +79,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         {route.view === 'rankings' && <RankingsPage query={route.query} library={library} />}
         {route.view === 'rate' && <QuickRatePage query={route.query} library={library} />}
         {(route.view === 'title' || (route.view === 'watch' && title?.kind === 'series')) && result && <TitlePage key={result.title.id} result={result} library={library} />}
-        {watching && <WatchPage result={active_watch} library={library} />}
+        {watching && <WatchPage result={active_watch} library={library} profile_name={profile.name} />}
         {'id' in route && !title && !watching && (route.view === 'title' && !failed
           ? <TitleSkeleton /> : <CatalogStatus error={failed && resource.status === 'error' ? resource.error : undefined} retry={retry} />)}
         {route.view === 'downloads' && <DownloadsPage show={route.show} />}

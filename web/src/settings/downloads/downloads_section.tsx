@@ -6,6 +6,7 @@ import { Stepper } from '../controls/stepper';
 import { Switch } from '../controls/switch';
 import { use_torrent_settings } from '../torrents/use_torrent_settings';
 import { FolderSetting } from './folder_setting';
+import { StoragePanel } from './storage_panel';
 
 const GB = 1024 ** 3;
 const MAX_ACTIVE = 20;
@@ -27,6 +28,7 @@ export function DownloadsSection() {
             on_change={auto_remove_watched => save({ auto_remove_watched })} />
         </SettingRow>
       </SettingGroup>
+      <StoragePanel />
       <SettingGroup title="Queue">
         <SettingRow label="Downloads at once" hint="The rest wait their turn in the queue.">
           <Stepper label="Downloads at once" value={settings.max_active} min={1} max={MAX_ACTIVE} on_change={max_active => save({ max_active })} />

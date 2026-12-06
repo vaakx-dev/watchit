@@ -9,7 +9,7 @@
 .player-gradient.top { top: 0; background: linear-gradient(var(--player-fade)); }
 .player-gradient.bottom { bottom: 0; background: linear-gradient(to top, var(--player-fade)); }
 
-.player-top-bar { position: absolute; top: 0; left: 12px; right: 12px; padding-top: 8px; }
+.player-top-bar { position: absolute; top: 0; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); padding-top: max(8px, env(safe-area-inset-top)); }
 .player-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .player-back { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; }
 .player-back:hover { background: rgb(255 255 255 / .1); }
@@ -19,7 +19,7 @@
 .player-series { display: block; color: rgb(255 255 255 / .7); font-size: 12px; font-weight: 500; }
 .player-top-actions { display: flex; gap: var(--space-1); }
 
-.player-bottom { position: absolute; left: 12px; right: 12px; bottom: 0; padding-top: 3px; }
+.player-bottom { position: absolute; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: 0; padding-top: 3px; padding-bottom: env(safe-area-inset-bottom); }
 .control-bar { position: relative; }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 56px; }
 .control-group { display: flex; align-items: center; min-width: 0; }
@@ -86,10 +86,25 @@
 .settings-option > .lucide { position: absolute; left: 9px; width: 18px; height: 18px; }
 .settings-option .settings-label { display: grid; }
 .settings-option small { color: rgb(255 255 255 / .7); font-size: 12px; }
+.settings-timing { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border-subtle); }
+.settings-timing-label { color: rgb(255 255 255 / .75); font-size: 12px; font-weight: 600; }
+.settings-timing-controls { display: inline-flex; align-items: center; gap: 4px; }
+.settings-nudge { height: 28px; padding: 0 9px; border: 1px solid var(--border-subtle); border-radius: 6px; background: rgb(255 255 255 / .08); color: var(--white); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background-color .15s var(--ease-out); }
+.settings-nudge:hover:not(:disabled) { background: rgb(255 255 255 / .18); }
+.settings-nudge-reset { min-width: 52px; text-align: center; }
+.settings-subhead { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px 4px; border-top: 1px solid var(--border-subtle); color: rgb(255 255 255 / .65); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.settings-subhead .lucide { width: 13px; height: 13px; }
+.settings-empty { padding: 8px 12px; color: rgb(255 255 255 / .55); font-size: 12px; }
 
 .bezel { position: absolute; left: 50%; top: 50%; z-index: 1; display: flex; align-items: center; justify-content: center; width: 78px; height: 78px; margin: -39px 0 0 -39px; border-radius: 50%; background: rgb(0 0 0 / .6); color: var(--white); pointer-events: none; animation: bezel-fade .5s linear forwards; }
 .bezel .lucide { width: 36px; height: 36px; }
 @keyframes bezel-fade { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(2); } }
+
+.seek-ripple { position: absolute; top: 50%; z-index: 1; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 88px; height: 88px; margin-top: -44px; border-radius: 50%; background: rgb(0 0 0 / .58); color: var(--white); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; animation: seek-ripple-fade .55s var(--ease-out) forwards; }
+.seek-ripple[data-zone="left"] { left: 16%; }
+.seek-ripple[data-zone="right"] { right: 16%; }
+.seek-ripple .lucide { width: 26px; height: 26px; }
+@keyframes seek-ripple-fade { from { opacity: 1; transform: scale(.88); } to { opacity: 0; transform: scale(1.22); } }
 
 .stage-video::-webkit-media-text-track-container { transition: translate .25s cubic-bezier(0, 0, .2, 1); }
 .stage:not([data-idle]) .stage-video::-webkit-media-text-track-container { translate: 0 -56px; }

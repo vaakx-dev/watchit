@@ -4,6 +4,7 @@ import type { Deletion } from '../menu/delete_dialog';
 import type { EpisodeCopy } from '../downloaded/library_groups';
 import { count } from '../downloaded/show_summary';
 import { DownloadRow } from '../row/download_row';
+import { PinButton } from '../row/pin_button';
 import { PlayLink } from '../row/play_link';
 import { present, StatusText } from '../row/status_text';
 import { episode_ids, use_title_details } from '../titles';
@@ -29,7 +30,7 @@ export function EpisodeRow({ copy, artwork }: { copy: EpisodeCopy; artwork: stri
     lead={<span className="download-number">{copy.episode}</span>}
     name={name}
     sub={<StatusText narrow={parts} />}
-    trailing={() => <PlayLink href={`#/watch/${copy.id}`} name={name} />}
+    trailing={() => <><PinButton transfer={copy.transfer} /><PlayLink href={`#/watch/${copy.id}`} name={name} /></>}
     menu={{
       heading: { artwork, name, detail: `${episode_code(copy)} · ${size}` },
       controls: null,

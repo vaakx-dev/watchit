@@ -16,6 +16,8 @@ export type EngineState = {
   subtitle_tracks: EngineTrack[];
   audio: number | null;
   subtitle: number | null;
+  speed: number;
+  subtitle_offset: number;
 };
 
 export type SubtitleFile = { id: number; url: string; language: string | null; title: string | null };
@@ -32,6 +34,9 @@ export type Engine = {
   set_muted: (muted: boolean) => void;
   select_audio: (id: number) => void;
   select_subtitle: (id: number | null) => void;
+  load_external_subtitle: (sub: { label: string; lang: string; url: string }) => void;
+  set_speed: (speed: number) => void;
+  set_subtitle_offset: (seconds: number) => void;
   destroy: () => void;
   subscribe: (listener: () => void) => () => void;
   state: () => EngineState;
@@ -51,4 +56,6 @@ export const INITIAL_STATE: EngineState = {
   subtitle_tracks: [],
   audio: null,
   subtitle: null,
+  speed: 1,
+  subtitle_offset: 0,
 };

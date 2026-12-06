@@ -1,5 +1,18 @@
 import { request, send } from '../catalog/client';
-import type { SeasonDownload, TorrentSettings, Transfer, TransferKind, TransferList, TransferPatch } from './types';
+import type {
+  FollowedShow,
+  FollowedShows,
+  FollowPatch,
+  PinStatus,
+  SeasonDownload,
+  StorageCleanResult,
+  StorageSummary,
+  TorrentSettings,
+  Transfer,
+  TransferKind,
+  TransferList,
+  TransferPatch,
+} from './types';
 
 const id_path = (id: string) => encodeURIComponent(id);
 
@@ -38,4 +51,28 @@ export function read_settings(signal?: AbortSignal) {
 
 export function save_settings(settings: TorrentSettings) {
   return send<TorrentSettings>('/api/torrents/settings', 'PATCH', settings);
+}
+
+export function list_followed(signal?: AbortSignal) {
+  return request<FollowedShows>('/api/torrents/followed', { signal });
+}
+
+export function follow_show(series_id: string, patch: FollowPatch) {
+  return send<FollowedShow>(`/api/torrents/followed/${id_path(series_id)}`, 'PUT', patch);
+}
+
+export function unfollow_show(series_id: string) {
+  return send<unknown>(`/api/torrents/followed/${id_path(series_id)}`, 'DELETE');
+}
+
+export function read_storage(signal?: AbortSignal) {
+  return request<StorageSummary>('/api/torrents/storage', { signal });
+}
+
+export function clean_storage() {
+  return send<StorageCleanResult>('/api/torrents/storage/clean', 'POST', {});
+}
+
+export function set_transfer_pin(info_hash: string, pinned: boolean) {
+  return send<PinStatus>(`/api/torrents/transfers/${id_path(info_hash)}/pin`, pinned ? 'PUT' : 'DELETE');
 }

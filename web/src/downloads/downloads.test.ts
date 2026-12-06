@@ -25,6 +25,7 @@ function transfer(overrides: Partial<Transfer> = {}): Transfer {
     eta_seconds: 180,
     added_at: 100,
     notify_when_ready: false,
+    pinned: false,
     readiness: { state: 'unknown', ready_in_seconds: null, bitrate_bps: null },
     queue_position: 0,
     ...overrides,

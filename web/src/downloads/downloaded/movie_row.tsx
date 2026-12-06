@@ -1,6 +1,7 @@
 import { bytes } from '../../torrents/format';
 import type { Transfer } from '../../torrents/types';
 import { DownloadRow } from '../row/download_row';
+import { PinButton } from '../row/pin_button';
 import { PlayLink } from '../row/play_link';
 import { Poster } from '../row/poster';
 import { present, StatusText } from '../row/status_text';
@@ -18,7 +19,7 @@ export function MovieRow({ transfer }: { transfer: Transfer }) {
     name={<a href={href}>{name}</a>}
     sub={<StatusText narrow={present([year, size])} wide={present([year, quality])} />}
     meta={size}
-    trailing={() => <PlayLink href={`#/watch/${transfer.title_id}`} name={name} />}
+    trailing={() => <><PinButton transfer={transfer} /><PlayLink href={`#/watch/${transfer.title_id}`} name={name} /></>}
     menu={{
       heading: { artwork: title?.artwork ?? '', name, detail: present([quality, size]).join(' · ') },
       controls: null,

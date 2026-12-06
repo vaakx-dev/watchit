@@ -8,6 +8,8 @@ import { EpisodesPanel } from './panels/episodes_panel';
 import type { Panel } from './panels/panel';
 import { PanelDrawer } from './panels/panel_drawer';
 import { SourcesPanel } from './panels/sources_panel';
+import { PartyPanel } from './party/party_panel';
+import { use_party } from './party/use_party';
 import { EmbedStage } from './player/embed_stage';
 import { MediaStage } from './player/media_stage';
 import { EmbedBar } from './player/top_bar';
@@ -18,7 +20,7 @@ import { use_sources } from './sources/use_sources';
 import './playback.css';
 import './player/player.css';
 
-export function WatchPage({ result, library }: { result: TitleResult; library: Library }) {
+export function WatchPage({ result, library, profile_name }: { result: TitleResult; library: Library; profile_name: string }) {
   const { title } = result;
   const root = useRef<HTMLDivElement>(null);
   const position = useRef(resume_at(result.resume));
@@ -30,9 +32,11 @@ export function WatchPage({ result, library }: { result: TitleResult; library: L
   const sources = use_sources(title, result.playback_source);
   const seasons = use_season_navigation(title.series ? title.id : null);
   const fullscreen = use_fullscreen(root);
+  const party = use_party(title.id);
   const [panel, set_panel] = useState<Panel | null>(null);
   const has_episodes = title.series !== null;
   const { selected } = sources;
+  const info_hash = selected?.kind === 'local' ? selected.file.info_hash : selected?.kind === 'torrent' ? selected.result.info_hash : null;
   const playable = sources.selected !== undefined || sources.searching;
   const next_id = seasons.navigation?.next?.id ?? null;
 
@@ -50,7 +54,7 @@ export function WatchPage({ result, library }: { result: TitleResult; library: L
   function stage() {
     if (selected?.kind === 'embed') return <EmbedStage title={title} provider={selected.provider} library={library} panel={panel} has_episodes={has_episodes} on_panel={set_panel} />;
     if (selected) return <MediaStage key={`${title.id}:${source_key(selected)}`} title={title} source={selected} start={position.current} position={position}
-      next={seasons.navigation?.next ?? null} library={library} panel={panel} has_episodes={has_episodes} fullscreen={fullscreen}
+      next={seasons.navigation?.next ?? null} library={library} panel={panel} party={party} has_episodes={has_episodes} fullscreen={fullscreen}
       switched_from={sources.switched_from} on_stall={sources.automatic_pick ? () => sources.skip_stalled(selected) : null} on_panel={set_panel} />;
     return <div className="stage embed-stage">
       <EmbedBar title={title} />
@@ -61,7 +65,9 @@ export function WatchPage({ result, library }: { result: TitleResult; library: L
   return <div ref={root} className="watch-player" aria-labelledby="watch-title" data-panel={panel ?? undefined} data-captioned={(framed && !fullscreen.active) || undefined}>
     {stage()}
     {panel && <PanelDrawer panel={panel} on_close={() => set_panel(null)}>
-      {panel === 'sources' ? <SourcesPanel sources={sources} title_id={title.id} /> : <EpisodesPanel episode={title} seasons={seasons} library={library} />}
+      {panel === 'sources' && <SourcesPanel sources={sources} title_id={title.id} />}
+      {panel === 'episodes' && <EpisodesPanel episode={title} seasons={seasons} library={library} />}
+      {panel === 'party' && <PartyPanel party={party} title_id={title.id} info_hash={info_hash} duration={result.resume?.duration_seconds ?? null} default_name={profile_name} />}
     </PanelDrawer>}
   </div>;
 }

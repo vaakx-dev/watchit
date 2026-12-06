@@ -65,6 +65,30 @@
 .setting-usage dt { color: var(--t2); font-size: var(--type-meta); }
 .setting-usage dd { margin: 2px 0 0; font-size: var(--type-section); font-weight: 700; font-variant-numeric: tabular-nums; }
 
+.storage-panel { display: grid; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); }
+.storage-bar { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: var(--radius-full); background: var(--s3); }
+.storage-seg { display: block; height: 100%; transition: width .25s var(--ease-out); }
+.storage-seg-cache { background: var(--accent); }
+.storage-seg-downloads { background: var(--watching); }
+.storage-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin: 0; }
+.storage-stats dt { display: flex; align-items: center; gap: 6px; color: var(--t2); font-size: var(--type-meta); }
+.storage-stats dd { margin: 2px 0 0; font-size: var(--type-card); font-weight: 700; font-variant-numeric: tabular-nums; }
+.storage-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.storage-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--rule); }
+.storage-notice { margin-right: auto; color: var(--watching); font-size: var(--type-meta); font-weight: 600; }
+
+.android-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.android-channel-toggle { display: inline-flex; padding: 3px; border: 1px solid var(--border-subtle); border-radius: var(--radius-full); background: var(--s2); }
+.android-channel-option { height: 30px; padding: 0 14px; border-radius: var(--radius-full); color: var(--t2); font-size: var(--type-meta); font-weight: 600; transition: background-color .15s var(--ease-out), color .15s var(--ease-out); }
+.android-channel-option[aria-checked="true"] { background: var(--accent); color: var(--ink-dark); }
+.android-update-banner { display: grid; gap: var(--space-3); padding: var(--space-4); border-top: 1px solid var(--rule); background: color-mix(in srgb, var(--accent) 6%, var(--s1)); }
+.android-update-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.android-update-version { display: block; font-size: var(--type-card); font-weight: 700; color: var(--t1); }
+.android-update-tag { display: inline-block; margin-top: 2px; color: var(--t2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--type-meta); }
+.android-update-notes { display: grid; gap: var(--space-2); }
+.android-update-notes p { margin: 0; color: var(--t2); font-size: var(--type-meta); line-height: 1.5; white-space: pre-line; }
+.android-update-more { justify-self: start; color: var(--accent); font-size: var(--type-meta); font-weight: 600; }
+
 .settings-section .profile-rows { margin: 0; }
 .settings-section .profile-actions { justify-content: flex-start; }
 .settings-section .remote > p:first-child { margin-top: calc(-1 * var(--space-3)); }

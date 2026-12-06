@@ -18,6 +18,8 @@
 .continue-image .artwork { position: absolute; inset: 0; }
 .continue-image .artwork-image { transition: transform .35s var(--ease-out); }
 .continue-card:hover .continue-image .artwork-image { transform: scale(1.03); }
+.continue-ready { position: absolute; top: 8px; left: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--watching) 40%, transparent); border-radius: var(--radius-full); background: rgb(9 9 11 / .82); backdrop-filter: blur(8px); color: var(--watching); font-size: 10.5px; font-weight: 700; }
+.continue-ready .lucide { width: 11px; height: 11px; }
 .continue-card h3 { margin-top: 7px; font-size: var(--type-card); font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .continue-card h3 a:hover { color: var(--white); }
 .continue-card .card-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

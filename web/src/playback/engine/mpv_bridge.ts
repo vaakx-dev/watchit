@@ -1,5 +1,6 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { IS_DESKTOP } from '../../platform/platform';
 
 export type MpvValue = string | number | boolean;
 
@@ -12,7 +13,7 @@ type MpvEvent =
   | ['mpv-prop-change', { name: string; data: unknown }]
   | ['mpv-event-ended', { reason: string }];
 
-export const desktop = isTauri();
+export const desktop = IS_DESKTOP;
 
 export function mpv_send(msg: MpvMessage) {
   void invoke('mpv_message', { msg }).catch((cause: unknown) => console.error('mpv', cause));

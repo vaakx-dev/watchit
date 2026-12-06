@@ -1,9 +1,10 @@
 import { mpv_listen, mpv_send, type MpvValue } from './mpv_bridge';
 import { create_state_store } from './state_store';
+import { clamp_subtitle_offset } from './subtitle_offset';
 import type { Engine, EngineTrack, SubtitleFile, TimeRange } from './types';
 import { remember_volume, saved_volume } from './volume_memory';
 
-const OBSERVED = ['pause', 'time-pos', 'duration', 'volume', 'mute', 'track-list', 'aid', 'sid', 'paused-for-cache', 'seeking', 'eof-reached', 'demuxer-cache-state'];
+const OBSERVED = ['pause', 'time-pos', 'duration', 'volume', 'mute', 'speed', 'sub-delay', 'track-list', 'aid', 'sid', 'paused-for-cache', 'seeking', 'eof-reached', 'demuxer-cache-state'];
 
 type MpvTrack = { id: number; type: string; lang?: string; title?: string; codec?: string; 'demux-channel-count'?: number };
 
@@ -39,6 +40,8 @@ export function create_mpv_engine(): Engine {
     if (name === 'duration') store.update({ duration: number(data) });
     if (name === 'volume') store.update({ volume: number(data) ?? 100 });
     if (name === 'mute') store.update({ muted: data === true });
+    if (name === 'speed') store.update({ speed: number(data) ?? 1 });
+    if (name === 'sub-delay') store.update({ subtitle_offset: clamp_subtitle_offset(number(data) ?? 0) });
     if (name === 'track-list') add_subtitles();
     if (name === 'track-list') store.update({ audio_tracks: tracks(data, 'audio'), subtitle_tracks: tracks(data, 'sub') });
     if (name === 'aid') store.update({ audio: number(data) });
@@ -66,7 +69,7 @@ export function create_mpv_engine(): Engine {
   return {
     kind: 'mpv',
     load(media) {
-      store.reset('volume', 'muted', 'paused');
+      store.reset('volume', 'muted', 'paused', 'speed', 'subtitle_offset');
       set('start', media.start > 0 ? String(media.start) : 'none');
       set('pause', false);
       pending = media.subtitles;
@@ -83,6 +86,18 @@ export function create_mpv_engine(): Engine {
     set_muted: muted => set('mute', muted),
     select_audio: id => set('aid', id),
     select_subtitle: id => set('sid', id === null ? 'no' : id),
+    load_external_subtitle: sub => {
+      mpv_send(['mpv-command', ['sub-add', new URL(sub.url, window.location.href).href, 'select', sub.label, sub.lang]]);
+    },
+    set_speed: speed => {
+      set('speed', speed);
+      store.update({ speed });
+    },
+    set_subtitle_offset: seconds => {
+      const clamped = clamp_subtitle_offset(seconds);
+      set('sub-delay', clamped);
+      store.update({ subtitle_offset: clamped });
+    },
     destroy: () => {
       mpv_send(['mpv-command', ['stop']]);
       unlisten();
