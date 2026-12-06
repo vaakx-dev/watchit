@@ -1,31 +1,22 @@
-mod commands;
-pub mod server;
+pub mod android;
+pub mod background;
+pub mod embedded;
+pub mod network;
+pub mod player;
 pub mod updater;
 
-use std::path::PathBuf;
-
 use tauri::window::Color;
-use tauri::{App, Manager, WebviewUrl, WebviewWindowBuilder};
-
-use crate::server::Store;
+use tauri::{App, Url, WebviewUrl, WebviewWindowBuilder};
 
 const MAIN_WINDOW: &str = "main";
 
-fn initial_target(app: &App) -> WebviewUrl {
-    let saved = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .and_then(|dir| Store::new(&dir).load());
-    match saved {
-        Some(url) => WebviewUrl::External(url),
-        None => WebviewUrl::App(PathBuf::from("index.html")),
-    }
-}
-
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let target = initial_target(app);
-    WebviewWindowBuilder::new(app, MAIN_WINDOW, target)
+    let handle = app.handle().clone();
+    android::set_app_handle(handle.clone());
+    let port = embedded::start(&handle)?;
+    network::start_monitor();
+    let url = Url::parse(&embedded::local_url(port))?;
+    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
         .background_color(Color(0, 0, 0, 255))
         .build()?;
     Ok(())
@@ -35,13 +26,22 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            commands::server_url,
-            commands::set_server_url,
-            commands::clear_server_url,
             updater::check_android_update,
             updater::install_android_update,
+            player::native_player_load,
+            player::native_player_play,
+            player::native_player_pause,
+            player::native_player_seek,
+            player::native_player_set_speed,
+            player::native_player_set_subtitle,
+            player::native_player_set_audio,
+            player::native_player_stop,
+            player::native_player_enter_pip,
+            player::native_player_state,
+            background::set_background_activity,
         ])
         .setup(setup)
-        .run(tauri::generate_context!())
-        .expect("error running watchit mobile");
+        .build(tauri::generate_context!())
+        .expect("error building watchit mobile")
+        .run(embedded::on_run_event);
 }

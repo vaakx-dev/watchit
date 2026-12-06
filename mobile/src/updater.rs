@@ -260,47 +260,25 @@ async fn download_apk(client: &Client, url: &Url, cache_dir: &Path) -> Result<Pa
 
 #[cfg(target_os = "android")]
 fn launch_installer(apk_path: &Path) -> Result<(), String> {
-    use jni::objects::{JClass, JObject, JValue};
-    use jni::JavaVM;
+    use jni::objects::JValue;
+
+    use crate::android::{load_class, with_env};
 
     let path_str = apk_path
         .to_str()
         .ok_or_else(|| "Invalid APK path encoding".to_string())?;
-    let android_context = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(android_context.vm().cast()) }
-        .map_err(|err| err.to_string())?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|err| err.to_string())?;
-    let context = unsafe { JObject::from_raw(android_context.context().cast()) };
-    let loader = env
-        .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .map_err(|err| err.to_string())?
-        .l()
-        .map_err(|err| err.to_string())?;
-    let class_name = env
-        .new_string("app.watchit.mobile.UpdateInstaller")
-        .map_err(|err| err.to_string())?;
-    let installer_obj = env
-        .call_method(
-            &loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[JValue::Object(&class_name)],
+    with_env(|env, context| {
+        let installer_class = load_class(env, context, "app.watchit.mobile.UpdateInstaller")?;
+        let path_arg = env.new_string(path_str).map_err(|err| err.to_string())?;
+        env.call_static_method(
+            installer_class,
+            "install",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[JValue::Object(context), JValue::Object(&path_arg)],
         )
-        .map_err(|err| err.to_string())?
-        .l()
         .map_err(|err| err.to_string())?;
-    let installer_class = JClass::from(installer_obj);
-    let path_arg = env.new_string(path_str).map_err(|err| err.to_string())?;
-    env.call_static_method(
-        installer_class,
-        "install",
-        "(Landroid/content/Context;Ljava/lang/String;)V",
-        &[JValue::Object(&context), JValue::Object(&path_arg)],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
+        Ok(())
+    })
 }
 
 #[cfg(not(target_os = "android"))]

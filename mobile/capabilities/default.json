@@ -6,10 +6,18 @@
   },
   "permissions": [
     "core:default",
-    "allow-server-url",
-    "allow-set-server-url",
-    "allow-clear-server-url",
     "allow-check-android-update",
-    "allow-install-android-update"
+    "allow-install-android-update",
+    "allow-native-player-load",
+    "allow-native-player-play",
+    "allow-native-player-pause",
+    "allow-native-player-seek",
+    "allow-native-player-set-speed",
+    "allow-native-player-set-subtitle",
+    "allow-native-player-set-audio",
+    "allow-native-player-stop",
+    "allow-native-player-enter-pip",
+    "allow-native-player-state",
+    "allow-set-background-activity"
   ]
 }
