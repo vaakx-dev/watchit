@@ -1,7 +1,8 @@
-use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::Response;
 use watchit_catalog::MediaKind;
-use watchit_core::{AppResult, Viewer};
+use watchit_core::{AppResult, Viewer, json_cached};
 
 use super::items::build_items;
 use super::query::{LibrarySort, Shelf, continue_page, counts, shelf_page};
@@ -9,7 +10,7 @@ use super::types::{ContinuePage, LibraryPage};
 use crate::Library;
 use crate::query::Params;
 
-pub async fn page(State(library): State<Library>, viewer: Viewer, params: Params) -> AppResult<Json<LibraryPage>> {
+pub async fn page(State(library): State<Library>, viewer: Viewer, headers: HeaderMap, params: Params) -> AppResult<Response> {
     let shelf = params.choice("status", "watching", Shelf::parse, "Invalid library status.")?;
     let sort = params.choice("sort", "recent", LibrarySort::parse, "Invalid library sort.")?;
     let kind = params.kind()?;
@@ -31,10 +32,10 @@ pub async fn page(State(library): State<Library>, viewer: Viewer, params: Params
             })
         })
         .await?;
-    Ok(Json(page))
+    json_cached(&headers, &page)
 }
 
-pub async fn continuing(State(library): State<Library>, viewer: Viewer, params: Params) -> AppResult<Json<ContinuePage>> {
+pub async fn continuing(State(library): State<Library>, viewer: Viewer, headers: HeaderMap, params: Params) -> AppResult<Response> {
     let kind = params.kind()?;
     let number = params.page()?;
     let catalog = library.catalog.clone();
@@ -43,7 +44,7 @@ pub async fn continuing(State(library): State<Library>, viewer: Viewer, params: 
         .run(move |conn| {
             let (rows, has_next) = continue_page(conn, viewer.profile, kind, number)?;
             let (items, artwork_status) = build_items(conn, &catalog, viewer.profile, &rows)?;
-            for item in items.iter().filter(|item| item.title.kind == MediaKind::Series) {
+            for item in items.iter().filter(|item| item.title.kind == MediaKind::Series && item.seasons.is_some()) {
                 catalog.episodes_pending(conn, &item.title.id)?;
             }
             Ok(ContinuePage {
@@ -54,5 +55,5 @@ pub async fn continuing(State(library): State<Library>, viewer: Viewer, params: 
             })
         })
         .await?;
-    Ok(Json(page))
+    json_cached(&headers, &page)
 }

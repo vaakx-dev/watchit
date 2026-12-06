@@ -4,7 +4,7 @@ use ts_rs::TS;
 use crate::Remote;
 use crate::address;
 use crate::qr;
-use crate::tailscale::{self, Sharing, TailscaleStatus};
+use crate::tailscale::{Sharing, TailscaleStatus};
 
 #[derive(Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -78,7 +78,7 @@ impl Remote {
     }
 
     pub async fn status(&self, manage: bool) -> RemoteStatus {
-        let tailscale = tailscale::probe(self.listen).await;
+        let tailscale = self.tailscale().await;
         let port = self.listen.port();
         let mut addresses = tailnet_addresses(&tailscale, self.network(), port);
         if self.network() {

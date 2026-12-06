@@ -1,27 +1,28 @@
 use axum::Json;
 use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use watchit_artwork::{Artwork, ImageSettings, ImageSettingsPatch};
-use watchit_core::{AppError, AppResult, JsonBody, Viewer};
+use watchit_core::{AppError, AppResult, JsonBody, Viewer, json_cached};
 
 use crate::model::{CacheSettings, CacheStatus, CatalogResponse, ImportStatus, TrendingResponse};
 use crate::routes::params::Params;
 use crate::service::Catalog;
 use crate::settings::MetadataHours;
-use crate::store::browse::{BrowseQuery, IdFilter, browse};
+use crate::store::browse::{BrowseQuery, browse};
 use crate::store::trending;
 
 impl Catalog {
-    pub(crate) fn hidden(&self, conn: &Connection, viewer: Viewer, statuses: &[String]) -> AppResult<Option<IdFilter>> {
+    pub(crate) fn hidden(&self, conn: &Connection, viewer: Viewer, statuses: &[String]) -> AppResult<Vec<String>> {
         if statuses.is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let ids = match self.personal() {
-            Some(personal) => personal.hidden(conn, viewer.profile, statuses)?,
-            None => Vec::new(),
-        };
-        Ok(Some(IdFilter::Exclude(ids)))
+        match self.personal() {
+            Some(personal) => personal.hidden(conn, viewer.profile, statuses),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn cache_status(&self, conn: &Connection) -> AppResult<CacheStatus> {
@@ -49,8 +50,9 @@ impl Catalog {
 pub(crate) async fn list(
     State(catalog): State<Catalog>,
     viewer: Viewer,
+    headers: HeaderMap,
     Query(params): Query<Vec<(String, String)>>,
-) -> AppResult<Json<CatalogResponse>> {
+) -> AppResult<Response> {
     let params = Params(params);
     let query = BrowseQuery {
         page: params.page()?,
@@ -67,8 +69,8 @@ pub(crate) async fn list(
             let catalog = catalog.clone();
             move |conn| {
                 let inner = &catalog.inner;
-                let filter = catalog.hidden(conn, viewer, &hide)?;
-                let page = browse(conn, &inner.artwork, &inner.facets, &query, filter.as_ref(), inner.metadata.ms())?;
+                let excluded = catalog.hidden(conn, viewer, &hide)?;
+                let page = browse(conn, &inner.artwork, &inner.facets, &query, &excluded, inner.metadata.ms())?;
                 for item in page.items.iter().filter(|item| item.artwork.is_empty()) {
                     inner.sync.title(conn, &item.id)?;
                 }
@@ -77,14 +79,15 @@ pub(crate) async fn list(
             }
         })
         .await?;
-    Ok(Json(response))
+    json_cached(&headers, &response)
 }
 
 pub(crate) async fn trending_list(
     State(catalog): State<Catalog>,
     viewer: Viewer,
+    headers: HeaderMap,
     Query(params): Query<Vec<(String, String)>>,
-) -> AppResult<Json<TrendingResponse>> {
+) -> AppResult<Response> {
     let params = Params(params);
     let (kind, page, hide) = (params.kind()?, params.page()?, params.hide()?);
     let response = catalog
@@ -93,8 +96,8 @@ pub(crate) async fn trending_list(
         .run({
             let catalog = catalog.clone();
             move |conn| {
-                let filter = catalog.hidden(conn, viewer, &hide)?;
-                let page = trending::page(conn, &catalog.inner.artwork, kind, page, filter.as_ref())?;
+                let excluded = catalog.hidden(conn, viewer, &hide)?;
+                let page = trending::page(conn, &catalog.inner.artwork, kind, page, &excluded)?;
                 Ok(TrendingResponse {
                     page,
                     imports: catalog.inner.sync.trending(kind),
@@ -102,7 +105,7 @@ pub(crate) async fn trending_list(
             }
         })
         .await?;
-    Ok(Json(response))
+    json_cached(&headers, &response)
 }
 
 pub(crate) async fn imports(State(catalog): State<Catalog>) -> Json<ImportStatus> {

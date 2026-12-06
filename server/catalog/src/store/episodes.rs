@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use watchit_artwork::Artwork;
 use watchit_core::AppResult;
@@ -75,9 +77,29 @@ pub(crate) fn season_ids(conn: &Connection, series_id: &str, season: i64) -> App
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) fn season_count(conn: &Connection, series_id: &str) -> AppResult<i64> {
-    let sql = format!("SELECT COUNT(DISTINCT titles.season) {EPISODES} AND {NUMBERED} AND titles.season > 0");
-    Ok(conn.prepare_cached(&sql)?.query_row([series_id], |row| row.get(0))?)
+pub(crate) fn season_episode_count(conn: &Connection, series_id: &str, season: i64) -> AppResult<i64> {
+    let sql = format!("SELECT COUNT(*) {EPISODES} AND titles.season = ?2");
+    Ok(conn.prepare_cached(&sql)?.query_row(params![series_id, season], |row| row.get(0))?)
+}
+
+pub(crate) fn season_counts(conn: &Connection, series_ids: &[String]) -> AppResult<HashMap<String, i64>> {
+    if series_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let list = serde_json::to_string(series_ids).unwrap_or_default();
+    let sql = format!(
+        "SELECT titles.series_id, COUNT(DISTINCT titles.season) FROM titles
+         WHERE titles.kind = 'episode' AND titles.series_id IN (SELECT value FROM json_each(?1)) AND {NUMBERED} AND titles.season > 0
+         GROUP BY titles.series_id"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([list], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+    let mut counts = HashMap::with_capacity(series_ids.len());
+    for row in rows {
+        let (series_id, count) = row?;
+        counts.insert(series_id, count);
+    }
+    Ok(counts)
 }
 
 pub(crate) fn navigation(

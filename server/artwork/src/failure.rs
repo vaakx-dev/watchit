@@ -7,6 +7,7 @@ use crate::clock::now_ms;
 pub(crate) enum Cause {
     Origin { status: u16, retry_at: i64 },
     Redirect,
+    NotFound,
     Rejected,
     Unavailable,
 }
@@ -29,6 +30,13 @@ impl ImageFailure {
         Self {
             message: format!("Image origin returned {status}: {detail}"),
             cause: Cause::Redirect,
+        }
+    }
+
+    pub(crate) fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            cause: Cause::NotFound,
         }
     }
 
@@ -56,7 +64,7 @@ impl ImageFailure {
     pub(crate) fn permanent(&self) -> bool {
         match self.cause {
             Cause::Origin { status, .. } => (400..500).contains(&status) && status != 408 && status != 429,
-            Cause::Redirect => true,
+            Cause::Redirect | Cause::NotFound => true,
             Cause::Rejected | Cause::Unavailable => false,
         }
     }
@@ -71,6 +79,7 @@ impl From<ImageFailure> for AppError {
         let status = match failure.cause {
             Cause::Origin { status, .. } => StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
             Cause::Redirect | Cause::Unavailable => StatusCode::BAD_GATEWAY,
+            Cause::NotFound => StatusCode::NOT_FOUND,
             Cause::Rejected => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let retry_at = failure.retry_at();

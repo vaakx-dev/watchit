@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use rusqlite::Connection;
@@ -111,12 +112,20 @@ impl Catalog {
         record::runtime_minutes(conn, id)
     }
 
+    pub fn runtime_minutes_batch(&self, conn: &Connection, ids: &[String]) -> AppResult<HashMap<String, u32>> {
+        record::runtime_minutes_batch(conn, ids)
+    }
+
     pub fn season_episodes(&self, conn: &Connection, series_id: &str, season: i64) -> AppResult<Vec<String>> {
         episodes::season_ids(conn, series_id, season)
     }
 
-    pub fn season_count(&self, conn: &Connection, series_id: &str) -> AppResult<i64> {
-        episodes::season_count(conn, series_id)
+    pub fn season_episode_count(&self, conn: &Connection, series_id: &str, season: i64) -> AppResult<i64> {
+        episodes::season_episode_count(conn, series_id, season)
+    }
+
+    pub fn season_counts(&self, conn: &Connection, series_ids: &[String]) -> AppResult<HashMap<String, i64>> {
+        episodes::season_counts(conn, series_ids)
     }
 
     pub fn import_title(&self, conn: &Connection, id: &str) -> AppResult<bool> {

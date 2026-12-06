@@ -14,8 +14,11 @@ pub struct Db {
 impl Db {
     pub fn open(file: &Path) -> Result<Self, AppError> {
         Connection::open(file)?.execute_batch("PRAGMA journal_mode = WAL;")?;
-        let manager = SqliteConnectionManager::file(file)
-            .with_init(|conn| conn.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;"));
+        let manager = SqliteConnectionManager::file(file).with_init(|conn| {
+            conn.execute_batch(
+                "PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000;",
+            )
+        });
         let pool = Pool::builder().max_size(16).build(manager).map_err(AppError::internal)?;
         Ok(Self { pool })
     }
@@ -37,5 +40,9 @@ impl Db {
     pub fn run_blocking<T>(&self, work: impl FnOnce(&mut Connection) -> Result<T, AppError>) -> Result<T, AppError> {
         let mut conn = self.pool.get().map_err(AppError::internal)?;
         work(&mut conn)
+    }
+
+    pub async fn checkpoint(&self) -> Result<(), AppError> {
+        self.run(|conn| Ok(conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?)).await
     }
 }

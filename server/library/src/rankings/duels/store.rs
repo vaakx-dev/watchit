@@ -64,8 +64,14 @@ fn check_contenders(conn: &Connection, profile: i64, first: &str, second: &str) 
     if first == second {
         return Err(AppError::bad_request("A duel needs two different titles."));
     }
-    let watched = watched(conn, profile, CatalogKind::All)?;
-    if [first, second].iter().all(|id| watched.iter().any(|watched| watched == id)) {
+    let count: i64 = conn
+        .prepare_cached(
+            "SELECT COUNT(*) FROM library_entries e
+             JOIN titles t ON t.id = e.id AND t.kind <> 'episode'
+             WHERE e.profile_id = ?1 AND e.status = 'watched' AND e.id IN (?2, ?3)",
+        )?
+        .query_row(params![profile, first, second], |row| row.get(0))?;
+    if count == 2 {
         Ok(())
     } else {
         Err(AppError::bad_request("Only titles marked Watched can duel."))

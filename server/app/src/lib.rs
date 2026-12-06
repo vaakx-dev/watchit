@@ -18,6 +18,33 @@ use tokio::task::JoinHandle;
 use watchit_core::{Background, Context};
 
 const DRAIN: Duration = Duration::from_secs(5);
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(600);
+
+fn start_checkpointing(context: &Context) {
+    let db = context.db.clone();
+    let stopping = context.background.stopping();
+    context.background.spawn(async move {
+        let mut stopping = std::pin::pin!(stopping);
+        let mut interval = tokio::time::interval(CHECKPOINT_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        interval.tick().await;
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {
+                    if let Err(error) = db.checkpoint().await {
+                        tracing::warn!(%error, "database checkpoint failed");
+                    }
+                }
+                () = &mut stopping => {
+                    if let Err(error) = db.checkpoint().await {
+                        tracing::warn!(%error, "final database checkpoint failed");
+                    }
+                    return;
+                }
+            }
+        }
+    });
+}
 
 pub struct Config {
     pub data_dir: PathBuf,
@@ -48,6 +75,7 @@ impl Server {
 
 pub async fn start(config: Config) -> anyhow::Result<Server> {
     let context = Context::open(config.data_dir)?;
+    start_checkpointing(&context);
     let listener = TcpListener::bind(config.listen).await?;
     let addr = listener.local_addr()?;
     let mut router = api::router(&context, addr, &config.ffmpeg_dir)?;

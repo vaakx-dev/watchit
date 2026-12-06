@@ -5,9 +5,9 @@ use rusqlite::Connection;
 use serde::Serialize;
 use tokio::sync::broadcast;
 use ts_rs::TS;
-use watchit_core::{AppError, AppResult, Background, Context, Db};
+use watchit_core::{AppError, AppResult, Background, Context};
 
-use crate::cache::{Cache, Cached, Fetched};
+use crate::cache::{Cache, Cached, Fetched, clean_temp_files};
 use crate::clock::now_ms;
 use crate::key::ImageKey;
 use crate::prefetch::Prefetch;
@@ -54,7 +54,6 @@ pub struct Artwork {
 }
 
 struct Inner {
-    db: Db,
     cache: Arc<Cache>,
     prefetch: Arc<Prefetch>,
     prefetching: bool,
@@ -65,6 +64,7 @@ impl Artwork {
     pub fn open(context: &Context) -> AppResult<Self> {
         let db = context.db.clone();
         let folder = context.paths.folder("images").map_err(AppError::internal)?;
+        clean_temp_files(&folder);
         let (settings, (_, used)) = db.run_blocking(|conn| {
             records::create(conn)?;
             Ok((ImageSettings::load(conn)?, records::usage(conn)?))
@@ -77,7 +77,6 @@ impl Artwork {
             .all(|name| std::env::var(name).map_or(true, |value| value != "off"));
         let artwork = Self {
             inner: Arc::new(Inner {
-                db,
                 cache,
                 prefetch,
                 prefetching,
@@ -156,9 +155,17 @@ impl Artwork {
 
     pub fn update_settings(&self, conn: &Connection, patch: &ImageSettingsPatch) -> AppResult<ImageSettings> {
         patch.validate()?;
-        let mut settings = self.inner.cache.settings.write().unwrap();
-        *settings = settings.apply(patch, conn)?;
-        Ok(*settings)
+        let (previous_limit, updated) = {
+            let mut settings = self.inner.cache.settings.write().unwrap();
+            let previous_limit = settings.limit_bytes();
+            *settings = settings.apply(patch, conn)?;
+            (previous_limit, *settings)
+        };
+        if updated.limit_bytes() < previous_limit {
+            let cache = self.inner.cache.clone();
+            self.inner.background.spawn(async move { cache.trim().await });
+        }
+        Ok(updated)
     }
 
     pub fn usage(conn: &Connection) -> AppResult<ImageUsage> {
@@ -168,10 +175,6 @@ impl Artwork {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Fetched> {
         self.inner.cache.fetched.subscribe()
-    }
-
-    pub(crate) fn db(&self) -> &Db {
-        &self.inner.db
     }
 
     pub(crate) async fn image(&self, key: &ImageKey) -> AppResult<Cached> {

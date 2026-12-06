@@ -1,11 +1,11 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, RETRY_AFTER, USER_AGENT};
-use std::sync::Mutex;
-
 use serde::de::DeserializeOwned;
 use tokio::time::Instant;
+use watchit_core::Singleflight;
 
 use crate::cinemeta::error::SourceError;
 
@@ -23,6 +23,7 @@ struct Cooldown {
 pub(crate) struct Client {
     http: reqwest::Client,
     cooldown: Mutex<Option<Cooldown>>,
+    flights: Singleflight<String, Result<Arc<[u8]>, SourceError>>,
 }
 
 fn retry_delay(header: Option<&str>, minimum: Duration) -> Duration {
@@ -45,6 +46,7 @@ impl Client {
         Self {
             http,
             cooldown: Mutex::new(None),
+            flights: Singleflight::new(),
         }
     }
 
@@ -64,6 +66,19 @@ impl Client {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, url: &str) -> Result<T, SourceError> {
+        let bytes = self
+            .flights
+            .run(url.to_owned(), || self.fetch_bytes(url))
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|error| {
+            SourceError::new(
+                StatusCode::BAD_GATEWAY.as_u16(),
+                format!("Cinemeta returned invalid JSON: {error}."),
+            )
+        })
+    }
+
+    async fn fetch_bytes(&self, url: &str) -> Result<Arc<[u8]>, SourceError> {
         let deadline = Instant::now() + BUDGET;
         for attempt in 0..ATTEMPTS {
             let ready = self.ready_at();
@@ -75,7 +90,7 @@ impl Client {
             if remaining.is_zero() {
                 return Err(self.unavailable());
             }
-            match self.attempt::<T>(url, remaining.min(TIMEOUT)).await {
+            match self.attempt(url, remaining.min(TIMEOUT)).await {
                 Ok(value) => return Ok(value),
                 Err(Failure::Final(error)) => return Err(error),
                 Err(Failure::Retry { error, retry_after }) => {
@@ -102,7 +117,7 @@ impl Client {
         }
     }
 
-    async fn attempt<T: DeserializeOwned>(&self, url: &str, timeout: Duration) -> Result<T, Failure> {
+    async fn attempt(&self, url: &str, timeout: Duration) -> Result<Arc<[u8]>, Failure> {
         let response = self
             .http
             .get(url)
@@ -114,7 +129,8 @@ impl Client {
             .map_err(|error| Failure::network(&error))?;
         let status = response.status();
         if status.is_success() {
-            return response.json::<T>().await.map_err(|error| Failure::network(&error));
+            let bytes = response.bytes().await.map_err(|error| Failure::network(&error))?;
+            return Ok(Arc::from(bytes.as_ref()));
         }
         let error = SourceError::new(status.as_u16(), format!("Cinemeta request failed (HTTP {}).", status.as_u16()));
         if !RETRYABLE.contains(&status.as_u16()) {

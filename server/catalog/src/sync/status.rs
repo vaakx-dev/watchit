@@ -116,6 +116,18 @@ impl Sync {
         self.import_title(conn, id, None, Priority::Visible)
     }
 
+    pub fn title_known(&self, conn: &Connection, id: &str, kind: MediaKind, fresh: bool) -> AppResult<ImportStatus> {
+        let key = format!("title:{id}");
+        if !fresh {
+            let work = Work::Title {
+                id: id.to_owned(),
+                kind: Some(kind),
+            };
+            self.ensure(conn, Job::new(key.clone(), work), Priority::Visible)?;
+        }
+        Ok(self.key_status(Some(&key)))
+    }
+
     pub fn backfill(&self, conn: &Connection, id: &str, hint: Option<MediaKind>) -> AppResult<ImportStatus> {
         self.import_title(conn, id, hint, Priority::Backfill)
     }

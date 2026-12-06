@@ -5,23 +5,24 @@ use watchit_core::AppResult;
 use crate::clock::iso;
 use crate::model::{CatalogEntry, ImageCredit, MediaKind, Title, Trailer};
 use crate::store::entry::{ENTRY_COLUMNS, EntryRow};
-use crate::store::record::{Record, load};
+use crate::store::record::{Record, load_meta};
 
 pub(crate) struct Stored {
     pub record: Record,
     pub poster: Option<ImageKey>,
     pub updated_at: i64,
+    pub verified_at: Option<i64>,
 }
 
 pub(crate) fn stored(conn: &Connection, id: &str) -> AppResult<Option<Stored>> {
-    let Some(record) = load(conn, id)? else { return Ok(None) };
-    let updated_at: i64 = conn
-        .prepare_cached("SELECT updated_at FROM titles WHERE id = ?1")?
-        .query_row([id], |row| row.get(0))?;
+    let Some((record, updated_at, verified_at)) = load_meta(conn, id)? else {
+        return Ok(None);
+    };
     Ok(Some(Stored {
         poster: record.poster_key(),
         record,
         updated_at,
+        verified_at,
     }))
 }
 

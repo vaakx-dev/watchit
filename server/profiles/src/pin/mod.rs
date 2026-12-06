@@ -1,7 +1,7 @@
 mod hash;
 mod routes;
-mod store;
-mod types;
+pub(crate) mod store;
+pub(crate) mod types;
 
 pub use routes::change;
 pub use store::{TABLES, check, forget};

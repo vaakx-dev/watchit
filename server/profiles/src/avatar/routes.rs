@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use http_body_util::LengthLimitError;
 use rusqlite::Connection;
 use serde::Deserialize;
-use watchit_core::{AppError, AppResult, Viewer};
+use watchit_core::{AppError, AppResult, Viewer, etag_matches};
 
 use super::image::avatar_webp;
 use super::store;
@@ -58,23 +58,26 @@ pub async fn show(
     Query(version): Query<Version>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    let avatar = profiles
+    let (updated_at, image) = profiles
         .db
         .run(move |conn| {
-            profile::existing(conn, id)?;
-            store::get(conn, id)
+            let Some(updated_at) = store::version(conn, id)? else {
+                profile::existing(conn, id)?;
+                return Err(AppError::not_found("This profile has no photo."));
+            };
+            let etag = format!("\"{updated_at}\"");
+            if etag_matches(&headers, &etag) {
+                return Ok((updated_at, None));
+            }
+            let avatar = store::get(conn, id)?.ok_or_else(|| AppError::not_found("This profile has no photo."))?;
+            Ok((avatar.updated_at, Some(avatar.image)))
         })
-        .await?
-        .ok_or_else(|| AppError::not_found("This profile has no photo."))?;
-    let etag = format!("\"{}\"", avatar.updated_at);
-    let versioned = version.v == Some(avatar.updated_at.to_string());
-    let fresh = headers
-        .get(header::IF_NONE_MATCH)
-        .is_some_and(|value| value.as_bytes() == etag.as_bytes());
-    let (status, body) = if fresh {
-        (StatusCode::NOT_MODIFIED, Body::empty())
-    } else {
-        (StatusCode::OK, Body::from(avatar.image))
+        .await?;
+    let etag = format!("\"{updated_at}\"");
+    let versioned = version.v == Some(updated_at.to_string());
+    let (status, body) = match image {
+        Some(bytes) => (StatusCode::OK, Body::from(bytes)),
+        None => (StatusCode::NOT_MODIFIED, Body::empty()),
     };
     let headers = [
         (header::CONTENT_TYPE, "image/webp".to_owned()),

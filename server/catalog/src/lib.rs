@@ -19,7 +19,6 @@ pub use model::*;
 pub use personal::{HIDE_STATUSES, Personal, SavedPosition, SeriesProgress, TitleExtras};
 pub use routes::router;
 pub use service::Catalog;
-pub use store::browse::{BrowseQuery, IdFilter};
 
 pub fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
     use ts_rs::TS;

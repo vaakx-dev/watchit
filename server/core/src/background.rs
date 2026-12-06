@@ -18,10 +18,6 @@ impl Background {
         self.stop.clone().cancelled_owned()
     }
 
-    pub fn is_stopping(&self) -> bool {
-        self.stop.is_cancelled()
-    }
-
     pub fn stop(&self) {
         self.stop.cancel();
     }

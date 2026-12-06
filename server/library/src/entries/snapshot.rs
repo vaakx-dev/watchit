@@ -22,34 +22,42 @@ fn ids(conn: &Connection, profile: i64, condition: &str, order: &str, limit: i64
 }
 
 impl Library {
+    pub(crate) fn snapshot_from(&self, conn: &Connection, profile: i64) -> AppResult<LibrarySnapshot> {
+        let saved = ids(conn, profile, "e.saved = 1", "titles.title COLLATE NOCASE, titles.id", -1)?;
+        let recent = ids(conn, profile, "e.opened_at IS NOT NULL", "e.opened_at DESC, titles.id", RECENT_LIMIT)?;
+        let (saved, _) = self.catalog.entries(conn, &saved)?;
+        let (recent, artwork_status) = self.catalog.entries(conn, &recent)?;
+        Ok(LibrarySnapshot {
+            entries: store::all(conn, profile)?,
+            seasons: seasons::all(conn, profile)?,
+            saved,
+            recent,
+            artwork_status,
+        })
+    }
+
     pub(crate) async fn snapshot(&self, profile: i64) -> AppResult<LibrarySnapshot> {
-        let catalog = self.catalog.clone();
-        self.db
-            .run(move |conn| {
-                let saved = ids(conn, profile, "e.saved = 1", "titles.title COLLATE NOCASE, titles.id", -1)?;
-                let recent = ids(conn, profile, "e.opened_at IS NOT NULL", "e.opened_at DESC, titles.id", RECENT_LIMIT)?;
-                let (saved, _) = catalog.entries(conn, &saved)?;
-                let (recent, artwork_status) = catalog.entries(conn, &recent)?;
-                Ok(LibrarySnapshot {
-                    entries: store::all(conn, profile)?,
-                    seasons: seasons::all(conn, profile)?,
-                    saved,
-                    recent,
-                    artwork_status,
-                })
-            })
-            .await
+        let library = self.clone();
+        self.db.run(move |conn| library.snapshot_from(conn, profile)).await
     }
 
     pub(crate) fn request_missing(&self, conn: &Connection, profile: i64) -> AppResult<()> {
-        let mut statement =
-            conn.prepare_cached("SELECT COALESCE(series_id, id), MAX(series_id IS NOT NULL) FROM library_entries WHERE profile_id = ?1 GROUP BY 1")?;
-        let wanted: Vec<(String, bool)> = statement
-            .query_map([profile], |row| Ok((row.get(0)?, row.get(1)?)))?
+        let mut statement = conn.prepare_cached(
+            "SELECT target.id, target.has_episodes
+             FROM (
+               SELECT COALESCE(series_id, id) AS id, MAX(series_id IS NOT NULL) AS has_episodes
+               FROM library_entries WHERE profile_id = ?1 GROUP BY 1
+             ) AS target
+             LEFT JOIN titles ON titles.id = target.id
+             WHERE titles.id IS NULL
+             LIMIT ?2",
+        )?;
+        let missing: Vec<(String, bool)> = statement
+            .query_map(params![profile, IMPORT_BATCH as i64], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        let missing = wanted.iter().filter(|(id, _)| self.catalog.kind(conn, id).ok().flatten().is_none());
-        for (id, has_episodes) in missing.take(IMPORT_BATCH) {
-            self.catalog.backfill_title(conn, id, has_episodes.then_some(MediaKind::Series))?;
+        for (id, has_episodes) in missing {
+            self.catalog
+                .backfill_title(conn, &id, has_episodes.then_some(MediaKind::Series))?;
         }
         Ok(())
     }

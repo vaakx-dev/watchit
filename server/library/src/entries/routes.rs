@@ -1,16 +1,24 @@
 use axum::Json;
 use axum::extract::State;
-use watchit_core::{AppResult, JsonBody, Viewer};
+use axum::http::HeaderMap;
+use axum::response::Response;
+use watchit_core::{AppResult, JsonBody, Viewer, json_cached};
 
 use super::store;
 use super::types::{LibrarySnapshot, PersonalPatch};
 use crate::Library;
 use crate::ids::TitleId;
 
-pub async fn snapshot(State(library): State<Library>, viewer: Viewer) -> AppResult<Json<LibrarySnapshot>> {
-    let requester = library.clone();
-    library.db.run(move |conn| requester.request_missing(conn, viewer.profile)).await?;
-    library.snapshot(viewer.profile).await.map(Json)
+pub async fn snapshot(State(library): State<Library>, viewer: Viewer, headers: HeaderMap) -> AppResult<Response> {
+    let reader = library.clone();
+    let snapshot = library
+        .db
+        .run(move |conn| {
+            reader.request_missing(conn, viewer.profile)?;
+            reader.snapshot_from(conn, viewer.profile)
+        })
+        .await?;
+    json_cached(&headers, &snapshot)
 }
 
 pub async fn update(

@@ -19,6 +19,9 @@ pub use service::{Artwork, ArtworkStatus, ImageSet, ImageUsage};
 pub use settings::{ImageSettings, ImageSettingsPatch};
 pub use source::{approved_url, backdrop_url};
 
+#[cfg(test)]
+mod tests;
+
 pub fn export_types(config: &ts_rs::Config) -> Result<(), ts_rs::ExportError> {
     use ts_rs::TS;
     ArtworkStatus::export_all(config)?;

@@ -58,10 +58,17 @@ pub(crate) fn create(conn: &Connection) -> AppResult<()> {
         CREATE INDEX IF NOT EXISTS titles_top_rated ON titles({TOP_RATED_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_kind_top_rated ON titles(kind, {TOP_RATED_ORDER});
         CREATE INDEX IF NOT EXISTS titles_anime_top_rated ON titles(anime, {TOP_RATED_ORDER}) WHERE kind <> 'episode';
-        CREATE INDEX IF NOT EXISTS titles_browse_trending ON titles(trending_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
-        CREATE INDEX IF NOT EXISTS titles_kind_trending ON titles(kind, trending_rank, {BROWSE_ORDER});
-        CREATE INDEX IF NOT EXISTS titles_anime_trending ON titles(anime, anime_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
-        CREATE INDEX IF NOT EXISTS titles_series ON titles(series_id, season, episode, id) WHERE series_id IS NOT NULL;
+        DROP INDEX IF EXISTS titles_browse_trending;
+        DROP INDEX IF EXISTS titles_kind_trending;
+        DROP INDEX IF EXISTS titles_anime_trending;
+        DROP INDEX IF EXISTS titles_series;
+        CREATE INDEX IF NOT EXISTS titles_browse_ranked ON titles(trending_rank IS NULL, trending_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
+        CREATE INDEX IF NOT EXISTS titles_kind_ranked ON titles(kind, trending_rank IS NULL, trending_rank, {BROWSE_ORDER});
+        CREATE INDEX IF NOT EXISTS titles_anime_ranked ON titles(anime, anime_rank IS NULL, anime_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
+        CREATE INDEX IF NOT EXISTS titles_trending_active ON titles(trending_rank, kind DESC, id) WHERE trending_rank IS NOT NULL AND kind <> 'episode';
+        CREATE INDEX IF NOT EXISTS titles_kind_trending_active ON titles(kind, trending_rank, id) WHERE trending_rank IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS titles_anime_trending_active ON titles(anime_rank, kind DESC, id) WHERE anime = 1 AND anime_rank IS NOT NULL AND kind <> 'episode';
+        CREATE INDEX IF NOT EXISTS titles_episodes ON titles(series_id, season, episode, id) WHERE kind = 'episode' AND series_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS title_genres_genre ON title_genres(genre_id, title_id);
         CREATE INDEX IF NOT EXISTS trending_title ON trending(id, kind, day);"
     ))?;

@@ -5,7 +5,7 @@ use watchit_core::AppResult;
 
 use crate::clock::{DAY_MS, day, now_ms};
 use crate::model::{CatalogKind, TrendingEntry, TrendingPage};
-use crate::store::browse::{IdFilter, kind_condition, trending_column};
+use crate::store::browse::{excluded_condition, kind_condition, trending_column};
 use crate::store::entry::{ENTRY_COLUMNS, ENTRY_WIDTH, EntryRow, PAGE_SIZE, images, offset};
 
 const HISTORY_DAYS: i64 = 30;
@@ -35,10 +35,14 @@ pub(crate) fn save(conn: &Connection, kind: CatalogKind, ids: &[String]) -> AppR
     Ok(())
 }
 
-pub(crate) fn page(conn: &Connection, artwork: &Artwork, kind: CatalogKind, page: u32, filter: Option<&IdFilter>) -> AppResult<TrendingPage> {
+pub(crate) fn page(conn: &Connection, artwork: &Artwork, kind: CatalogKind, page: u32, excluded: &[String]) -> AppResult<TrendingPage> {
     let column = trending_column(kind);
     let mut parameters = Vec::new();
-    let hidden = filter.map(|filter| filter.condition(&mut parameters)).unwrap_or("1");
+    let hidden = if excluded.is_empty() {
+        "1"
+    } else {
+        excluded_condition(excluded, &mut parameters)
+    };
     parameters.push(Value::Integer(PAGE_SIZE as i64 + 1));
     parameters.push(Value::Integer(offset(page)));
     let sql = format!(

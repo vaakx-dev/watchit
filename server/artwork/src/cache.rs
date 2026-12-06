@@ -61,6 +61,16 @@ fn file_size(path: &PathBuf) -> Option<i64> {
     std::fs::metadata(path).ok().filter(|meta| meta.is_file()).map(|meta| meta.len() as i64)
 }
 
+pub(crate) fn clean_temp_files(folder: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "tmp") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl Cache {
     pub fn new(db: Db, folder: PathBuf, settings: ImageSettings, used: i64) -> Self {
         Self {
@@ -139,7 +149,7 @@ impl Cache {
             .db
             .run(move |conn| records::get(conn, &lookup))
             .await?
-            .ok_or_else(|| ImageFailure::rejected("Image not found"))?;
+            .ok_or_else(|| ImageFailure::not_found("Image not found."))?;
         let settings = self.settings();
         let lifetime = settings.lifetime_ms(key.jitter());
         let path = self.path(key);
@@ -194,18 +204,26 @@ impl Cache {
                 .map_err(|_| ImageFailure::unavailable("Image encoding stopped"))??
         };
         let _commit = self.commits.lock().await;
-        let growth = encoded.len() as i64 - if resident { record.bytes } else { 0 };
+        let bytes = encoded.len() as i64;
+        let growth = bytes - if resident { record.bytes } else { 0 };
         let background = background.load(Ordering::Relaxed);
-        self.make_space(&record.key, growth, background).await?;
+        self.make_space(&record.key, bytes, growth, background).await?;
         let path = self.path(&record.key);
         self.write(&path, &encoded).await?;
-        self.used.fetch_add(growth, Ordering::Relaxed);
         let fetched_at = now_ms();
         let accessed_at = if background { record.accessed_at } else { fetched_at };
-        let (key, bytes) = (record.key.clone(), encoded.len() as i64);
-        self.db
+        let key = record.key.clone();
+        if let Err(error) = self
+            .db
             .run(move |conn| records::stored(conn, &key, bytes, fetched_at, accessed_at))
-            .await?;
+            .await
+        {
+            if !resident {
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            return Err(error.into());
+        }
+        self.add_used(growth);
         let _ = self.fetched.send(Fetched {
             key: record.key.clone(),
             fetched_at,
@@ -217,6 +235,18 @@ impl Cache {
             stale: false,
             error: None,
         })
+    }
+
+    fn add_used(&self, delta: i64) {
+        let _ = self.used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            Some(used.saturating_add(delta).max(0))
+        });
+    }
+
+    async fn resync_used(&self) -> Result<i64, ImageFailure> {
+        let (_, used) = self.db.run(|conn| records::usage(conn)).await?;
+        self.used.store(used.max(0), Ordering::Relaxed);
+        Ok(used.max(0))
     }
 
     async fn write(&self, path: &PathBuf, bytes: &[u8]) -> Result<(), ImageFailure> {
@@ -233,28 +263,16 @@ impl Cache {
         written.map_err(|error| ImageFailure::unavailable(format!("Image could not be stored: {error}")))
     }
 
-    async fn make_space(&self, key: &ImageKey, growth: i64, background: bool) -> Result<(), ImageFailure> {
-        let limit = self.settings().limit_bytes();
-        if growth > limit {
-            return Err(ImageFailure::rejected("Image exceeds the cache budget"));
-        }
-        let used = || self.used.load(Ordering::Relaxed);
-        if used() + growth <= limit {
-            return Ok(());
-        }
-        if background {
-            return Err(ImageFailure::rejected("Image cache is full"));
-        }
-        let target = limit as f64 * FULL;
-        while (used() + growth) as f64 > target {
+    async fn evict_to(&self, exclude: Option<&ImageKey>, extra: i64, target: f64) -> Result<(), ImageFailure> {
+        while (self.used.load(Ordering::Relaxed) + extra) as f64 > target {
             let candidates = self.db.run(|conn| records::least_recent(conn, EVICTION_BATCH)).await?;
-            let mut excess = (used() + growth) as f64 - target;
+            let mut excess = (self.used.load(Ordering::Relaxed) + extra) as f64 - target;
             let mut evicted = Vec::new();
             for (candidate, bytes) in candidates {
                 if excess <= 0.0 {
                     break;
                 }
-                if &candidate == key || self.loading(&candidate) {
+                if exclude == Some(&candidate) || self.loading(&candidate) {
                     continue;
                 }
                 excess -= bytes as f64;
@@ -268,8 +286,39 @@ impl Cache {
             }
             self.forget(evicted).await?;
         }
-        if used() + growth > limit {
-            return Err(ImageFailure::rejected("Image cache is busy or has no free space"));
+        Ok(())
+    }
+
+    pub async fn trim(&self) {
+        let _commit = self.commits.lock().await;
+        let limit = self.settings().limit_bytes();
+        if self.used.load(Ordering::Relaxed) <= limit {
+            return;
+        }
+        let target = limit as f64 * FULL;
+        if let Err(error) = self.evict_to(None, 0, target).await {
+            tracing::warn!(error = %error.message(), "image cache trim failed");
+        }
+    }
+
+    async fn make_space(&self, key: &ImageKey, new_bytes: i64, growth: i64, background: bool) -> Result<(), ImageFailure> {
+        let limit = self.settings().limit_bytes();
+        if new_bytes > limit {
+            return Err(ImageFailure::rejected("Image exceeds the cache budget"));
+        }
+        if self.used.load(Ordering::Relaxed) + growth <= limit {
+            return Ok(());
+        }
+        if background {
+            return Err(ImageFailure::rejected("Image cache is full"));
+        }
+        let target = limit as f64 * FULL;
+        self.evict_to(Some(key), growth, target).await?;
+        if self.used.load(Ordering::Relaxed) + growth > limit {
+            let synced = self.resync_used().await?;
+            if synced + growth > limit {
+                return Err(ImageFailure::rejected("Image cache is busy or has no free space"));
+            }
         }
         Ok(())
     }
@@ -278,7 +327,7 @@ impl Cache {
         let freed: i64 = images.iter().map(|(_, bytes)| bytes).sum();
         let keys: Vec<ImageKey> = images.into_iter().map(|(key, _)| key).collect();
         self.db.run(move |conn| records::clear(conn, &keys)).await?;
-        self.used.fetch_sub(freed, Ordering::Relaxed);
+        self.add_used(-freed);
         Ok(())
     }
 }

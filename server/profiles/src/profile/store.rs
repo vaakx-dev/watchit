@@ -69,6 +69,16 @@ pub fn viewer(conn: &Connection, id: i64) -> AppResult<Option<Viewer>> {
         .optional()?)
 }
 
+fn count(conn: &Connection) -> AppResult<i64> {
+    Ok(conn.prepare_cached("SELECT COUNT(*) FROM profiles")?.query_row([], |row| row.get(0))?)
+}
+
+fn admin_count(conn: &Connection) -> AppResult<i64> {
+    Ok(conn
+        .prepare_cached("SELECT COUNT(*) FROM profiles WHERE is_admin = 1")?
+        .query_row([], |row| row.get(0))?)
+}
+
 fn available_name(conn: &Connection, name: &str, except: Option<i64>) -> AppResult<String> {
     let trimmed = name.trim();
     let length = trimmed.chars().count();
@@ -76,22 +86,24 @@ fn available_name(conn: &Connection, name: &str, except: Option<i64>) -> AppResu
         return Err(AppError::bad_request(format!("Profile names are 1 to {NAME_LIMIT} characters.")));
     }
     let wanted = trimmed.to_lowercase();
-    let taken = list(conn)?
-        .into_iter()
-        .find(|profile| Some(profile.id) != except && profile.name.to_lowercase() == wanted);
-    match taken {
-        Some(profile) => Err(AppError::bad_request(format!("A profile named \"{}\" already exists.", profile.name))),
-        None => Ok(trimmed.to_owned()),
+    let mut query = conn.prepare_cached("SELECT id, name FROM profiles")?;
+    let rows = query.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (id, existing_name) = row?;
+        if Some(id) != except && existing_name.to_lowercase() == wanted {
+            return Err(AppError::bad_request(format!("A profile named \"{existing_name}\" already exists.")));
+        }
     }
+    Ok(trimmed.to_owned())
 }
 
 fn only_admin(conn: &Connection, profile: &Profile) -> AppResult<bool> {
-    Ok(profile.is_admin && list(conn)?.iter().filter(|other| other.is_admin).count() == 1)
+    Ok(profile.is_admin && admin_count(conn)? == 1)
 }
 
 pub fn create(conn: &mut Connection, name: &str) -> AppResult<Profile> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let first = list(&tx)?.is_empty();
+    let first = count(&tx)? == 0;
     let name = available_name(&tx, name, None)?;
     let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
     tx.execute(
@@ -132,7 +144,7 @@ pub fn delete(conn: &mut Connection, id: i64, confirm: &str) -> AppResult<Vec<Pr
             profile.name
         )));
     }
-    if list(&tx)?.len() == 1 {
+    if count(&tx)? == 1 {
         return Err(AppError::bad_request("The last profile cannot be deleted."));
     }
     if only_admin(&tx, &profile)? {

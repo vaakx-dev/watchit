@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,6 +13,39 @@ const FOUND_MS: i64 = 30 * DAY_MS;
 const MISSING_MS: i64 = 7 * DAY_MS;
 const FAILED_MS: i64 = HOUR_MS;
 const GAP: Duration = Duration::from_secs(1);
+const MAX_QUEUED: usize = 512;
+
+#[derive(Default)]
+struct Pending {
+    order: VecDeque<String>,
+    seen: HashSet<String>,
+}
+
+impl Pending {
+    fn push(&mut self, id: String) -> bool {
+        if self.seen.contains(&id) {
+            return false;
+        }
+        if self.order.len() >= MAX_QUEUED
+            && let Some(dropped) = self.order.pop_front()
+        {
+            self.seen.remove(&dropped);
+        }
+        self.seen.insert(id.clone());
+        self.order.push_back(id);
+        true
+    }
+
+    fn front(&self) -> Option<String> {
+        self.order.front().cloned()
+    }
+
+    fn pop_front(&mut self) {
+        if let Some(id) = self.order.pop_front() {
+            self.seen.remove(&id);
+        }
+    }
+}
 
 struct Cached {
     list: FranchiseList,
@@ -46,7 +79,7 @@ pub(crate) struct Franchises {
 struct Inner {
     db: Db,
     enabled: bool,
-    queue: Mutex<VecDeque<String>>,
+    queue: Mutex<Pending>,
     wake: Notify,
 }
 
@@ -93,7 +126,7 @@ impl Franchises {
             inner: Arc::new(Inner {
                 db,
                 enabled,
-                queue: Mutex::new(VecDeque::new()),
+                queue: Mutex::new(Pending::default()),
                 wake: Notify::new(),
             }),
         }
@@ -107,12 +140,11 @@ impl Franchises {
 
     pub fn get(&self, conn: &Connection, imdb_id: &str) -> AppResult<Lookup> {
         let record = cached(conn, imdb_id)?;
-        if self.inner.enabled && !record.as_ref().is_some_and(Cached::fresh) {
-            let mut queue = self.inner.queue.lock().unwrap();
-            if !queue.iter().any(|queued| queued == imdb_id) {
-                queue.push_back(imdb_id.to_owned());
-                self.inner.wake.notify_one();
-            }
+        if self.inner.enabled
+            && !record.as_ref().is_some_and(Cached::fresh)
+            && self.inner.queue.lock().unwrap().push(imdb_id.to_owned())
+        {
+            self.inner.wake.notify_one();
         }
         Ok(Lookup {
             pending: self.inner.enabled && record.is_none(),
@@ -126,7 +158,7 @@ impl Inner {
         let client = reqwest::Client::new();
         let mut stopping = std::pin::pin!(stopping);
         loop {
-            let next = self.queue.lock().unwrap().front().cloned();
+            let next = self.queue.lock().unwrap().front();
             let Some(imdb_id) = next else {
                 tokio::select! {
                     () = self.wake.notified() => continue,

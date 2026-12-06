@@ -6,3 +6,6 @@ pub(crate) mod schema;
 pub(crate) mod similar;
 pub(crate) mod titles;
 pub(crate) mod trending;
+
+#[cfg(test)]
+mod tests;

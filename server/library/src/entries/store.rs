@@ -28,6 +28,8 @@ pub const TABLE: &str = "
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS library_entries_series ON library_entries(profile_id, series_id) WHERE series_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS library_entries_status ON library_entries(profile_id, status) WHERE status IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS library_entries_opened ON library_entries(profile_id, series_id, id, opened_at) WHERE opened_at IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS library_entries_series_opened ON library_entries(profile_id, series_id, opened_at DESC) WHERE series_id IS NOT NULL AND opened_at IS NOT NULL;
   CREATE TABLE IF NOT EXISTS library_status_times (
     profile_id INTEGER NOT NULL,
     id TEXT NOT NULL,

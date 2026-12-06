@@ -14,6 +14,9 @@ use pin::PinChange;
 use profile::{Profile, ProfilePatch};
 use session::{ProfileSession, SessionState};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 pub struct Profiles {
     db: Db,

@@ -15,20 +15,18 @@ struct Length {
     season_episodes: Option<i64>,
 }
 
-fn length(conn: &Connection, catalog: &Catalog, row: &LibraryRow, progress: Option<&SeriesProgress>) -> AppResult<Length> {
-    if row.kind != MediaKind::Series {
-        return Ok(Length {
-            minutes: catalog.runtime_minutes(conn, &row.id)?,
-            seasons: None,
-            season_episodes: None,
-        });
-    }
-    let seasons = catalog.season_count(conn, &row.id)?;
+fn series_length(
+    conn: &Connection,
+    catalog: &Catalog,
+    series_id: &str,
+    seasons: i64,
+    progress: Option<&SeriesProgress>,
+) -> AppResult<Length> {
     if seasons == 0 {
-        catalog.episodes_pending(conn, &row.id)?;
+        catalog.episodes_pending(conn, series_id)?;
     }
     let season_episodes = match progress.and_then(|progress| progress.next.as_ref()).and_then(|next| next.season) {
-        Some(season) => Some(catalog.season_episodes(conn, &row.id, season)?.len() as i64),
+        Some(season) => Some(catalog.season_episode_count(conn, series_id, season)?),
         None => None,
     };
     Ok(Length {
@@ -42,6 +40,18 @@ pub fn build_items(conn: &Connection, catalog: &Catalog, profile: i64, rows: &[L
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
     let (entries, artwork_status) = catalog.entries(conn, &ids)?;
     let mut by_id: HashMap<String, _> = entries.into_iter().map(|entry| (entry.id.clone(), entry)).collect();
+    let non_series_ids: Vec<String> = rows
+        .iter()
+        .filter(|row| row.kind != MediaKind::Series)
+        .map(|row| row.id.clone())
+        .collect();
+    let series_ids: Vec<String> = rows
+        .iter()
+        .filter(|row| row.kind == MediaKind::Series)
+        .map(|row| row.id.clone())
+        .collect();
+    let runtimes = catalog.runtime_minutes_batch(conn, &non_series_ids)?;
+    let seasons_by_series = catalog.season_counts(conn, &series_ids)?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(title) = by_id.remove(&row.id) else { continue };
@@ -52,7 +62,16 @@ pub fn build_items(conn: &Connection, catalog: &Catalog, profile: i64, rows: &[L
             minutes,
             seasons,
             season_episodes,
-        } = length(conn, catalog, row, progress.as_ref())?;
+        } = if row.kind == MediaKind::Series {
+            let seasons = seasons_by_series.get(&row.id).copied().unwrap_or(0);
+            series_length(conn, catalog, &row.id, seasons, progress.as_ref())?
+        } else {
+            Length {
+                minutes: runtimes.get(&row.id).copied(),
+                seasons: None,
+                season_episodes: None,
+            }
+        };
         items.push(LibraryItem {
             title,
             entry: row.entry(),

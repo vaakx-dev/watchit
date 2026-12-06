@@ -20,23 +20,11 @@ pub struct BrowseQuery {
     pub sort: CatalogSort,
 }
 
-#[derive(Clone, Debug)]
-pub enum IdFilter {
-    Exclude(Vec<String>),
-    Include(Vec<String>),
-}
+const MAX_SEARCH_FACETS: usize = 64;
 
-impl IdFilter {
-    pub(crate) fn condition(&self, parameters: &mut Vec<Value>) -> &'static str {
-        let ids = match self {
-            Self::Exclude(ids) | Self::Include(ids) => ids,
-        };
-        parameters.push(Value::Text(serde_json::to_string(ids).unwrap_or_default()));
-        match self {
-            Self::Exclude(_) => "titles.id NOT IN (SELECT value FROM json_each(?))",
-            Self::Include(_) => "titles.id IN (SELECT value FROM json_each(?))",
-        }
-    }
+pub(crate) fn excluded_condition(excluded: &[String], parameters: &mut Vec<Value>) -> &'static str {
+    parameters.push(Value::Text(serde_json::to_string(excluded).unwrap_or_default()));
+    "titles.id NOT IN (SELECT value FROM json_each(?))"
 }
 
 #[derive(Default)]
@@ -47,6 +35,14 @@ pub(crate) struct Facets {
 impl Facets {
     pub fn clear(&self) {
         self.cache.lock().unwrap().clear();
+    }
+
+    fn insert(&self, key: (CatalogKind, String), options: Vec<GenreOption>) {
+        let mut cache = self.cache.lock().unwrap();
+        if !key.1.is_empty() && cache.keys().filter(|(_, q)| !q.is_empty()).count() >= MAX_SEARCH_FACETS {
+            cache.retain(|(_, q), _| q.is_empty());
+        }
+        cache.insert(key, options);
     }
 }
 
@@ -67,7 +63,8 @@ const RELEVANCE_ORDER: &str = "CASE WHEN titles.search = ? THEN 0 WHEN titles.se
     WHEN titles.search LIKE ? ESCAPE '\\' THEN 2 ELSE 3 END, popularity DESC NULLS LAST, imdb_rating DESC NULLS LAST, year DESC, title COLLATE NOCASE, id";
 
 fn trending_order(kind: CatalogKind) -> String {
-    format!("{} NULLS LAST, year DESC, title COLLATE NOCASE, id", trending_column(kind))
+    let column = trending_column(kind);
+    format!("{column} IS NULL, {column}, year DESC, title COLLATE NOCASE, id")
 }
 
 fn order(query: &BrowseQuery, parameters: &mut Vec<Value>) -> String {
@@ -123,7 +120,7 @@ fn genre_options(conn: &Connection, facets: &Facets, query: &BrowseQuery, condit
     })?;
     let mut options: Vec<GenreOption> = rows.collect::<rusqlite::Result<_>>()?;
     options.sort_by_cached_key(|option| option.label.to_lowercase());
-    facets.cache.lock().unwrap().insert(facet, options.clone());
+    facets.insert(facet, options.clone());
     Ok(options)
 }
 
@@ -132,7 +129,7 @@ pub(crate) fn browse(
     artwork: &Artwork,
     facets: &Facets,
     query: &BrowseQuery,
-    filter: Option<&IdFilter>,
+    excluded: &[String],
     metadata_ms: i64,
 ) -> AppResult<CatalogPage> {
     let mut conditions = vec![kind_condition(query.kind)];
@@ -146,8 +143,8 @@ pub(crate) fn browse(
         conditions.push("titles.id IN (SELECT title_id FROM title_genres WHERE genre_id = ?)");
         parameters.push(Value::Text(query.genre.clone()));
     }
-    if let Some(filter) = filter {
-        conditions.push(filter.condition(&mut parameters));
+    if !excluded.is_empty() {
+        conditions.push(excluded_condition(excluded, &mut parameters));
     }
     let filters = conditions.join(" AND ");
     let total = conn

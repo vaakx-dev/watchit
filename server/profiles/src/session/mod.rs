@@ -1,5 +1,5 @@
 mod routes;
-mod store;
+pub(crate) mod store;
 mod types;
 
 pub use routes::{current, sign_in, sign_out, token};

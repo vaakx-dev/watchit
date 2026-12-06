@@ -16,6 +16,11 @@ pub struct AvatarImage {
     pub updated_at: i64,
 }
 
+pub fn version(conn: &Connection, profile: i64) -> AppResult<Option<i64>> {
+    let mut query = conn.prepare_cached("SELECT updated_at FROM profile_avatars WHERE profile_id = ?")?;
+    Ok(query.query_row([profile], |row| row.get(0)).optional()?)
+}
+
 pub fn get(conn: &Connection, profile: i64) -> AppResult<Option<AvatarImage>> {
     let mut query = conn.prepare_cached("SELECT image, updated_at FROM profile_avatars WHERE profile_id = ?")?;
     Ok(query

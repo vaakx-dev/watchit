@@ -10,3 +10,6 @@ mod types;
 pub use routes::{next, ranked, result, skip, undo};
 pub use store::TABLE;
 pub use types::{DuelBoard, DuelPair, DuelRanking, DuelResult};
+
+#[cfg(test)]
+mod tests;

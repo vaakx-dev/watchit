@@ -12,5 +12,6 @@ pub async fn status(State(remote): State<Remote>, viewer: Viewer) -> Json<Remote
 pub async fn share(State(remote): State<Remote>, viewer: Viewer, JsonBody(change): JsonBody<SharingChange>) -> AppResult<Json<RemoteStatus>> {
     viewer.require_admin()?;
     tailscale::set_sharing(remote.listen, change.enabled).await?;
+    remote.invalidate_probe();
     Ok(Json(remote.status(viewer.admin).await))
 }

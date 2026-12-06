@@ -19,6 +19,9 @@ URL credentials, queries, and fragments are omitted. Personal library state and 
 Writes are atomic per file and serialized within one process. Run only one writer against this directory.
 ";
 
+pub(crate) const MAX_TITLE_FILES: usize = 10_000;
+pub(crate) const MAX_IMAGE_FILES: usize = 10_000;
+
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn prepare(folder: &Path) -> io::Result<()> {
@@ -33,7 +36,34 @@ pub(crate) fn prepare(folder: &Path) -> io::Result<()> {
             }
         }
     }
+    prune(&folder.join("titles"), MAX_TITLE_FILES)?;
+    prune(&folder.join("images"), MAX_IMAGE_FILES)?;
     write_atomic(&folder.join("README.md"), README.as_bytes())
+}
+
+pub(crate) fn prune(folder: &Path, max_files: usize) -> io::Result<usize> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "json") {
+            let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            files.push((modified, path));
+        }
+    }
+    if files.len() <= max_files {
+        return Ok(0);
+    }
+    files.sort_by_key(|(modified, _)| *modified);
+    let target = max_files * 9 / 10;
+    let remove = files.len().saturating_sub(target);
+    let mut removed = 0;
+    for (_, path) in files.into_iter().take(remove) {
+        if std::fs::remove_file(path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
@@ -59,7 +89,7 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> AppResult<Option<T>
 }
 
 pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> AppResult<()> {
-    let mut text = serde_json::to_string_pretty(value).map_err(AppError::internal)?;
+    let mut text = serde_json::to_string(value).map_err(AppError::internal)?;
     text.push('\n');
     write_atomic(path, text.as_bytes()).map_err(AppError::internal)
 }

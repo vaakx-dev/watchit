@@ -4,6 +4,9 @@ mod status;
 mod steps;
 mod worker;
 
+#[cfg(test)]
+mod tests;
+
 use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
 

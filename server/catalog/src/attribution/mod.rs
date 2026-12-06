@@ -1,103 +1,195 @@
 mod files;
 mod records;
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Notify, broadcast};
 use watchit_artwork::{Artwork, Fetched, ImageKey};
 use watchit_core::{AppError, AppResult, Context, Db};
 
 use crate::clock::{iso, now_ms};
+use crate::model::Title;
 use crate::store::titles::{stored, view};
-use files::{prepare, read_json, write_json};
+use files::{MAX_IMAGE_FILES, MAX_TITLE_FILES, prepare, prune, read_json, write_json};
 use records::{ImageRecord, local_images, title_record};
+
+const MAX_PENDING_IDS: usize = 16_384;
+const PRUNE_EVERY: usize = 256;
+
+#[derive(Default)]
+struct Pending {
+    order: VecDeque<String>,
+    seen: HashSet<String>,
+}
+
+impl Pending {
+    fn push(&mut self, ids: Vec<String>) -> bool {
+        let mut added = false;
+        for id in ids {
+            if self.seen.contains(&id) {
+                continue;
+            }
+            if self.order.len() >= MAX_PENDING_IDS
+                && let Some(dropped) = self.order.pop_front()
+            {
+                self.seen.remove(&dropped);
+            }
+            self.seen.insert(id.clone());
+            self.order.push_back(id);
+            added = true;
+        }
+        added
+    }
+
+    fn drain(&mut self) -> Vec<String> {
+        self.seen.clear();
+        self.order.drain(..).collect()
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct Attribution {
-    sender: mpsc::UnboundedSender<Vec<String>>,
+    pending: Arc<Mutex<Pending>>,
+    wake: Arc<Notify>,
 }
 
 struct Archive {
     db: Db,
     folder: PathBuf,
+    pending: Arc<Mutex<Pending>>,
+    wake: Arc<Notify>,
 }
 
 impl Attribution {
     pub fn open(context: &Context, artwork: &Artwork) -> AppResult<Self> {
         let folder = context.paths.folder("attribution").map_err(AppError::internal)?;
         prepare(&folder).map_err(AppError::internal)?;
-        let (sender, receiver) = mpsc::unbounded_channel();
+        let pending = Arc::new(Mutex::new(Pending::default()));
+        let wake = Arc::new(Notify::new());
         let archive = Archive {
             db: context.db.clone(),
             folder,
+            pending: pending.clone(),
+            wake: wake.clone(),
         };
         let stopping = context.background.stopping();
-        context.background.spawn(archive.run(receiver, artwork.subscribe(), stopping));
-        Ok(Self { sender })
+        context.background.spawn(archive.run(artwork.subscribe(), stopping));
+        Ok(Self { pending, wake })
     }
 
     pub fn enqueue(&self, ids: Vec<String>) {
-        let _ = self.sender.send(ids);
+        if self.pending.lock().unwrap().push(ids) {
+            self.wake.notify_one();
+        }
     }
 }
 
 impl Archive {
-    async fn run(
-        self,
-        mut titles: mpsc::UnboundedReceiver<Vec<String>>,
-        mut fetched: broadcast::Receiver<Fetched>,
-        stopping: impl Future<Output = ()>,
-    ) {
+    async fn run(self, mut fetched: broadcast::Receiver<Fetched>, stopping: impl Future<Output = ()>) {
         let mut stopping = std::pin::pin!(stopping);
         let mut stop = false;
+        let mut fetched_open = true;
+        let mut writes = 0usize;
         while !stop {
-            let mut ids: Vec<String> = Vec::new();
             let mut images: Vec<Fetched> = Vec::new();
-            tokio::select! {
-                Some(batch) = titles.recv() => ids.extend(batch),
-                Ok(event) = fetched.recv() => images.push(event),
-                () = &mut stopping => stop = true,
+            let mut ids = self.pending.lock().unwrap().drain();
+            if ids.is_empty() {
+                tokio::select! {
+                    () = self.wake.notified() => {
+                        ids = self.pending.lock().unwrap().drain();
+                    }
+                    result = fetched.recv(), if fetched_open => match result {
+                        Ok(event) => images.push(event),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => fetched_open = false,
+                    },
+                    () = &mut stopping => stop = true,
+                }
             }
-            while let Ok(batch) = titles.try_recv() {
-                ids.extend(batch);
+            if fetched_open {
+                loop {
+                    match fetched.try_recv() {
+                        Ok(event) => images.push(event),
+                        Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::TryRecvError::Closed) => {
+                            fetched_open = false;
+                            break;
+                        }
+                        Err(broadcast::error::TryRecvError::Empty) => break,
+                    }
+                }
             }
-            while let Ok(event) = fetched.try_recv() {
-                images.push(event);
+            if ids.is_empty() && images.is_empty() {
+                continue;
             }
-            let mut unique = HashSet::new();
-            ids.retain(|id| unique.insert(id.clone()));
+            writes += ids.len() + images.len();
+            let should_prune = writes >= PRUNE_EVERY;
+            if should_prune {
+                writes = 0;
+            }
             let (db, folder) = (self.db.clone(), self.folder.clone());
             let written = tokio::task::spawn_blocking(move || {
-                for id in &ids {
-                    record_title(&db, &folder, id)?;
-                }
-                for event in &images {
-                    record_fetch(&folder, event)?;
-                }
-                AppResult::Ok(())
+                write_batch(&db, &folder, &ids, &images, should_prune);
             })
             .await;
-            match written {
-                Ok(Err(error)) => tracing::warn!(%error, "attribution record not written"),
-                Err(error) => tracing::warn!(%error, "attribution writer stopped"),
-                Ok(Ok(())) => {}
+            if let Err(error) = written {
+                tracing::warn!(%error, "attribution writer stopped");
             }
         }
     }
 }
 
-fn record_title(db: &Db, folder: &std::path::Path, id: &str) -> AppResult<()> {
-    let title = db.run_blocking(|conn| {
-        let Some(stored) = stored(conn, id)? else { return Ok(None) };
-        let keys: Vec<ImageKey> = stored.poster.iter().cloned().collect();
-        let images = Artwork::versions(conn, &keys)?;
-        Ok(Some(view(&stored, &images)))
-    })?;
-    let Some(title) = title else { return Ok(()) };
+fn load_titles(db: &Db, ids: &[String]) -> AppResult<Vec<Title>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    db.run_blocking(|conn| {
+        let mut loaded = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(stored) = stored(conn, id)? else { continue };
+            let keys: Vec<ImageKey> = stored.poster.iter().cloned().collect();
+            let images = Artwork::versions(conn, &keys)?;
+            loaded.push(view(&stored, &images));
+        }
+        Ok(loaded)
+    })
+}
+
+fn write_batch(db: &Db, folder: &Path, ids: &[String], images: &[Fetched], should_prune: bool) {
+    match load_titles(db, ids) {
+        Ok(titles) => {
+            for title in &titles {
+                if let Err(error) = record_title(folder, title) {
+                    tracing::warn!(%error, id = %title.entry.id, "attribution title not written");
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "attribution titles not loaded"),
+    }
+    for event in images {
+        if let Err(error) = record_fetch(folder, event) {
+            tracing::warn!(%error, key = %event.key, "attribution fetch not written");
+        }
+    }
+    if should_prune {
+        if let Err(error) = prune(&folder.join("titles"), MAX_TITLE_FILES) {
+            tracing::warn!(%error, "attribution titles not pruned");
+        }
+        if let Err(error) = prune(&folder.join("images"), MAX_IMAGE_FILES) {
+            tracing::warn!(%error, "attribution images not pruned");
+        }
+    }
+}
+
+fn record_title(folder: &Path, title: &Title) -> AppResult<()> {
     let recorded_at = iso(now_ms());
-    let images = local_images(&title);
+    let images = local_images(title);
     for image in &images {
         let path = folder.join("images").join(format!("{}.json", image.key));
         let previous: Option<ImageRecord> = read_json(&path)?;
@@ -133,7 +225,7 @@ fn record_title(db: &Db, folder: &std::path::Path, id: &str) -> AppResult<()> {
     }
     let name = utf8_percent_encode(&title.entry.id, NON_ALPHANUMERIC).to_string();
     let path = folder.join("titles").join(format!("{name}.json"));
-    let snapshot = title_record(&title, &images, &recorded_at);
+    let snapshot = title_record(title, &images, &recorded_at);
     let current = serde_json::to_value(&snapshot).map_err(AppError::internal)?;
     let previous: Option<serde_json::Value> = read_json(&path)?;
     let unchanged = previous.is_some_and(|mut previous| {

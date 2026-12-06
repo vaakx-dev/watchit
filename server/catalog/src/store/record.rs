@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use watchit_artwork::{Artwork, ImageKey};
@@ -72,9 +74,9 @@ impl Record {
     }
 }
 
-const RECORD_COLUMNS: &str = "kind, title, year, anime, imdb_rating, popularity, season, episode, detail, genres";
+const RECORD_COLUMNS: &str = "kind, title, year, anime, imdb_rating, popularity, season, episode, detail, genres, updated_at, verified_at";
 
-pub(crate) fn load(conn: &Connection, id: &str) -> AppResult<Option<Record>> {
+pub(crate) fn load_meta(conn: &Connection, id: &str) -> AppResult<Option<(Record, i64, Option<i64>)>> {
     let sql = format!("SELECT {RECORD_COLUMNS} FROM titles WHERE id = ?1");
     let row = conn
         .prepare_cached(&sql)?
@@ -90,15 +92,17 @@ pub(crate) fn load(conn: &Connection, id: &str) -> AppResult<Option<Record>> {
                 row.get::<_, Option<i64>>(7)?,
                 row.get::<_, String>(8)?,
                 row.get::<_, String>(9)?,
+                row.get::<_, i64>(10)?,
+                row.get::<_, Option<i64>>(11)?,
             ))
         })
         .optional()?;
-    let Some((kind, title, year, anime, imdb_rating, popularity, season, episode, detail, genres)) = row else {
+    let Some((kind, title, year, anime, imdb_rating, popularity, season, episode, detail, genres, updated_at, verified_at)) = row else {
         return Ok(None);
     };
     let labels: Vec<String> = serde_json::from_str(&genres).map_err(AppError::internal)?;
     let genres = labels.into_iter().map(|label| Genre { id: genre_id(&label), label }).collect();
-    Ok(Some(Record {
+    let record = Record {
         id: id.to_owned(),
         kind: MediaKind::parse(&kind).ok_or_else(|| AppError::internal("unknown title kind"))?,
         title,
@@ -110,7 +114,16 @@ pub(crate) fn load(conn: &Connection, id: &str) -> AppResult<Option<Record>> {
         season,
         episode,
         detail: serde_json::from_str(&detail).map_err(AppError::internal)?,
-    }))
+    };
+    Ok(Some((record, updated_at, verified_at)))
+}
+
+pub(crate) fn load(conn: &Connection, id: &str) -> AppResult<Option<Record>> {
+    Ok(load_meta(conn, id)?.map(|(record, _, _)| record))
+}
+
+pub(crate) fn is_fresh(verified_at: Option<i64>, metadata_ms: i64) -> bool {
+    verified_at.is_some_and(|at| (0..metadata_ms).contains(&(now_ms() - at)))
 }
 
 pub(crate) fn save(conn: &Connection, records: &[Record], verified_at: Option<i64>) -> AppResult<Vec<String>> {
@@ -177,9 +190,8 @@ pub(crate) fn detail_fresh(conn: &Connection, id: &str, series_only: bool, metad
         .prepare_cached("SELECT kind, verified_at FROM titles WHERE id = ?1")?
         .query_row([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)))
         .optional()?;
-    let Some((kind, Some(verified_at))) = row else { return Ok(false) };
-    let age = now_ms() - verified_at;
-    Ok((0..metadata_ms).contains(&age) && (!series_only || kind == "series"))
+    let Some((kind, verified_at)) = row else { return Ok(false) };
+    Ok(is_fresh(verified_at, metadata_ms) && (!series_only || kind == "series"))
 }
 
 pub(crate) fn verified_kind(conn: &Connection, id: &str) -> AppResult<Option<MediaKind>> {
@@ -208,6 +220,28 @@ pub(crate) fn runtime_minutes(conn: &Connection, id: &str) -> AppResult<Option<u
         .optional()?
         .flatten();
     Ok(minutes.and_then(|minutes| u32::try_from(minutes).ok()))
+}
+
+pub(crate) fn runtime_minutes_batch(conn: &Connection, ids: &[String]) -> AppResult<HashMap<String, u32>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let list = serde_json::to_string(ids).unwrap_or_default();
+    let mut statement = conn.prepare_cached(
+        "SELECT titles.id, COALESCE(json_extract(titles.detail, '$.minutes'), json_extract(series.detail, '$.minutes'))
+         FROM json_each(?1) AS wanted
+         JOIN titles ON titles.id = wanted.value
+         LEFT JOIN titles AS series ON series.id = titles.series_id",
+    )?;
+    let rows = statement.query_map([list], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?)))?;
+    let mut minutes = HashMap::with_capacity(ids.len());
+    for row in rows {
+        let (id, value) = row?;
+        if let Some(value) = value.and_then(|value| u32::try_from(value).ok()) {
+            minutes.insert(id, value);
+        }
+    }
+    Ok(minutes)
 }
 
 pub(crate) fn browsable_count(conn: &Connection) -> AppResult<i64> {
