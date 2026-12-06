@@ -13,7 +13,8 @@ export type Route =
   | { view: 'discover'; query: DiscoverQuery }
   | { view: 'mine'; shelf: Shelf }
   | { view: 'search'; query: string }
-  | { view: 'title' | 'watch'; id: string };
+  | { view: 'title'; id: string }
+  | { view: 'watch'; id: string; pc?: string };
 
 export function search_route(query: string) {
   return query ? `#/search?${new URLSearchParams({ q: query })}` : '#/search';
@@ -67,8 +68,12 @@ export function parse_route(hash: string): Route {
   if (pathname === '/search') return { view: 'search', query: params.get('q') ?? '' };
   const match = /^\/(title|watch)\/([^/]+)$/.exec(pathname);
   const id = match?.[2];
-  if (id && TITLE_ID.exec(id)?.[0] === id && (match?.[1] === 'title' || match?.[1] === 'watch')) {
-    return { view: match[1], id };
+  if (id && TITLE_ID.exec(id)?.[0] === id) {
+    if (match?.[1] === 'title') return { view: 'title', id };
+    if (match?.[1] === 'watch') {
+      const pc = params.get('pc') ?? undefined;
+      return pc ? { view: 'watch', id, pc } : { view: 'watch', id };
+    }
   }
   return { view: 'missing' };
 }

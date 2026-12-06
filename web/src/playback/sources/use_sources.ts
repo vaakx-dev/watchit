@@ -4,11 +4,12 @@ import { error_message, send } from '../../catalog/client';
 import { TITLE_ID } from '../../catalog/identity';
 import type { Title } from '../../catalog/types';
 import type { PlaybackPreference } from '../../library/types';
+import { use_pc_media } from '../../sync/use_pc_media';
 import { delete_transfer, local_files_url, search_url } from '../../torrents/api';
 import { current_transfers, remove_transfer } from '../../torrents/transfer_store';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { PROVIDERS } from '../providers';
-import { local_sources, select_source, torrent_sources, type EmbedSource } from './selection';
+import { local_sources, pc_sources, select_source, torrent_sources, type EmbedSource } from './selection';
 import { preference, source_key, type PlaySource } from './types';
 
 const NO_RESULTS: TorrentResult[] = [];
@@ -21,8 +22,8 @@ type SourceState = {
   switched_from: PlaySource | null;
 };
 
-function empty_state(title_id: string): SourceState {
-  return { title_id, chosen: null, save_error: null, stalled: [], switched_from: null };
+function empty_state(title_id: string, initial_pc_id?: string): SourceState {
+  return { title_id, chosen: initial_pc_id ? `pc:${initial_pc_id}` : null, save_error: null, stalled: [], switched_from: null };
 }
 
 function failure(...resources: ({ status: string } & { error?: string })[]) {
@@ -38,17 +39,19 @@ export function cleanup_stalled_stream(source: PlaySource, transfers: readonly {
   return true;
 }
 
-export function use_sources(title: Title, remembered: string | null) {
+export function use_sources(title: Title, remembered: string | null, initial_pc_id?: string) {
   const searchable = TITLE_ID.test(title.id);
   const files = use_resource<{ files: LocalFile[] }>(searchable ? local_files_url(title.id) : null, { cache: false });
   const search = use_resource<{ results: TorrentResult[] }>(searchable ? search_url(title.id) : null, { cache: false });
-  const [raw_state, set_state] = useState<SourceState>(() => empty_state(title.id));
-  const state = raw_state.title_id === title.id ? raw_state : empty_state(title.id);
+  const pc_media = use_pc_media(title.id);
+  const [raw_state, set_state] = useState<SourceState>(() => empty_state(title.id, initial_pc_id));
+  const state = raw_state.title_id === title.id ? raw_state : empty_state(title.id, initial_pc_id);
 
   const local = useMemo(
     () => (files.resource.status === 'ready' ? local_sources(files.resource.data.files) : []),
     [files.resource],
   );
+  const pc = useMemo(() => pc_sources(pc_media.items), [pc_media.items]);
   const results = search.resource.status === 'ready' ? search.resource.data.results : NO_RESULTS;
   const torrents = useMemo(() => torrent_sources(results), [results]);
   const embeds: EmbedSource[] = useMemo(
@@ -59,6 +62,8 @@ export function use_sources(title: Title, remembered: string | null) {
   const search_loading = searchable && search.resource.status === 'loading';
   const { selected, automatic_pick } = select_source({
     local,
+    pc,
+    prefer_pc: pc_media.prefer_pc_now,
     torrents,
     embeds,
     stalled: state.stalled,
@@ -69,7 +74,7 @@ export function use_sources(title: Title, remembered: string | null) {
   });
 
   function update_state(updater: (current: SourceState) => SourceState) {
-    set_state(current => updater(current.title_id === title.id ? current : empty_state(title.id)));
+    set_state(current => updater(current.title_id === title.id ? current : empty_state(title.id, initial_pc_id)));
   }
 
   function skip_stalled(source: PlaySource) {
@@ -90,6 +95,9 @@ export function use_sources(title: Title, remembered: string | null) {
 
   return {
     local,
+    pc,
+    pc_progress_for: pc_media.progress_for,
+    download_from_pc: pc_media.download,
     torrents,
     results,
     embeds,

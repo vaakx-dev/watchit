@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { NotifySwitch } from '../../downloads/notify/notify_switch';
 import { RunningNote } from '../../downloads/readiness/running_note';
+import { PcMediaAction } from '../../sync/pc_media_bar';
 import { DownloadResultButton } from '../../torrents/download_result_button';
 import { FilterPanel } from '../../torrents/filters/filter_panel';
 import { FilterToolbar } from '../../torrents/filters/filter_toolbar';
 import { use_torrent_filters } from '../../torrents/filters/use_torrent_filters';
-import { percent } from '../../torrents/format';
+import { bytes, percent } from '../../torrents/format';
 import {
   filter_quick_sources,
   local_headline,
@@ -51,6 +52,21 @@ function Row({ source, sources, title_id, recommended_key }: { source: PlaySourc
       current={current}
       on_play={play}
       note={!complete && <RunningNote info_hash={file.info_hash} />}
+    />;
+  }
+
+  if (source.kind === 'pc') {
+    const { item } = source;
+    return <SourceRow
+      quality={item.resolution ?? 'PC'}
+      size={item.size_bytes ? bytes(item.size_bytes) : null}
+      speed={{ tone: 'fast', label: 'Ready on your PC' }}
+      pills={[{ label: 'PC', tone: 'ready' }]}
+      recommended={is_recommended ? 'Stream directly from your PC' : null}
+      raw_name={item.name}
+      current={current}
+      on_play={play}
+      action={<PcMediaAction item={item} progress={sources.pc_progress_for(item.id)} on_download={() => sources.download_from_pc(item.id)} />}
     />;
   }
 
@@ -115,6 +131,7 @@ export function SourcesPanel({ sources, title_id }: { sources: Sources; title_id
 
   return <div className="sources-panel">
     {sources.local.length > 0 && <Group title="On this server">{rows(sources.local)}</Group>}
+    {sources.pc.length > 0 && <Group title="From your PC">{rows(sources.pc)}</Group>}
     <NotifySwitch />
     <TorrentFilters quick={quick} on_quick={set_quick} filters={filters} />
     <Group title="Streaming sources" note={<TorrentNote sources={sources} shown_count={torrents.length} />}>{rows(torrents)}</Group>

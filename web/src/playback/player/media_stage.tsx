@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { FastForward, RotateCcw, RotateCw } from 'lucide-react';
 import { episode_code } from '../../catalog/episodes';
 import type { EpisodeEntry, Title } from '../../catalog/types';
 import type { Library } from '../../library/use_library';
+import { set_background_activity } from '../../platform/android_player';
+import { IS_ANDROID_TAURI } from '../../platform/platform';
+import { pc_media_stream_url } from '../../sync/api';
 import { framed } from '../../title_bar/frame';
 import { WindowControls } from '../../title_bar/window_controls';
 import { use_next_preload } from '../binge/use_next_preload';
@@ -66,9 +69,20 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const pip = use_pip(video);
   const show_prefs = use_show_prefs(title.series?.id ?? title.id, engine);
   const { file, transfer, error: source_error } = use_file_source(title.id, source);
-  const playback = use_session(title.id, file, start);
-  const { session } = playback;
-  const { audio, subtitles, text_subtitle } = use_tracks(engine, state, playback);
+  const playback = use_session(title.id, source.kind === 'pc' ? null : file, start);
+  const pc_session = useMemo(() => source.kind !== 'pc' ? null : {
+    id: `pc:${source.item.id}`,
+    mode: 'direct' as const,
+    protocol: 'file' as const,
+    url: pc_media_stream_url(source.item.id),
+    duration_seconds: null,
+    video: null,
+    audio_tracks: [],
+    subtitle_tracks: [],
+  }, [source]);
+  const session = pc_session ?? playback.session;
+  const effective_playback = pc_session ? { ...playback, session: pc_session, start } : playback;
+  const { audio, subtitles, text_subtitle } = use_tracks(engine, state, effective_playback);
   const [menu, set_menu] = useState<SettingsMenuPage | null>(null);
   const [bezel, set_bezel] = useState<{ paused: boolean; count: number } | null>(null);
   const [seek_ripple, set_seek_ripple] = useState<{ zone: 'left' | 'right'; delta: number; count: number } | null>(null);
@@ -98,9 +112,23 @@ export function MediaStage({ title, source, start, position, next, library, pane
     paused: state.paused,
   });
 
-  use_transparent_window(engine?.kind === 'mpv');
+  const native_engine = engine?.kind === 'mpv' || engine?.kind === 'android';
+  const stage_title = title.series ? `${title.series.title} · ${episode_code(title)}` : title.title;
+
+  use_transparent_window(native_engine);
+  useEffect(() => {
+    if (!IS_ANDROID_TAURI) return;
+    if (session && !state.paused && !state.ended) {
+      void set_background_activity({ active: true, title: stage_title, subtitle: 'Playing' });
+      return;
+    }
+    void set_background_activity({ active: false });
+  }, [session, stage_title, state.ended, state.paused]);
+  useEffect(() => () => {
+    if (IS_ANDROID_TAURI) void set_background_activity({ active: false });
+  }, []);
   use_stall_fallback(on_stall !== null && session === null, transfer, () => on_stall?.());
-  use_stage_load(engine, session, playback.start, text_subtitle);
+  use_stage_load(engine, session, effective_playback.start, text_subtitle, stage_title);
   use_party_sync({
     party,
     engine,
@@ -119,24 +147,24 @@ export function MediaStage({ title, source, start, position, next, library, pane
   useEffect(() => {
     if (!session || !show_prefs.audio_lang || applied_audio.current === session.id) return;
     const lang = show_prefs.audio_lang.toLowerCase();
-    const mpv_match = engine?.kind === 'mpv' ? state.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
-    const web_match = engine?.kind !== 'mpv' ? session.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
-    const match = mpv_match ?? web_match;
+    const native_match = native_engine ? state.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
+    const web_match = !native_engine ? session.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
+    const match = native_match ?? web_match;
     if (match === undefined) return;
     applied_audio.current = session.id;
     if (match !== audio.selected) audio.select(match);
-  }, [audio, engine?.kind, session, show_prefs.audio_lang, state.audio_tracks]);
+  }, [audio, native_engine, session, show_prefs.audio_lang, state.audio_tracks]);
 
   useEffect(() => {
     if (!session || !show_prefs.subtitle_lang || applied_sub.current === session.id) return;
     const lang = show_prefs.subtitle_lang.toLowerCase();
-    const mpv_match = engine?.kind === 'mpv' ? state.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
-    const web_match = engine?.kind !== 'mpv' ? session.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
-    const match = mpv_match ?? web_match;
+    const native_match = native_engine ? state.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
+    const web_match = !native_engine ? session.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
+    const match = native_match ?? web_match;
     if (match === undefined) return;
     applied_sub.current = session.id;
     if (match !== subtitles.selected) subtitles.select(match);
-  }, [engine?.kind, session, show_prefs.subtitle_lang, state.subtitle_tracks, subtitles]);
+  }, [native_engine, session, show_prefs.subtitle_lang, state.subtitle_tracks, subtitles]);
 
   const play_action = () => {
     engine?.play();
@@ -233,9 +261,9 @@ export function MediaStage({ title, source, start, position, next, library, pane
 
   return <div className="stage" data-idle={!idle.shown || undefined} data-desktop={desktop || undefined}
     onPointerMove={idle.move} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), 100))}>
-    {!desktop && <video ref={video} className="stage-video" playsInline aria-label={`${title.title} video`} />}
+    {!desktop && !IS_ANDROID_TAURI && <video ref={video} className="stage-video" playsInline aria-label={`${title.title} video`} />}
     <div className="stage-surface" {...clicks} onPointerDown={() => set_menu(null)} />
-    <StageStatus message={error ? null : stage_message({ has_file: file !== null, session, state })} error={error} transfer={transfer}
+    <StageStatus message={error ? null : stage_message({ has_file: file !== null || pc_session !== null, session, state })} error={error} transfer={transfer}
       switched={switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`}
       starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)} on_sources={() => on_panel('sources')} />
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}

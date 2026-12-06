@@ -7,7 +7,7 @@ export type TrackMenu = { options: TrackOption[]; selected: number | null; selec
 
 type Session = { session: PlaybackSession | null; tracks: SessionTracks; restart: (at: number, tracks: SessionTracks) => void };
 
-function mpv_menus(engine: Engine, state: EngineState): { audio: TrackMenu; subtitles: TrackMenu } {
+function native_menus(engine: Engine, state: EngineState): { audio: TrackMenu; subtitles: TrackMenu } {
   return {
     audio: { options: state.audio_tracks.map((track, index) => track_option(track.id, track, index)), selected: state.audio, select: id => { if (id !== null) engine.select_audio(id); } },
     subtitles: { options: state.subtitle_tracks.map((track, index) => track_option(track.id, track, index)), selected: state.subtitle, select: engine.select_subtitle },
@@ -16,7 +16,7 @@ function mpv_menus(engine: Engine, state: EngineState): { audio: TrackMenu; subt
 
 export function use_tracks(engine: Engine | null, state: EngineState, { session, tracks, restart }: Session) {
   const [text_subtitle, set_text_subtitle] = useState<number | null>(null);
-  if (engine?.kind === 'mpv') return { ...mpv_menus(engine, state), text_subtitle: null };
+  if (engine?.kind === 'mpv' || engine?.kind === 'android') return { ...native_menus(engine, state), text_subtitle: null };
 
   const audio_tracks = session?.audio_tracks ?? [];
   const subtitle_tracks = session?.subtitle_tracks ?? [];

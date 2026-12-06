@@ -22,10 +22,10 @@ export type EngineState = {
 
 export type SubtitleFile = { id: number; url: string; language: string | null; title: string | null };
 
-export type Media = { url: string; protocol: 'file' | 'hls'; start: number; subtitles: SubtitleFile[]; subtitle: number | null };
+export type Media = { url: string; protocol: 'file' | 'hls'; start: number; subtitles: SubtitleFile[]; subtitle: number | null; title?: string };
 
 export type Engine = {
-  kind: 'mpv' | 'browser';
+  kind: 'mpv' | 'android' | 'browser';
   load: (media: Media) => void;
   play: () => void;
   pause: () => void;

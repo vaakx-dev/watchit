@@ -26,7 +26,7 @@ export const GROUPS: SectionGroup[] = [
     { id: 'rankings', label: 'Rankings', icon: Trophy, render: () => <RankingsSection /> },
   ] },
   { label: 'This server', sections: [
-    { id: 'devices', label: 'Devices', icon: Smartphone, render: () => <DevicesSection /> },
+    { id: 'devices', label: 'Sync & Devices', icon: Smartphone, render: () => <DevicesSection /> },
     { id: 'profiles', label: 'Profiles', icon: Users, render: context => <ProfilesSection profile={context.profile} profiles={context.profiles} on_changed={context.on_profiles_changed} /> },
     { id: 'storage', label: 'Storage', icon: HardDrive, render: () => <StorageSection /> },
     { id: 'about', label: 'About', icon: Info, render: () => <AboutSection /> },

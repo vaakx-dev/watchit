@@ -6,6 +6,7 @@ import type { EpisodeEntry, SavedPosition } from '../../types';
 import { DownloadEpisodeButton } from '../../../downloads/actions/download_episode_button';
 import { StatusEye } from '../../../library/components/eye';
 import type { Library } from '../../../library/use_library';
+import { PcMediaBar } from '../../../sync/pc_media_bar';
 
 type Props = { episode: EpisodeEntry; minutes: number | null; up_next: boolean; resume: SavedPosition | null; library: Library };
 
@@ -33,6 +34,7 @@ export function EpisodeRow({ episode, minutes, up_next, resume, library }: Props
       </span>
     </a>
     <span className="episode-action">
+      <PcMediaBar title_id={episode.id} compact />
       {!watched && <DownloadEpisodeButton episode={episode} />}
       <button type="button" className="icon-button small ghost" disabled={!library.ready} aria-pressed={watched}
         aria-label={watched ? `Watched episode ${name}. Mark unwatched` : `Mark episode ${name} watched`} title={watched ? 'Watched' : 'Mark watched'}

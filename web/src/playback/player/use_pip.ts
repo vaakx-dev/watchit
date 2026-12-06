@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { native_player_enter_pip } from '../../platform/android_player';
+import { IS_ANDROID_TAURI } from '../../platform/platform';
 import { desktop } from '../engine/mpv_bridge';
 
 interface SafariPipVideo extends HTMLVideoElement {
@@ -18,11 +20,11 @@ export function use_pip(video_ref: RefObject<HTMLVideoElement | null>): PipState
   const video = video_ref.current as SafariPipVideo | null;
   const standard_supported = !desktop && typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled);
   const safari_supported = !desktop && Boolean(video?.webkitSupportsPresentationMode?.('picture-in-picture'));
-  const supported = standard_supported || safari_supported;
+  const supported = IS_ANDROID_TAURI || standard_supported || safari_supported;
 
   useEffect(() => {
     const element = video_ref.current as SafariPipVideo | null;
-    if (!element || desktop) return;
+    if (!element || desktop || IS_ANDROID_TAURI) return;
     const on_enter = () => set_active(true);
     const on_leave = () => set_active(false);
     const on_safari = () => set_active(element.webkitPresentationMode === 'picture-in-picture');
@@ -37,6 +39,10 @@ export function use_pip(video_ref: RefObject<HTMLVideoElement | null>): PipState
   }, [video_ref]);
 
   const toggle = useCallback(() => {
+    if (IS_ANDROID_TAURI) {
+      void native_player_enter_pip().catch(() => undefined);
+      return;
+    }
     const element = video_ref.current as SafariPipVideo | null;
     if (!element || desktop) return;
     if (document.pictureInPictureElement === element) {

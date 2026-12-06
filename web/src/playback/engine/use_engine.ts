@@ -1,4 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
+import { create_android_engine } from './android_engine';
+import { IS_ANDROID_TAURI } from '../../platform/platform';
 import { create_browser_engine } from './browser_engine';
 import { desktop } from './mpv_bridge';
 import { create_mpv_engine } from './mpv_engine';
@@ -11,8 +13,12 @@ export function use_engine(video: RefObject<HTMLVideoElement | null>) {
 
   useEffect(() => {
     const element = video.current;
-    if (!desktop && !element) return;
-    const created = desktop ? create_mpv_engine() : create_browser_engine(element!);
+    if (!desktop && !IS_ANDROID_TAURI && !element) return;
+    const created = desktop
+      ? create_mpv_engine()
+      : IS_ANDROID_TAURI
+        ? create_android_engine()
+        : create_browser_engine(element!);
     set_engine(created);
     return () => created.destroy();
   }, [video]);

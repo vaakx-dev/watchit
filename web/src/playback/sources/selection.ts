@@ -1,11 +1,15 @@
+import type { PcMediaItem } from '../../sync/api';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { pick_provider } from '../providers';
 import { source_key, TORRENT_PREFERENCE, type PlaySource } from './types';
 
 export type EmbedSource = Extract<PlaySource, { kind: 'embed' }>;
+export type PcSource = Extract<PlaySource, { kind: 'pc' }>;
 
 export interface SourceSelectionInput {
   local: readonly PlaySource[];
+  pc?: readonly PcSource[];
+  prefer_pc?: boolean;
   torrents: readonly PlaySource[];
   embeds: readonly EmbedSource[];
   stalled: readonly string[];
@@ -24,6 +28,10 @@ export function local_sources(files: readonly LocalFile[]): PlaySource[] {
   return [...files].sort((a, b) => b.progress - a.progress).map(file => ({ kind: 'local', file }));
 }
 
+export function pc_sources(items: readonly PcMediaItem[]): PcSource[] {
+  return items.filter(item => item.ready).map(item => ({ kind: 'pc', item }));
+}
+
 export function torrent_sources(results: readonly TorrentResult[]): PlaySource[] {
   return results.map(result => ({ kind: 'torrent', result }));
 }
@@ -35,7 +43,8 @@ function pick_embed(embeds: readonly EmbedSource[], remembered: string | null) {
 
 export function select_source(input: SourceSelectionInput): SourceSelection {
   const { local, torrents, embeds, stalled, remembered, chosen, files_loading, search_loading } = input;
-  const all = [...local, ...torrents, ...embeds];
+  const pc = input.pc ?? [];
+  const all = [...local, ...pc, ...torrents, ...embeds];
   const explicit = chosen !== null ? all.find(source => source_key(source) === chosen) : undefined;
   if (explicit) return { selected: explicit, automatic_pick: false };
 
@@ -45,11 +54,14 @@ export function select_source(input: SourceSelectionInput): SourceSelection {
   if (wanted_embed) return { selected: wanted_embed, automatic_pick: false };
 
   if (local[0]) return { selected: local[0], automatic_pick: false };
+  if (input.prefer_pc && pc[0]) return { selected: pc[0], automatic_pick: false };
 
   if (files_loading || search_loading) return { selected: undefined, automatic_pick: false };
 
   const live_torrent = torrents.find(source => !stalled.includes(source_key(source)));
   if (live_torrent) return { selected: live_torrent, automatic_pick: true };
+
+  if (pc[0]) return { selected: pc[0], automatic_pick: false };
 
   return { selected: pick_embed(embeds, null), automatic_pick: false };
 }

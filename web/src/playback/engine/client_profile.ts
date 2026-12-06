@@ -1,4 +1,5 @@
 import type { ClientProfile } from '../../generated/playback/ClientProfile';
+import { IS_ANDROID_TAURI } from '../../platform/platform';
 import { desktop } from './mpv_bridge';
 
 export type { ClientProfile };
@@ -10,6 +11,15 @@ const MPV_PROFILE: ClientProfile = {
   audio_codecs: ['aac', 'mp3', 'opus', 'flac', 'ac3', 'eac3', 'dts', 'truehd'],
   hdr: true,
   max_height: 4320,
+};
+
+const ANDROID_PROFILE: ClientProfile = {
+  player: 'mpv',
+  containers: ['mkv', 'mp4', 'webm', 'mpegts'],
+  video_codecs: ['h264', 'hevc', 'av1', 'vp9'],
+  audio_codecs: ['aac', 'mp3', 'opus', 'flac', 'ac3', 'eac3'],
+  hdr: true,
+  max_height: 2160,
 };
 
 const VIDEO: Record<string, string> = {
@@ -81,6 +91,10 @@ async function browser_profile(): Promise<ClientProfile> {
 let detected: Promise<ClientProfile> | null = null;
 
 export function client_profile() {
-  detected ??= desktop ? Promise.resolve(MPV_PROFILE) : browser_profile();
+  detected ??= desktop
+    ? Promise.resolve(MPV_PROFILE)
+    : IS_ANDROID_TAURI
+      ? Promise.resolve(ANDROID_PROFILE)
+      : browser_profile();
   return detected;
 }

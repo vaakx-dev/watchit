@@ -11,6 +11,7 @@ import { ReadyNotifications } from './downloads/notify/ready_notifications';
 import { use_library } from './library/use_library';
 import { use_library_refresh } from './library/use_library_refresh';
 import { use_route } from './navigation/route';
+import { use_android_background_downloads } from './platform/use_android_background_downloads';
 import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
@@ -51,6 +52,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   if (route.view !== 'watch' && last_watch !== null) set_last_watch(null);
   const active_watch = watch_ready ?? (route.view === 'watch' && resource.status === 'loading' ? last_watch : null);
   const watching = active_watch !== null;
+  use_android_background_downloads(watching);
   const name = (active_watch?.title ?? title)?.title;
   const route_key = 'id' in route ? `${route.view}/${route.id}` : route.view === 'settings' ? `settings/${route.section}` : route.view === 'downloads' ? `downloads/${route.show ?? ''}` : route.view;
   const searching = route.view === 'search';
@@ -79,7 +81,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         {route.view === 'rankings' && <RankingsPage query={route.query} library={library} />}
         {route.view === 'rate' && <QuickRatePage query={route.query} library={library} />}
         {(route.view === 'title' || (route.view === 'watch' && title?.kind === 'series')) && result && <TitlePage key={result.title.id} result={result} library={library} />}
-        {watching && <WatchPage result={active_watch} library={library} profile_name={profile.name} />}
+        {watching && <WatchPage result={active_watch} library={library} profile_name={profile.name} initial_pc_id={route.view === 'watch' ? route.pc : undefined} />}
         {'id' in route && !title && !watching && (route.view === 'title' && !failed
           ? <TitleSkeleton /> : <CatalogStatus error={failed && resource.status === 'error' ? resource.error : undefined} retry={retry} />)}
         {route.view === 'downloads' && <DownloadsPage show={route.show} />}

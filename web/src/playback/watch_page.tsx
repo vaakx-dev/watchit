@@ -20,7 +20,7 @@ import { use_sources } from './sources/use_sources';
 import './playback.css';
 import './player/player.css';
 
-export function WatchPage({ result, library, profile_name }: { result: TitleResult; library: Library; profile_name: string }) {
+export function WatchPage({ result, library, profile_name, initial_pc_id }: { result: TitleResult; library: Library; profile_name: string; initial_pc_id?: string }) {
   const { title } = result;
   const root = useRef<HTMLDivElement>(null);
   const position = useRef(resume_at(result.resume));
@@ -29,7 +29,7 @@ export function WatchPage({ result, library, profile_name }: { result: TitleResu
     active_id.current = title.id;
     position.current = resume_at(result.resume);
   }
-  const sources = use_sources(title, result.playback_source);
+  const sources = use_sources(title, result.playback_source, initial_pc_id);
   const seasons = use_season_navigation(title.series ? title.id : null);
   const fullscreen = use_fullscreen(root);
   const party = use_party(title.id);
