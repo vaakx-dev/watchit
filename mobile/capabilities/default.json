@@ -1,0 +1,15 @@
+{
+  "identifier": "default",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://*/*", "https://*/*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-server-url",
+    "allow-set-server-url",
+    "allow-clear-server-url",
+    "allow-check-android-update",
+    "allow-install-android-update"
+  ]
+}
