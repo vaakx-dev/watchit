@@ -14,7 +14,7 @@ import {
   type ResizeMode,
 } from '../../platform/android_player';
 import { set_always_on_top } from '../../platform/desktop_bridge';
-import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
+import { IS_ANDROID_TAURI, IS_DESKTOP, PLATFORM } from '../../platform/platform';
 import { pc_media_stream_url } from '../../sync/api';
 import { framed } from '../../title_bar/frame';
 import { WindowControls } from '../../title_bar/window_controls';
@@ -26,7 +26,7 @@ import { PartyHud } from '../party/party_hud';
 import type { PartyController } from '../party/use_party';
 import { use_party_sync } from '../party/use_party_sync';
 import { use_progress_report } from '../progress/use_progress_report';
-import { should_show_ending, skip_segment_label } from '../segments/segments';
+import { auto_skipped_label, should_show_ending, skip_segment_label } from '../segments/segments';
 import { use_segments } from '../segments/use_segments';
 import { use_session } from '../session/use_session';
 import { source_label, type PlaySource } from '../sources/types';
@@ -36,6 +36,7 @@ import { external_subtitle_vtt_url, use_external_subtitles } from '../subtitles/
 import { Bezel } from './bezel';
 import { ControlBar } from './control_bar';
 import { ENDING_SECONDS, EndingCard } from './ending_card';
+import { is_touch_player, player_control_placement } from './layout_controls';
 import type { SettingsMenuPage } from './settings_menu';
 import { ShortcutsModal } from './shortcuts_modal';
 import { use_sleep_timer } from './sleep_timer';
@@ -43,7 +44,7 @@ import { stage_message } from './stage_message';
 import { StageStatus } from './stage_status';
 import { StatsOverlay } from './stats_overlay';
 import { subtitle_css_vars, use_subtitle_style } from './subtitle_style';
-import { back_href, TopBar } from './top_bar';
+import { back_href, TopBar, TopUtilityPill } from './top_bar';
 import { use_idle } from './use_idle';
 import { use_media_session } from './use_media_session';
 import { use_pip } from './use_pip';
@@ -127,7 +128,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     engine?.seek(clamped);
     if (party.state && party.can_control) party.send_intent('seek', clamped);
   };
-  const { segments, skip } = use_segments(title.id, session?.id ?? null, state.time, seek);
+  const { segments, skip, undo_skip, undo_auto_skip } = use_segments(title.id, session?.id ?? null, state.time, seek);
   const external_subtitles = use_external_subtitles(title.id, menu === 'subtitles');
   const ending = should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
   const idle = use_idle(!locked && (state.paused || menu !== null || panel !== null || dragging || ending));
@@ -393,6 +394,14 @@ export function MediaStage({ title, source, start, position, next, library, pane
   });
 
   const stage_vars = useMemo(() => subtitle_css_vars(subtitle_style) as CSSProperties, [subtitle_style]);
+  const touch = useMemo(() => is_touch_player(), []);
+  const placement = useMemo(() => player_control_placement({
+    platform: PLATFORM,
+    touch,
+    has_episodes,
+    has_subtitles: subtitle_menu.options.length > 0,
+    pip_supported: pip.supported,
+  }), [has_episodes, pip.supported, subtitle_menu.options.length, touch]);
 
   return <div className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
     onPointerMove={idle.move} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume))}>
@@ -426,7 +435,20 @@ export function MediaStage({ title, source, start, position, next, library, pane
       <div className="player-gradient top" />
       <div className="player-gradient bottom" />
       <div className="player-top-bar" data-tauri-drag-region={captioned ? 'deep' : undefined} onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
-        <TopBar title={title} />
+        <TopBar title={title}>
+          <TopUtilityPill
+            controls={placement.top_right}
+            party_open={panel === 'party'}
+            party_active={party.state !== null}
+            always_on_top={always_on_top}
+            orientation_locked={orientation_locked}
+            pip={pip}
+            on_toggle_party={() => on_panel(panel === 'party' ? null : 'party')}
+            on_toggle_always_on_top={toggle_always_on_top}
+            on_toggle_orientation_lock={toggle_orientation_lock}
+            on_lock_screen={() => { set_menu(null); set_locked(true); reveal_unlock_hint(); }}
+          />
+        </TopBar>
       </div>
       {captioned && <WindowControls active={idle.shown} />}
       <div className="player-bottom" onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
@@ -445,14 +467,11 @@ export function MediaStage({ title, source, start, position, next, library, pane
           sleep_mode={sleep_timer.mode}
           sleep_badge={sleep_timer.badge}
           stats_open={stats_open}
-          orientation_locked={orientation_locked}
-          always_on_top={always_on_top}
           source_label={source_label(source)}
           menu={menu}
           panel={panel}
-          party_active={party.state !== null}
-          pip={pip}
-          has_episodes={has_episodes}
+          bottom_controls={placement.bottom_right}
+          touch={touch}
           next_label={next ? `Next episode, ${episode_code(next)}${preload.ready_for_instant_play ? ' · Ready for instant play' : ''}` : null}
           next_ready={preload.ready_for_instant_play}
           fullscreen={fullscreen}
@@ -465,9 +484,6 @@ export function MediaStage({ title, source, start, position, next, library, pane
           on_sleep_mode={sleep_timer.set_mode}
           on_toggle_stats={() => set_stats_open(open => !open)}
           on_open_shortcuts={() => set_shortcuts_open(true)}
-          on_lock_screen={() => { set_menu(null); set_locked(true); reveal_unlock_hint(); }}
-          on_toggle_orientation_lock={toggle_orientation_lock}
-          on_toggle_always_on_top={toggle_always_on_top}
           on_toggle_play={toggle_play}
           on_toggle_subtitles={toggle_subtitles}
           on_next={go_next}
@@ -478,7 +494,12 @@ export function MediaStage({ title, source, start, position, next, library, pane
         />
       </div>
     </div>}
-    {skip && !ending && !locked && <button type="button" className="skip-pill" onClick={() => seek(skip.end_secs)} onPointerDown={event => event.stopPropagation()}>
+    {undo_skip && !ending && !locked && <div className="undo-skip-pill" role="status" onPointerDown={event => event.stopPropagation()}>
+      <FastForward aria-hidden="true" />
+      <span>{auto_skipped_label(undo_skip.kind)}</span>
+      <button type="button" className="undo-skip-button" onClick={undo_auto_skip}>Undo</button>
+    </div>}
+    {skip && !undo_skip && !ending && !locked && <button type="button" className="skip-pill" onClick={() => seek(skip.end_secs)} onPointerDown={event => event.stopPropagation()}>
       <FastForward aria-hidden="true" />
       <span>{skip_segment_label(skip.kind === 'recap' ? 'recap' : 'intro')}</span>
     </button>}

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { binge_preferences, set_binge_preferences } from '../binge/preferences';
 import { INITIAL_STATE } from '../engine/types';
+import { player_control_placement } from './layout_controls';
 import { format_sleep_remaining, sleep_badge_text } from './sleep_timer';
 import { buffered_ahead } from './stats_overlay';
-import { mpv_subtitle_props, subtitle_css_vars } from './subtitle_style';
+import { mpv_subtitle_props, native_subtitle_style, subtitle_css_vars } from './subtitle_style';
 import { next_speed_step } from './use_shortcuts';
 
 describe('sleep timer formatting', () => {
@@ -28,6 +30,55 @@ describe('subtitle style mapping', () => {
 
     const mpv = mpv_subtitle_props({ size: 'large', opacity: 'none', position: 'raised' });
     expect(mpv).toEqual({ scale: 1.25, back_color: '0/0/0/0', pos: 88 });
+
+    const native = native_subtitle_style({ size: 'small', opacity: 'dim', position: 'bottom' });
+    expect(native).toEqual({ font_scale: 0.8, bg_opacity: 0.65, bottom_padding_fraction: 0.08 });
+  });
+});
+
+describe('split-bar control placement and binge auto-skip preferences', () => {
+  it('places utility controls in the top bar, hides Screen Lock on desktop, and caps bottom-right to 4 icons', () => {
+    const desktop_layout = player_control_placement({
+      platform: 'desktop',
+      touch: false,
+      has_episodes: true,
+      has_subtitles: true,
+      pip_supported: true,
+    });
+    expect(desktop_layout.top_right).toEqual(['party', 'pin', 'pip']);
+    expect(desktop_layout.top_right).not.toContain('lock');
+    expect(desktop_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings', 'fullscreen']);
+
+    const android_layout = player_control_placement({
+      platform: 'android_tauri',
+      touch: true,
+      has_episodes: true,
+      has_subtitles: true,
+      pip_supported: true,
+    });
+    expect(android_layout.top_right).toEqual(['party', 'orientation', 'lock']);
+    expect(android_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings', 'fullscreen']);
+
+    const touch_movie = player_control_placement({
+      platform: 'web',
+      touch: true,
+      has_episodes: false,
+      has_subtitles: false,
+      pip_supported: false,
+    });
+    expect(touch_movie.top_right).toEqual(['party', 'lock']);
+    expect(touch_movie.bottom_right).toEqual(['settings', 'fullscreen']);
+  });
+
+  it('syncs auto_skip_intros, auto_skip_recaps, and auto_play_next through watchit.binge', () => {
+    const initial = binge_preferences();
+    set_binge_preferences({ auto_skip_intros: true, auto_skip_recaps: true, auto_play_next: false });
+    expect(binge_preferences()).toMatchObject({
+      auto_skip_intros: true,
+      auto_skip_recaps: true,
+      auto_play_next: false,
+    });
+    set_binge_preferences(initial);
   });
 });
 

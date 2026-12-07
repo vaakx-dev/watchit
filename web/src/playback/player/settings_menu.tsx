@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ResizeMode } from '../../platform/android_player';
+import { set_binge_preferences, use_binge_preferences } from '../binge/preferences';
 import { format_speed, format_subtitle_offset, PLAYBACK_SPEEDS } from '../engine/subtitle_offset';
 import type { AudioDevice } from '../engine/types';
 import type { ExternalSubtitle } from '../subtitles/external';
@@ -93,6 +94,35 @@ function MainItem({ icon: Glyph, label, value, on_click }: { icon: LucideIcon; l
   </button>;
 }
 
+function AutoSkipRow({ label, checked, on_toggle }: { label: string; checked: boolean; on_toggle: () => void }) {
+  return <button type="button" role="menuitemcheckbox" aria-checked={checked} className="settings-switch-row" onClick={on_toggle}>
+    <span>{label}</span>
+    <span className="settings-switch" data-on={checked || undefined} aria-hidden="true" />
+  </button>;
+}
+
+function AutoSkipSection() {
+  const binge = use_binge_preferences();
+  const active = [
+    binge.auto_skip_intros && 'Intro',
+    binge.auto_skip_recaps && 'Recap',
+    binge.auto_play_next && 'Next',
+  ].filter(Boolean);
+
+  return <div className="settings-autoskip">
+    <div className="settings-autoskip-head">
+      <span>Auto-Skip</span>
+      <span className="settings-autoskip-summary">{active.length ? active.join(' · ') : 'Off'}</span>
+    </div>
+    <AutoSkipRow label="Auto-skip intros" checked={binge.auto_skip_intros}
+      on_toggle={() => set_binge_preferences({ auto_skip_intros: !binge.auto_skip_intros })} />
+    <AutoSkipRow label="Auto-skip recaps" checked={binge.auto_skip_recaps}
+      on_toggle={() => set_binge_preferences({ auto_skip_recaps: !binge.auto_skip_recaps })} />
+    <AutoSkipRow label="Auto-play next episode" checked={binge.auto_play_next}
+      on_toggle={() => set_binge_preferences({ auto_play_next: !binge.auto_play_next })} />
+  </div>;
+}
+
 function MainPage(props: Omit<Props, 'page' | 'on_speed'>) {
   const {
     audio, audio_devices, audio_device, subtitles, external_subtitles, speed, subtitle_timing,
@@ -108,6 +138,7 @@ function MainPage(props: Omit<Props, 'page' | 'on_speed'>) {
   const device_label = audio_devices.find(device => device.name === audio_device)?.description ?? 'Default';
 
   return <div className="settings-list">
+    <AutoSkipSection />
     <MainItem icon={Gauge} label="Playback speed" value={format_speed(speed)} on_click={() => on_page('speed')} />
     <MainItem icon={Captions} label="Subtitles" value={sub_value} on_click={() => on_page('subtitles')} />
     <MainItem icon={Type} label="Subtitle style" value={subtitle_style.size.toUpperCase()} on_click={() => on_page('sub_style')} />
@@ -115,9 +146,9 @@ function MainPage(props: Omit<Props, 'page' | 'on_speed'>) {
     {audio_devices.length > 0 && <MainItem icon={Speaker} label="Audio output" value={device_label} on_click={() => on_page('audio_device')} />}
     <MainItem icon={Expand} label="Aspect / Zoom" value={RESIZE_LABELS[resize_mode]} on_click={on_cycle_resize} />
     <MainItem icon={Moon} label="Sleep timer" value={sleep_mode_label(sleep_mode)} on_click={() => on_page('sleep')} />
+    <MainItem icon={Layers} label="Source" value={source_label} on_click={on_sources} />
     <MainItem icon={Activity} label="Stats for Nerds" value={stats_open ? 'On' : 'Off'} on_click={() => { on_toggle_stats(); on_page(null); }} />
     <MainItem icon={Keyboard} label="Shortcuts" value="?" on_click={() => { on_page(null); on_open_shortcuts(); }} />
-    <MainItem icon={Layers} label="Source" value={source_label} on_click={on_sources} />
   </div>;
 }
 

@@ -28,6 +28,10 @@ export function PlaybackSection() {
         <Switch id="auto-skip-intros" label="Auto-skip intros" checked={binge.auto_skip_intros}
           on_change={auto_skip_intros => set_binge_preferences({ auto_skip_intros })} />
       </SettingRow>
+      <SettingRow id="auto-skip-recaps" label="Auto-skip recaps" hint="Automatically jump past detected episode recaps once per episode.">
+        <Switch id="auto-skip-recaps" label="Auto-skip recaps" checked={binge.auto_skip_recaps}
+          on_change={auto_skip_recaps => set_binge_preferences({ auto_skip_recaps })} />
+      </SettingRow>
     </SettingGroup>
     <SettingGroup title="Controls">
       <SettingRow id="remaining-time" label="Show time left" hint="The player clock counts down instead of up. Saved on this device.">

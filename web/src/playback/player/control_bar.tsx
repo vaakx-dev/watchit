@@ -1,31 +1,25 @@
 import {
   Captions,
   ListVideo,
-  Lock,
   Maximize,
   Minimize,
   Moon,
   Pause,
-  PictureInPicture2,
-  Pin,
   Play,
-  RotateCw,
   Settings,
   SkipForward,
-  Users,
 } from 'lucide-react';
 import type { ResizeMode } from '../../platform/android_player';
-import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 import type { EngineState } from '../engine/types';
 import type { Panel } from '../panels/panel';
 import type { PlaybackSegment } from '../segments/segments';
+import type { BottomControl } from './layout_controls';
 import { PlayerButton } from './player_button';
 import { SeekBar } from './seek_bar';
 import { SettingsMenu, type ExternalSubtitleMenu, type SettingsMenuPage, type SubtitleTimingControls } from './settings_menu';
 import type { SleepMode } from './sleep_timer';
 import type { SubtitleStyle } from './subtitle_style';
 import { TimeDisplay } from './time_display';
-import type { PipState } from './use_pip';
 import type { TrackMenu } from './use_tracks';
 import { Volume } from './volume';
 
@@ -44,16 +38,13 @@ type Props = {
   sleep_mode: SleepMode;
   sleep_badge: string | null;
   stats_open: boolean;
-  orientation_locked: boolean;
-  always_on_top: boolean;
   source_label: string;
   menu: SettingsMenuPage | null;
   panel: Panel | null;
-  party_active: boolean;
-  has_episodes: boolean;
+  bottom_controls: readonly BottomControl[];
+  touch: boolean;
   next_label: string | null;
   next_ready: boolean;
-  pip: PipState;
   fullscreen: { active: boolean; toggle: () => void };
   on_menu: (menu: SettingsMenuPage | null) => void;
   on_panel: (panel: Panel | null) => void;
@@ -64,9 +55,6 @@ type Props = {
   on_sleep_mode: (mode: SleepMode) => void;
   on_toggle_stats: () => void;
   on_open_shortcuts: () => void;
-  on_lock_screen: () => void;
-  on_toggle_orientation_lock: () => void;
-  on_toggle_always_on_top: () => void;
   on_toggle_play: () => void;
   on_toggle_subtitles: () => void;
   on_next: () => void;
@@ -93,7 +81,7 @@ export function ControlBar(props: Props) {
             {props.next_ready && <span className="next-ready-dot" aria-hidden="true" />}
           </PlayerButton>}
         </div>
-        <Volume volume={state.volume} max={props.max_volume} muted={state.muted} on_volume={props.on_volume} on_mute={props.on_mute} />
+        {!props.touch && <Volume volume={state.volume} max={props.max_volume} muted={state.muted} on_volume={props.on_volume} on_mute={props.on_mute} />}
         <TimeDisplay time={state.time} duration={props.duration} />
         {props.sleep_badge && <button type="button" className="sleep-badge" onClick={() => props.on_menu('sleep')} title="Sleep timer">
           <Moon aria-hidden="true" />
@@ -101,17 +89,20 @@ export function ControlBar(props: Props) {
         </button>}
       </div>
       <div className="player-pill control-group">
-        {props.has_episodes && <PlayerButton label="Episodes" pressed={panel === 'episodes'} on_click={() => props.on_panel(panel === 'episodes' ? null : 'episodes')}><ListVideo /></PlayerButton>}
-        <PlayerButton label="Watch Party" pressed={panel === 'party' || props.party_active} on_click={() => props.on_panel(panel === 'party' ? null : 'party')}><Users /></PlayerButton>
-        {subtitles.options.length > 0 && <PlayerButton label="Subtitles" shortcut="c" pressed={subtitles.selected !== null} on_click={props.on_toggle_subtitles}><Captions /></PlayerButton>}
-        <PlayerButton label="Lock screen" on_click={props.on_lock_screen}><Lock /></PlayerButton>
-        {IS_ANDROID_TAURI && <PlayerButton label={props.orientation_locked ? 'Unlock orientation' : 'Lock orientation'} pressed={props.orientation_locked} on_click={props.on_toggle_orientation_lock}><RotateCw /></PlayerButton>}
-        {IS_DESKTOP && <PlayerButton label={props.always_on_top ? 'Unpin mini-player' : 'Pin always on top'} pressed={props.always_on_top} on_click={props.on_toggle_always_on_top}><Pin /></PlayerButton>}
-        <PlayerButton label="Settings" expanded={menu !== null} on_click={() => props.on_menu(menu ? null : 'main')}><Settings /></PlayerButton>
-        {props.pip.supported && <PlayerButton label={props.pip.active ? 'Exit Picture in Picture' : 'Picture in Picture'} shortcut="p" pressed={props.pip.active} on_click={props.pip.toggle}><PictureInPicture2 /></PlayerButton>}
-        <PlayerButton label={fullscreen.active ? 'Exit full screen' : 'Full screen'} shortcut="f" on_click={fullscreen.toggle}>
-          {fullscreen.active ? <Minimize /> : <Maximize />}
-        </PlayerButton>
+        {props.bottom_controls.map(control => {
+          switch (control) {
+            case 'subtitles':
+              return <PlayerButton key={control} label="Subtitles" shortcut="c" pressed={subtitles.selected !== null} on_click={props.on_toggle_subtitles}><Captions /></PlayerButton>;
+            case 'episodes':
+              return <PlayerButton key={control} label="Episodes" pressed={panel === 'episodes'} on_click={() => props.on_panel(panel === 'episodes' ? null : 'episodes')}><ListVideo /></PlayerButton>;
+            case 'settings':
+              return <PlayerButton key={control} label="Settings" expanded={menu !== null} on_click={() => props.on_menu(menu ? null : 'main')}><Settings /></PlayerButton>;
+            case 'fullscreen':
+              return <PlayerButton key={control} label={fullscreen.active ? 'Exit full screen' : 'Full screen'} shortcut="f" on_click={fullscreen.toggle}>
+                {fullscreen.active ? <Minimize /> : <Maximize />}
+              </PlayerButton>;
+          }
+        })}
       </div>
     </div>
     {menu && <SettingsMenu

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   active_skip_segment,
+  auto_skipped_label,
+  create_auto_skip_session,
   in_credits_segment,
+  should_auto_skip,
   should_show_ending,
   skip_segment_label,
   type PlaybackSegment,
@@ -37,5 +40,33 @@ describe('playback segments', () => {
     expect(should_show_ending({ dismissed: false, ended: false, time: 2480, duration: 2520, segments: [], fallback_seconds: 30 })).toBe(false);
     expect(should_show_ending({ dismissed: false, ended: false, time: 2492, duration: 2520, segments: [], fallback_seconds: 30 })).toBe(true);
     expect(should_show_ending({ dismissed: false, ended: true, time: 0, duration: null, segments: [], fallback_seconds: 30 })).toBe(true);
+  });
+
+  it('auto-skips intros and recaps by preference and suppresses re-skip after undo', () => {
+    const recap = SAMPLE_SEGMENTS[0]!;
+    const intro = SAMPLE_SEGMENTS[1]!;
+    const credits = SAMPLE_SEGMENTS[2]!;
+
+    expect(should_auto_skip(intro, { auto_skip_intros: true, auto_skip_recaps: false })).toBe(true);
+    expect(should_auto_skip(recap, { auto_skip_intros: true, auto_skip_recaps: false })).toBe(false);
+    expect(should_auto_skip(recap, { auto_skip_intros: false, auto_skip_recaps: true })).toBe(true);
+    expect(should_auto_skip(credits, { auto_skip_intros: true, auto_skip_recaps: true })).toBe(false);
+    expect(auto_skipped_label('intro')).toBe('Skipped intro');
+    expect(auto_skipped_label('recap')).toBe('Skipped recap');
+
+    const session = create_auto_skip_session();
+    const prefs = { auto_skip_intros: true, auto_skip_recaps: true };
+    const skipped_recap = session.evaluate('tt1:1:1', recap, 12, prefs);
+    expect(skipped_recap).toEqual({ kind: 'recap', seek_to: 45, return_to: 12 });
+
+    expect(session.undo()).toBe(12);
+    expect(session.undo()).toBeNull();
+    expect(session.evaluate('tt1:1:1', recap, 14, prefs)).toBeNull();
+
+    const skipped_intro = session.evaluate('tt1:1:1', intro, 62, prefs);
+    expect(skipped_intro).toEqual({ kind: 'intro', seek_to: 150, return_to: 62 });
+
+    session.reset();
+    expect(session.evaluate('tt1:1:1', recap, 11, prefs)).toEqual({ kind: 'recap', seek_to: 45, return_to: 11 });
   });
 });
