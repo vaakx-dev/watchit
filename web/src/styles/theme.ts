@@ -6,15 +6,15 @@ interface AccentPreset {
   hex: string;
 }
 
-const DEFAULT_ACCENT = '#f4f4f5';
+const DEFAULT_ACCENT = '#f2f2f2';
 const ACCENT_STORAGE_KEY = 'watchit.accent';
-const DARK_INK = '#000000';
+const DARK_INK = '#141414';
 const LIGHT_INK = '#ffffff';
-const DARK_INK_LUMINANCE = 0;
+const DARK_INK_LUMINANCE = 0.006995;
 const LIGHT_INK_LUMINANCE = 1;
 
 const ACCENT_PRESETS: readonly AccentPreset[] = [
-  { id: 'monochrome', label: 'Monochrome', hex: '#f4f4f5' },
+  { id: 'monochrome', label: 'Monochrome', hex: '#f2f2f2' },
   { id: 'blue', label: 'Blue', hex: '#1faaff' },
   { id: 'cyan', label: 'Cyan', hex: '#06b6d4' },
   { id: 'violet', label: 'Violet', hex: '#8b5cf6' },

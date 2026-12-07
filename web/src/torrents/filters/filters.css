@@ -2,7 +2,7 @@
 .filter-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-full); background: var(--t1); color: var(--ink-dark); font-size: 11px; font-weight: 700; }
 .torrent-sort { display: flex; align-items: center; gap: var(--space-2); color: var(--t3); }
 .torrent-sort .lucide { width: 15px; height: 15px; }
-.torrent-sort select { height: 30px; padding: 0 8px 0 12px; border: 0; border-radius: var(--radius-pill); corner-shape: squircle; background: var(--s2); color: var(--t1); font-size: var(--type-meta); font-weight: 500; }
+.torrent-sort select { height: 30px; padding: 0 8px 0 12px; border: 0; border-radius: var(--radius-pill); background: var(--s2); color: var(--t1); font-size: var(--type-meta); font-weight: 500; }
 .torrent-count { margin-left: auto; color: var(--t3); font-size: var(--type-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .filter-panel { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space-2) var(--space-4); }
@@ -12,8 +12,8 @@
 .filter-panel .chips > button[aria-pressed="true"] small { color: var(--ink-muted); }
 .filter-ranges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .range-field { display: flex; align-items: center; gap: 6px; color: var(--t2); font-size: var(--type-meta); font-weight: 500; }
-.range-field input { width: 76px; height: 28px; padding: 0 10px; border: 1px solid var(--border-input); border-radius: var(--radius-pill); corner-shape: squircle; background: var(--s0); font-size: var(--type-meta); font-variant-numeric: tabular-nums; transition: border-color .12s var(--ease-out); }
-.range-field input:focus { border-color: var(--border-input-focus); outline: none; box-shadow: none; }
+.range-field input { width: 76px; height: 28px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-inner); background: var(--raised); font-size: var(--type-meta); font-variant-numeric: tabular-nums; transition: border-color .15s ease, background-color .15s ease; }
+.range-field input:focus { border-color: var(--indicator); background: var(--raised-focus); outline: none; box-shadow: 0 0 0 1px var(--indicator); }
 .range-field small { color: var(--t3); font-size: 11px; font-weight: 600; }
 
 @media (max-width: 640px) {

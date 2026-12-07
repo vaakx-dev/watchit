@@ -2,12 +2,11 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: 3px;
-  corner-shape: squircle;
+  border-radius: 50%;
   flex: none;
 }
-.update-status-dot[data-channel="stable"] { background: var(--idle); }
-.update-status-dot[data-channel="nightly"] { background: var(--watching); }
+.update-status-dot[data-channel="stable"] { background: var(--muted); }
+.update-status-dot[data-channel="nightly"] { background: var(--ink); }
 
 .update-version-readout {
   display: inline-flex;
@@ -38,10 +37,10 @@
   gap: var(--space-2);
 }
 .update-progress-track {
-  height: 8px;
+  height: 4px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--s3);
+  background: var(--raised);
 }
 .update-progress-fill {
   height: 100%;

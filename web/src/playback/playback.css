@@ -8,14 +8,14 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch
 .stage-surface { position: absolute; inset: 0; }
 .player-unavailable { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: var(--t2); font-size: var(--type-card); text-align: center; }
 
-.stage-status { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: var(--space-3); max-width: min(440px, 90%); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); corner-shape: squircle; background: var(--s1); color: var(--t1); font-size: var(--type-card); font-weight: 600; text-align: center; transform: translate(-50%, -50%); pointer-events: none; box-shadow: var(--shadow-panel); }
+.stage-status { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: var(--space-3); max-width: min(440px, 90%); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--s1); color: var(--t1); font-size: var(--type-card); font-weight: 600; text-align: center; transform: translate(-50%, -50%); pointer-events: none; box-shadow: var(--shadow-panel); }
 .stage-status[role="alert"] { pointer-events: auto; background: var(--s1); border-color: color-mix(in srgb, var(--dropped) 50%, var(--s2)); }
 .stage-status button { pointer-events: auto; }
 .stage-status .meta { justify-content: center; font-variant-numeric: tabular-nums; }
 .spinner { width: 36px; height: 36px; border: 3px solid rgb(255 255 255 / .2); border-top-color: var(--white); border-radius: 50%; animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.ending-card { position: absolute; right: max(var(--gutter), env(safe-area-inset-right)); bottom: calc(74px + max(10px, env(safe-area-inset-bottom))); z-index: 1; display: grid; gap: var(--space-3); width: min(400px, calc(100% - 2 * var(--gutter))); padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); corner-shape: squircle; background: var(--s1); box-shadow: var(--shadow-panel); }
+.ending-card { position: absolute; right: max(var(--gutter), env(safe-area-inset-right)); bottom: calc(74px + max(10px, env(safe-area-inset-bottom))); z-index: 1; display: grid; gap: var(--space-3); width: min(400px, calc(100% - 2 * var(--gutter))); padding: var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--s1); box-shadow: var(--shadow-panel); }
 .ending-next { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: var(--space-3); }
 .ending-still { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-still); background: var(--s2); }
 .ending-still .artwork { position: absolute; inset: 0; }
@@ -29,7 +29,7 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch
 .ending-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .ending-countdown { margin-right: auto; color: var(--t2); font-size: var(--type-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.skip-pill { position: absolute; right: max(var(--gutter), env(safe-area-inset-right)); bottom: calc(84px + max(10px, env(safe-area-inset-bottom))); z-index: 2; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); corner-shape: squircle; background: var(--s1); color: var(--white); font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-panel); transition: transform .12s var(--ease-out), background-color .12s var(--ease-out); }
+.skip-pill { position: absolute; right: max(var(--gutter), env(safe-area-inset-right)); bottom: calc(84px + max(10px, env(safe-area-inset-bottom))); z-index: 2; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--s1); color: var(--white); font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-panel); transition: transform .12s var(--ease-out), background-color .12s var(--ease-out); }
 .skip-pill:hover { background: var(--white); border-color: var(--white); color: var(--ink-dark); transform: translateY(-2px); }
 .skip-pill .lucide { width: 15px; height: 15px; }
 
@@ -58,7 +58,7 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch
 .source-group h3 { margin-bottom: var(--space-1); padding: 0 var(--space-2); color: var(--t2); font-size: var(--type-meta); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .source-group ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .source-group .watch-note { padding: var(--space-1) var(--space-2); }
-.source-row { display: grid; gap: 4px; border: 0; border-radius: var(--radius-row); corner-shape: squircle; background: transparent; transition: background-color .12s var(--ease-out); }
+.source-row { display: grid; gap: 4px; border: 0; border-radius: var(--radius-row); background: transparent; transition: background-color .12s var(--ease-out); }
 .source-row[data-recommended="true"] { border-color: var(--accent-border); background: var(--accent-soft); }
 .source-item { display: flex; align-items: center; gap: var(--space-1); }
 .source-play { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0; padding: 10px 12px; border-radius: var(--radius-button); text-align: left; transition: background-color .15s var(--ease-out); }
