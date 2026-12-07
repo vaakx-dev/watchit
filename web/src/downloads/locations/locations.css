@@ -1,6 +1,6 @@
 .folder-dialog { display: flex; flex-direction: column; width: min(560px, calc(100vw - 2 * var(--gutter))); height: min(620px, calc(100dvh - 48px)); max-height: none; padding: 0; border: 0; border-radius: var(--radius-panel); background: var(--s1); color: var(--t1); box-shadow: 0 24px 64px rgb(0 0 0 / .6); }
 .folder-dialog:not([open]) { display: none; }
-.folder-dialog::backdrop { background: rgb(0 0 0 / .7); }
+.folder-dialog::backdrop { background: var(--scrim); }
 .folder-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-4) var(--space-3); }
 .folder-head h2 { font-size: var(--type-section); font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .folder-path { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }

@@ -1,6 +1,6 @@
 .filter-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--radius-full); background: var(--s2); color: var(--t2); font-size: var(--type-card); font-weight: 500; white-space: nowrap; }
 .filter-chip:hover { color: var(--t1); }
-.filter-chip[data-set] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
+.filter-chip[data-set] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .filter-chip .lucide { width: 13px; height: 13px; }
 .filter-chip .lucide-chevron-down { opacity: .8; }
 .filter-chip.clearable { gap: 0; padding: 0; }

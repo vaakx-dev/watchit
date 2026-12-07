@@ -9,7 +9,7 @@
 .action-menu-item[data-danger] .lucide { color: var(--dropped); }
 
 .action-menu[data-layout="sheet"] { inset: auto 0 0; width: 100%; max-width: 520px; max-height: 88dvh; margin: 0 auto; padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; transition: translate .2s ease-out; }
-.action-menu[data-layout="sheet"]::backdrop { background: rgb(0 0 0 / .55); }
+.action-menu[data-layout="sheet"]::backdrop { background: var(--scrim); }
 .action-menu[data-layout="sheet"] .action-menu-head { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .action-menu-grab { grid-column: 1 / -1; justify-self: center; width: 36px; height: 4px; margin-bottom: 2px; border-radius: 2px; background: var(--s3); }
 .action-menu-title { display: grid; gap: 3px; min-width: 0; }
@@ -20,7 +20,7 @@
 @media (prefers-reduced-motion: reduce) { .action-menu[data-layout="sheet"] { transition: none; } }
 
 .delete-dialog { width: min(440px, calc(100vw - 2 * var(--gutter))); padding: var(--space-5); border: 0; border-radius: var(--radius-panel); background: var(--s1); color: var(--t1); box-shadow: 0 24px 64px rgb(0 0 0 / .6); }
-.delete-dialog::backdrop { background: rgb(0 0 0 / .7); }
+.delete-dialog::backdrop { background: var(--scrim); }
 .delete-dialog h2 { font-size: var(--type-section); font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .delete-dialog p { margin-top: var(--space-2); color: var(--t2); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .delete-dialog .delete-error, .cache-dialog .delete-error { color: var(--dropped); font-size: var(--type-card); }
