@@ -2,11 +2,12 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: 3px;
+  corner-shape: squircle;
   flex: none;
 }
-.update-status-dot[data-channel="stable"] { background: var(--t3); }
-.update-status-dot[data-channel="nightly"] { background: var(--accent); }
+.update-status-dot[data-channel="stable"] { background: var(--idle); }
+.update-status-dot[data-channel="nightly"] { background: var(--watching); }
 
 .update-version-readout {
   display: inline-flex;
@@ -23,13 +24,13 @@
 }
 
 .android-update-banner[data-tone="ready"] {
-  background: color-mix(in srgb, var(--watching) 6%, var(--s1));
+  background: var(--s1);
 }
 .android-update-banner[data-tone="current"] {
   background: var(--s1);
 }
 .android-update-banner[data-tone="error"] {
-  background: color-mix(in srgb, var(--dropped) 8%, var(--s1));
+  background: var(--s1);
 }
 
 .update-progress {

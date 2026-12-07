@@ -1,7 +1,7 @@
 .ctx-backdrop { position: fixed; inset: 0; z-index: 55; }
 .ctx-backdrop[data-mode="sheet"] { display: flex; align-items: flex-end; justify-content: center; background: var(--scrim); animation: ctx-fade .16s var(--ease-out) both; }
 
-.ctx-panel { display: grid; border: 1px solid var(--border-strong); background: var(--glass-panel); backdrop-filter: blur(22px) saturate(140%); color: var(--t1); box-shadow: var(--shadow-panel); }
+.ctx-panel { display: grid; border: 1px solid var(--border-subtle); background: var(--s1); color: var(--t1); box-shadow: var(--shadow-panel); corner-shape: squircle; }
 .ctx-panel[data-mode="floating"] { position: fixed; min-width: 210px; max-width: min(300px, calc(100vw - 24px)); padding: 6px; border-radius: var(--radius-panel); animation: ctx-pop .14s var(--ease-out) both; }
 .ctx-panel[data-mode="sheet"] { width: min(520px, 100%); max-height: 82dvh; padding: 10px var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; animation: ctx-sheet .2s var(--ease-out) both; }
 
@@ -13,12 +13,12 @@
 
 .ctx-list { display: grid; gap: 2px; padding-top: 4px; overflow-y: auto; }
 .ctx-divider { margin: 4px 8px; border: 0; border-top: 1px solid var(--border-subtle); }
-.ctx-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 8px 10px; border-radius: var(--radius-button); color: var(--t1); font-size: var(--type-card); font-weight: 500; text-align: left; transition: background-color .12s var(--ease-out), color .12s var(--ease-out); }
+.ctx-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 7px 10px; border: 0; border-radius: var(--radius-row); corner-shape: squircle; color: var(--t1); font-size: var(--type-card); font-weight: 500; text-align: left; transition: background-color .12s var(--ease-out), color .12s var(--ease-out); }
 .ctx-panel[data-mode="sheet"] .ctx-item { min-height: 46px; padding: 10px 12px; font-size: var(--type-body); }
-.ctx-item:is(:hover, :focus-visible) { outline: none; background: rgb(255 255 255 / .09); }
+.ctx-item:is(:hover, :focus-visible) { outline: none; background: var(--s2); }
 .ctx-item:disabled { opacity: .45; pointer-events: none; }
 .ctx-item[data-danger] { color: var(--dropped); }
-.ctx-item[data-danger]:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--dropped) 14%, transparent); }
+.ctx-item[data-danger]:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--dropped) 18%, var(--s1)); }
 .ctx-icon { display: inline-flex; flex: none; color: var(--t2); }
 .ctx-item[data-danger] .ctx-icon { color: var(--dropped); }
 .ctx-icon .lucide { width: 16px; height: 16px; }

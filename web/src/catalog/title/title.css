@@ -4,8 +4,8 @@
 .title-backdrop::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse 75% 95% at 76% 24%, rgb(9 9 11 / 0) 0%, rgb(9 9 11 / .55) 60%, var(--bg) 100%), linear-gradient(90deg, var(--bg) 0%, rgb(9 9 11 / .86) 38%, rgb(9 9 11 / .1) 74%), linear-gradient(0deg, var(--bg) 2%, rgb(9 9 11 / 0) 50%); }
 .title-backdrop.blurred .artwork-image { filter: blur(32px) brightness(.7); transform: scale(1.2); }
 .title-backdrop.skeleton-block { border-radius: 0; }
-.title-back { position: absolute; top: var(--space-3); left: var(--gutter); z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border-subtle); border-radius: 50%; background: rgb(9 9 11 / .7); backdrop-filter: blur(10px); color: var(--t1); transition: background-color .15s var(--ease-out), border-color .15s var(--ease-out); }
-.title-back:hover { background: rgb(9 9 11 / .92); border-color: var(--border-strong); }
+.title-back { position: absolute; top: var(--space-3); left: var(--gutter); z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--s1); color: var(--t1); transition: background-color .15s var(--ease-out), border-color .15s var(--ease-out); }
+.title-back:hover { background: var(--s2); border-color: var(--t3); }
 .title-back .lucide { width: 20px; height: 20px; }
 
 .title-body { position: relative; width: min(680px, 100%); }
@@ -38,12 +38,12 @@
 .title-icons .status-trigger.labelled { width: 100%; }
 .follow-control { position: relative; }
 .follow-control .title-action[aria-pressed="true"] .lucide { color: var(--accent); }
-.follow-popover { position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; display: grid; gap: var(--space-2); min-width: 210px; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--glass-panel); backdrop-filter: blur(18px) saturate(140%); box-shadow: var(--shadow-panel); }
+.follow-popover { position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; display: grid; gap: var(--space-2); min-width: 210px; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--s1); box-shadow: var(--shadow-panel); }
 .follow-popover-label { color: var(--t2); font-size: var(--type-meta); font-weight: 600; }
 .follow-counts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .follow-count { height: 30px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--s2); color: var(--t2); font-size: var(--type-meta); font-weight: 700; transition: background-color .15s var(--ease-out), color .15s var(--ease-out), border-color .15s var(--ease-out); }
 .follow-count:hover { background: var(--s3); color: var(--t1); }
-.follow-count[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 18%, var(--s2)); color: var(--accent); }
+.follow-count[aria-pressed="true"] { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 .follow-unfollow { justify-self: start; color: var(--dropped); }
 .rate-sheet .rating-control { --star-size: 32px; }
 
@@ -77,15 +77,15 @@
 }
 .episode-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); padding: 10px; border: 1px solid transparent; border-radius: var(--radius-panel); background: var(--s1); transition: background-color .16s var(--ease-out), border-color .16s var(--ease-out); }
 .episode-row:hover { background: var(--s2); border-color: var(--border-subtle); }
-.episode-row[data-up-next] { border-color: color-mix(in srgb, var(--watching) 38%, transparent); background: color-mix(in srgb, var(--watching) 7%, var(--s1)); }
-.episode-row[data-up-next]:hover { border-color: color-mix(in srgb, var(--watching) 55%, transparent); background: color-mix(in srgb, var(--watching) 10%, var(--s2)); }
-.episode-row[data-watched] { background: rgb(18 18 21 / .65); }
+.episode-row[data-up-next] { border-color: color-mix(in srgb, var(--watching) 45%, var(--s2)); background: color-mix(in srgb, var(--watching) 10%, var(--s1)); }
+.episode-row[data-up-next]:hover { border-color: color-mix(in srgb, var(--watching) 60%, var(--s2)); background: color-mix(in srgb, var(--watching) 14%, var(--s2)); }
+.episode-row[data-watched] { background: var(--bg); border-color: var(--rule); }
 .episode-row[data-watched]:hover { background: var(--s1); }
 .episode-link { display: grid; grid-template-columns: 168px minmax(0, 1fr); align-items: start; gap: 14px; border-radius: var(--radius-still); }
 .episode-still { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-still); background: var(--s2); box-shadow: inset 0 0 0 1px var(--border-subtle); }
 .episode-still .artwork { position: absolute; inset: 0; }
 .episode-play { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(9 9 11 / .28); opacity: 0; transition: opacity .15s var(--ease-out); }
-.episode-play .lucide { width: 32px; height: 32px; padding: 8px; border-radius: 50%; background: rgb(9 9 11 / .78); backdrop-filter: blur(6px); color: var(--white); }
+.episode-play .lucide { width: 32px; height: 32px; padding: 8px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--s1); color: var(--white); }
 .episode-row[data-up-next] .episode-play, .episode-link:hover .episode-play, .episode-link:focus-visible .episode-play { opacity: 1; }
 .up-next-badge { position: absolute; top: 4px; left: 4px; z-index: 1; padding: 1px 5px; border-radius: 3px; background: var(--watching); color: var(--on-watching); font-size: 9.5px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
 .episode-copy { display: flex; flex-direction: column; min-width: 0; padding-top: 2px; }

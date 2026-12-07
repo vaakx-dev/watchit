@@ -8,7 +8,7 @@
 .myshows-tool .lucide-chevron-down { width: 13px; height: 13px; margin-left: -2px; }
 .myshows-body { padding: 6px 0 var(--space-7); }
 
-.myshows-tool[data-set] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.myshows-tool[data-set] { background: var(--accent-soft); color: var(--accent); }
 .myshows-sort-sheet[data-layout="popover"] { width: 220px; }
 
 .myshows-list { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-6); }
@@ -43,7 +43,7 @@
 .myshows-rate { min-height: 22px; color: var(--star-off); font-size: var(--type-meta); font-weight: 500; }
 .myshows-rate:hover { color: var(--t1); }
 .myshows-card-more { position: absolute; top: 4px; right: 4px; }
-.myshows-card-more .icon-button.status-more { background: var(--scrim); backdrop-filter: blur(6px); color: var(--t1); }
+.myshows-card-more .icon-button.status-more { border: 1px solid var(--border-strong); background: var(--s1); color: var(--t1); }
 
 @media (hover: hover) {
   .myshows-row[data-more="hover"]:not(:hover, :focus-within) .status-more, .myshows-card:not(:hover, :focus-within) .myshows-card-more { opacity: 0; }
