@@ -23,5 +23,5 @@ tauri-plugin-autostart = "=2.7.0"
 tauri-plugin-notification = "=2.7.0"
 tauri-plugin-single-instance = "=2.5.4"
 tauri-plugin-updater = "=2.14.0"
-watchit-server = { version = "0.3.0", path = "../server/app" }
+watchit-server = { version = "0.3.1", path = "../server/app" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse"] }
