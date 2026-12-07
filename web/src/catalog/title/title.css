@@ -62,7 +62,7 @@
 .season-select { position: relative; display: inline-flex; align-items: center; gap: var(--space-1); padding: 4px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-button); background: var(--s1); cursor: pointer; transition: background-color .15s var(--ease-out), border-color .15s var(--ease-out); }
 .season-select:hover { background: var(--s2); border-color: var(--border-strong); }
 .season-select select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
-.season-select:has(select:focus-visible) { outline: 2px solid var(--white); outline-offset: 3px; }
+.season-select:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .season-select .lucide { width: 16px; height: 16px; color: var(--t2); }
 .season-summary { color: var(--t3); font-size: 12.5px; font-weight: 500; }
 .season-more { margin-left: auto; color: var(--t2); }

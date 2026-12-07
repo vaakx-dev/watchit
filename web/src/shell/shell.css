@@ -12,6 +12,8 @@
 .top-bar nav a:focus-visible { outline-offset: -2px; }
 .top-bar > .icon-button { margin-right: -8px; }
 .top-bar > .icon-button[aria-current] { color: var(--t1); background: var(--s2); }
+.update-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--s2); }
+.nav-update-dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 
 .search-field-row { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; }
 .search-cancel { display: none; color: var(--t1); font-size: 14px; font-weight: 500; white-space: nowrap; }

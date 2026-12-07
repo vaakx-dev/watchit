@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { Download, Gauge, HardDrive, Info, MonitorPlay, Smartphone, Sparkles, Trophy, Users, type LucideIcon } from 'lucide-react';
+import { Download, Gauge, HardDrive, Info, MonitorPlay, Palette, Smartphone, Sparkles, Trophy, Users, type LucideIcon } from 'lucide-react';
 import type { Profile } from '../profiles/types';
 import { AboutSection } from './about/about_section';
+import { AppearanceSection } from './appearance/appearance_section';
 import { DevicesSection } from './devices/devices_section';
 import { DownloadsSection } from './downloads/downloads_section';
 import { PlaybackSection } from './playback/playback_section';
@@ -21,6 +22,7 @@ export const GROUPS: SectionGroup[] = [
     { id: 'speed', label: 'Speed', icon: Gauge, render: () => <SpeedSection /> },
   ] },
   { label: 'Watching', sections: [
+    { id: 'appearance', label: 'Appearance', icon: Palette, render: () => <AppearanceSection /> },
     { id: 'quality', label: 'Quality', icon: Sparkles, render: () => <QualitySection /> },
     { id: 'playback', label: 'Playback', icon: MonitorPlay, render: () => <PlaybackSection /> },
     { id: 'rankings', label: 'Rankings', icon: Trophy, render: () => <RankingsSection /> },

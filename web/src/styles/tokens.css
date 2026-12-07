@@ -28,6 +28,10 @@
   --window-close: #c42b1c;
   --scrim: rgb(9 9 11 / .68);
   --accent: #1faaff;
+  --on-accent: #09090b;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 32%, transparent);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, var(--white));
 
   --want: #d4d4d8;
   --watching: #22c55e;

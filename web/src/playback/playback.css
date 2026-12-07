@@ -59,16 +59,16 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch
 .source-group ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .source-group .watch-note { padding: var(--space-1) var(--space-2); }
 .source-row { display: grid; gap: 4px; border: 1px solid var(--border-subtle); border-radius: var(--radius-button); background: rgb(255 255 255 / .02); transition: border-color .15s var(--ease-out), background-color .15s var(--ease-out); }
-.source-row[data-recommended="true"] { border-color: color-mix(in srgb, var(--accent) 42%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--s1)); }
+.source-row[data-recommended="true"] { border-color: var(--accent-border); background: var(--accent-soft); }
 .source-item { display: flex; align-items: center; gap: var(--space-1); }
 .source-play { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0; padding: 10px 12px; border-radius: var(--radius-button); text-align: left; transition: background-color .15s var(--ease-out); }
 .source-play:hover { background: rgb(255 255 255 / .05); }
 .source-play:focus-visible { outline-offset: -2px; }
-.source-play[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--s2)); }
+.source-play[aria-current="true"] { background: var(--accent-soft); }
 .source-trailing { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
 .source-state { flex: none; width: 16px; height: 16px; opacity: 0; }
 .source-play:hover .source-state, .source-play:focus-visible .source-state { opacity: 1; }
-.source-play[aria-current="true"] .source-state { opacity: 1; color: var(--watching); }
+.source-play[aria-current="true"] .source-state { opacity: 1; color: var(--accent); }
 .source-download[data-failed] { color: var(--dropped); }
 .watch-note { color: var(--t3); font-size: var(--type-meta); line-height: 1.5; }
 
@@ -85,7 +85,7 @@ a.watch-episode:focus-visible { outline-offset: -2px; }
 .watch-episode-title { font-size: var(--type-meta); font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .watch-episode-note { display: flex; align-items: center; gap: 5px; margin-top: 2px; color: var(--t3); font-size: 11px; }
 .watch-episode-note .eye { width: 14px; height: 14px; }
-.watch-episode-note.now-playing { color: var(--watching); font-weight: 600; }
+.watch-episode-note.now-playing { color: var(--accent); font-weight: 600; }
 .watch-episodes .pagination { justify-content: space-between; gap: var(--space-3); margin-top: var(--space-3); }
 .watch-episodes .season-picker { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .watch-episodes .season-name { font-size: var(--type-card); font-weight: 700; }

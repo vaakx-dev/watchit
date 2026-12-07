@@ -8,15 +8,13 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::player::Player;
-use crate::updates::Updates;
-use crate::{autostart, logging, updates, window};
+use crate::{autostart, logging, window};
 
 const TRAY_ID: &str = "watchit";
 const OPEN: &str = "open";
 const PLAY_PAUSE: &str = "play-pause";
 const CLOSE_TO_TRAY: &str = "close-to-tray";
 const AUTOSTART: &str = "autostart";
-const UPDATES: &str = "updates";
 const QUIT: &str = "quit";
 const PREFS_FILE: &str = "tray-prefs.json";
 
@@ -50,7 +48,6 @@ pub fn create(app: &AppHandle) -> anyhow::Result<()> {
     let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "Play / Pause", false, None::<&str>)?;
     let close_to_tray_item = CheckMenuItem::with_id(app, CLOSE_TO_TRAY, "Close to tray", true, prefs.close_to_tray, None::<&str>)?;
     let start_with_windows = CheckMenuItem::with_id(app, AUTOSTART, "Start with Windows", true, autostart::is_enabled(app), None::<&str>)?;
-    let check_updates = MenuItem::with_id(app, UPDATES, "Check for updates", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let sep_media = PredefinedMenuItem::separator(app)?;
     let sep_quit = PredefinedMenuItem::separator(app)?;
@@ -62,12 +59,10 @@ pub fn create(app: &AppHandle) -> anyhow::Result<()> {
             &sep_media,
             &close_to_tray_item,
             &start_with_windows,
-            &check_updates,
             &sep_quit,
             &quit,
         ],
     )?;
-    app.manage(Updates::new(check_updates));
 
     let icon = app.default_window_icon().cloned().ok_or_else(|| anyhow::anyhow!("missing app icon"))?;
     let close_item = close_to_tray_item.clone();
@@ -144,7 +139,6 @@ fn on_menu_event(
         }
         CLOSE_TO_TRAY => toggle_close_to_tray(app, close_to_tray_item),
         AUTOSTART => toggle_autostart(app, start_with_windows),
-        UPDATES => updates::activate(app),
         QUIT => app.exit(0),
         _ => {}
     }

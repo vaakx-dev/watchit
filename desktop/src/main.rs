@@ -39,6 +39,7 @@ fn main() {
             autostart::enable_on_first_run(handle)?;
             tray::create(handle)?;
             notifications::open_window_on_click(handle)?;
+            updates::init(handle);
             updates::spawn_checks(handle);
             window::forward_launch_args(handle, &args);
             Ok(())
@@ -59,7 +60,12 @@ fn main() {
             taskbar::set_taskbar_progress,
             title_bar::snap_button::maximize_button_area,
             title_bar::system_menu::show_system_menu,
+            updates::get_update_state,
+            updates::set_update_channel,
+            updates::set_auto_check_updates,
             updates::check_for_updates,
+            updates::download_update,
+            updates::cancel_update_download,
             updates::install_update,
         ])
         .build(tauri::generate_context!())

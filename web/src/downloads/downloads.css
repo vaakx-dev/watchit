@@ -18,7 +18,7 @@
 .downloads-section { margin-bottom: var(--space-5); }
 .downloads-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--space-2); }
 .downloads-heading h2 { font-size: 15px; font-weight: 700; color: var(--t2); letter-spacing: .01em; }
-.downloads-link { color: var(--watched); font-size: var(--type-card); font-weight: 600; }
+.downloads-link { color: var(--accent); font-size: var(--type-card); font-weight: 600; }
 .downloads-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .download-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); overflow: hidden; }
@@ -40,7 +40,7 @@
 .download-sub [data-tone="failed"] { color: var(--dropped); font-weight: 600; }
 .download-sub[data-layout="narrow"] { display: none; }
 .download-progress { max-width: 380px; height: 4px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--s3); }
-.download-progress span { display: block; width: var(--progress); height: 100%; background: var(--watched); transition: width .4s; }
+.download-progress span { display: block; width: var(--progress); height: 100%; background: var(--accent); transition: width .4s; }
 .download-progress:is([data-state="paused"], [data-state="metadata"]) span { background: var(--t3); }
 .download-meta { display: grid; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; line-height: 1.4; text-align: right; }
 .download-actions { display: flex; align-items: center; gap: var(--space-2); }
@@ -60,7 +60,7 @@
 .progress-ring-dial { position: absolute; inset: 0; rotate: -90deg; }
 .progress-ring-dial circle { fill: none; stroke-width: 3; }
 .progress-ring-track { stroke: var(--s3); }
-.progress-ring-fill { stroke: var(--watched); transition: stroke-dasharray .4s; }
+.progress-ring-fill { stroke: var(--accent); transition: stroke-dasharray .4s; }
 .progress-ring[data-paused] .progress-ring-fill { stroke: var(--t3); }
 .progress-ring .lucide { position: relative; width: 12px; height: 12px; stroke-width: 0; }
 .progress-ring[data-paused] .lucide { margin-left: 2px; }

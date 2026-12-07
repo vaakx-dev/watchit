@@ -5,27 +5,22 @@ import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 import { SectionFrame } from '../controls/section_frame';
 import { SettingGroup } from '../controls/setting_group';
 import { SettingRow } from '../controls/setting_row';
-import { AndroidUpdateCard } from './android_update_card';
-import { UpdateSetting } from './update_setting';
+import { AppUpdatesCard } from './app_updates_card';
+import './updater.css';
 
 const REPOSITORY = 'https://github.com/vaakx-dev/watchit';
 
 function AboutSection() {
   const { resource } = use_resource<About>('/api/about', { cache: false });
   const version = resource.status === 'ready' ? resource.data.version : '…';
-  const version_hint = IS_DESKTOP
-    ? undefined
-    : IS_ANDROID_TAURI
-      ? 'Running Watchit standalone on this device.'
-      : 'Updates install through the Watchit app on the PC running the server.';
+  const has_in_app_updater = IS_DESKTOP || IS_ANDROID_TAURI;
 
   return <SectionFrame title="About">
-    {IS_ANDROID_TAURI && <AndroidUpdateCard />}
+    {has_in_app_updater && <AppUpdatesCard fallback_version={version} />}
     <SettingGroup>
-      <SettingRow label="Version" hint={version_hint}>
+      {!has_in_app_updater && <SettingRow label="Version" hint="Updates install through the Watchit app on the PC running the server.">
         <span className="setting-value">Watchit {version}</span>
-      </SettingRow>
-      {IS_DESKTOP && <UpdateSetting />}
+      </SettingRow>}
       <SettingRow label="Release notes" hint="What changed in each version.">
         <a className="button secondary small" href={`${REPOSITORY}/releases`} target="_blank" rel="noreferrer"><ExternalLink />GitHub</a>
       </SettingRow>

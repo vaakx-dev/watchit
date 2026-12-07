@@ -131,15 +131,23 @@ jobs:
 
       - name: Build Windows desktop installer
         working-directory: desktop
+        shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo tauri build
+        run: |
+          if ([string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            cargo tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          } else {
+            cargo tauri build
+          }
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-nightly
-          path: target/release/bundle/nsis/*.exe
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.exe.sig
 
   publish:
     needs: [check, android, windows]
@@ -153,6 +161,41 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+
+      - name: Generate Windows updater latest.json
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          EXE=$(find artifacts/windows-nightly -maxdepth 1 -name '*.exe' -print -quit)
+          SIG=$(find artifacts/windows-nightly -maxdepth 1 -name '*.exe.sig' -print -quit)
+          if [ -n "$EXE" ] && [ -n "$SIG" ]; then
+            BASE_VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
+            TIMESTAMP=$(date -u +%Y%m%d%H%M)
+            PUB_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            VERSION="${BASE_VERSION}-nightly.${TIMESTAMP}.${SHORT_SHA}"
+            EXE_NAME=$(basename "$EXE")
+            URL="https://github.com/${REPOSITORY}/releases/download/nightly/${EXE_NAME}"
+            SIGNATURE=$(cat "$SIG")
+            NOTES="Automated nightly build from commit ${SHORT_SHA}"
+            jq -n \
+              --arg version "$VERSION" \
+              --arg notes "$NOTES" \
+              --arg pub_date "$PUB_DATE" \
+              --arg signature "$SIGNATURE" \
+              --arg url "$URL" \
+              '{
+                version: $version,
+                notes: $notes,
+                pub_date: $pub_date,
+                platforms: {
+                  "windows-x86_64": {
+                    signature: $signature,
+                    url: $url
+                  }
+                }
+              }' > artifacts/windows-nightly/latest.json
+          fi
 
       - name: Move nightly tag and publish prerelease
         env:

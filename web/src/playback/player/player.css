@@ -1,4 +1,4 @@
-.stage { --player-accent: var(--watched); --player-pill: rgb(0 0 0 / .3); --player-fade: rgb(0 0 0 / .667), rgb(0 0 0 / .58) 11%, rgb(0 0 0 / .471) 22%, rgb(0 0 0 / .353) 33%, rgb(0 0 0 / .239) 44%, rgb(0 0 0 / .141) 56%, rgb(0 0 0 / .075) 67%, rgb(0 0 0 / .031) 78%, rgb(0 0 0 / .012) 89%, rgb(0 0 0 / 0); }
+.stage { --player-accent: var(--accent); --player-pill: rgb(0 0 0 / .3); --player-fade: rgb(0 0 0 / .667), rgb(0 0 0 / .58) 11%, rgb(0 0 0 / .471) 22%, rgb(0 0 0 / .353) 33%, rgb(0 0 0 / .239) 44%, rgb(0 0 0 / .141) 56%, rgb(0 0 0 / .075) 67%, rgb(0 0 0 / .031) 78%, rgb(0 0 0 / .012) 89%, rgb(0 0 0 / 0); }
 
 .player-overlay { position: absolute; inset: 0; color: var(--player-ink); text-shadow: 0 0 2px rgb(0 0 0 / .5); pointer-events: none; opacity: 0; transition: opacity .1s cubic-bezier(.4, 0, 1, 1); }
 .player-overlay[data-shown] { opacity: 1; transition: opacity .25s cubic-bezier(0, 0, .2, 1); }
@@ -71,7 +71,7 @@
 .seek-segment { z-index: 1; opacity: .88; }
 .seek-segment[data-kind="intro"] { background: var(--accent); }
 .seek-segment[data-kind="recap"] { background: var(--want); }
-.seek-segment[data-kind="outro"] { background: var(--watched); }
+.seek-segment[data-kind="outro"] { background: var(--accent); }
 .seek-hover { background: rgb(255 255 255 / .5); }
 .seek-played { left: 0; background: var(--player-accent); }
 .seek-thumb { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--player-accent); transition: transform .1s cubic-bezier(.4, 0, 1, 1); }
@@ -138,7 +138,7 @@
 .settings-style-body { display: grid; gap: 12px; padding: 12px; }
 .settings-style-group { display: grid; gap: 6px; }
 .settings-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.settings-nudge[data-active] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--white); }
+.settings-nudge[data-active] { border-color: var(--accent); background: var(--accent-soft); color: var(--white); }
 
 .stats-overlay { position: absolute; top: calc(64px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left)); z-index: 3; width: min(300px, calc(100vw - 32px)); padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--glass-panel); backdrop-filter: blur(20px); color: var(--t1); font-size: 12px; box-shadow: var(--shadow-panel); }
 .stats-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
@@ -165,12 +165,12 @@
 .settings-switch { position: relative; flex: none; width: 32px; height: 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--s3); transition: background-color .14s var(--ease-out), border-color .14s var(--ease-out); }
 .settings-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--t2); transition: transform .14s var(--ease-out), background-color .14s var(--ease-out); }
 .settings-switch[data-on] { border-color: var(--accent); background: var(--accent); }
-.settings-switch[data-on]::after { transform: translateX(14px); background: var(--ink-dark); }
+.settings-switch[data-on]::after { transform: translateX(14px); background: var(--on-accent); }
 
 .undo-skip-pill { position: absolute; left: max(20px, env(safe-area-inset-left)); bottom: calc(80px + max(10px, env(safe-area-inset-bottom))); z-index: 2; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--glass-panel); backdrop-filter: blur(18px) saturate(140%); color: var(--t1); font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-panel); }
 .undo-skip-pill .lucide { flex: none; width: 15px; height: 15px; color: var(--accent); }
-.undo-skip-button { height: 26px; padding: 0 11px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--accent) 22%, var(--s2)); color: var(--accent); font-size: 12px; font-weight: 700; transition: background-color .14s var(--ease-out), color .14s var(--ease-out); }
-.undo-skip-button:hover { background: var(--accent); color: var(--ink-dark); }
+.undo-skip-button { height: 26px; padding: 0 11px; border-radius: var(--radius-full); background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; transition: background-color .14s var(--ease-out), color .14s var(--ease-out); }
+.undo-skip-button:hover { background: var(--accent); color: var(--on-accent); }
 
 @media (max-width: 720px), (max-height: 460px) {
   .player-top-bar { left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); padding-top: max(10px, env(safe-area-inset-top)); }

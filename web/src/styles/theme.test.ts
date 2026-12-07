@@ -1,0 +1,71 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  ACCENT_PRESETS,
+  ACCENT_STORAGE_KEY,
+  accent_color,
+  contrast_ink,
+  DARK_INK,
+  DEFAULT_ACCENT,
+  init_accent_theme,
+  LIGHT_INK,
+  normalize_hex,
+  reset_accent_color,
+  set_accent_color,
+} from './theme';
+
+function create_storage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => { map.set(key, value); },
+    removeItem: (key: string) => { map.delete(key); },
+    clear: () => { map.clear(); },
+  };
+}
+
+describe('accent theme system', () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: create_storage(),
+      configurable: true,
+    });
+    reset_accent_color();
+  });
+
+  it('defaults to Watchit Blue and normalizes valid 3-digit and 6-digit hex values', () => {
+    expect(DEFAULT_ACCENT).toBe('#1faaff');
+    expect(accent_color()).toBe('#1faaff');
+    expect(ACCENT_PRESETS[0]?.hex).toBe('#1faaff');
+    expect(normalize_hex('#ABC')).toBe('#aabbcc');
+    expect(normalize_hex('  #8B5CF6  ')).toBe('#8b5cf6');
+    expect(normalize_hex('not-a-color')).toBeNull();
+    expect(normalize_hex('#12345')).toBeNull();
+  });
+
+  it('selects dark or light ink based on WCAG relative luminance contrast', () => {
+    expect(contrast_ink('#1faaff')).toBe(DARK_INK);
+    expect(contrast_ink('#f4f4f5')).toBe(DARK_INK);
+    expect(contrast_ink('#f59e0b')).toBe(DARK_INK);
+    expect(contrast_ink('#22c55e')).toBe(DARK_INK);
+    expect(contrast_ink('#6d28d9')).toBe(LIGHT_INK);
+    expect(contrast_ink('#1e1b4b')).toBe(LIGHT_INK);
+  });
+
+  it('persists valid accents, falls back to default on invalid input, and resets cleanly', () => {
+    expect(set_accent_color('#8B5CF6')).toBe('#8b5cf6');
+    expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBe('#8b5cf6');
+    expect(accent_color()).toBe('#8b5cf6');
+
+    expect(init_accent_theme()).toBe('#8b5cf6');
+
+    localStorage.setItem(ACCENT_STORAGE_KEY, 'rgb(0,0,0)');
+    expect(init_accent_theme()).toBe(DEFAULT_ACCENT);
+
+    expect(set_accent_color('invalid')).toBe(DEFAULT_ACCENT);
+    expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBeNull();
+
+    set_accent_color('#f43f5e');
+    expect(reset_accent_color()).toBe(DEFAULT_ACCENT);
+    expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBeNull();
+  });
+});

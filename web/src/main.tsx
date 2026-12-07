@@ -4,6 +4,7 @@ import { ProfileGate } from './profiles/profile_gate';
 import { listen_for_install } from './pwa/install';
 import { register_service_worker } from './pwa/register';
 import { mark_frame } from './title_bar/frame';
+import { init_accent_theme } from './styles/theme';
 import '@fontsource-variable/archivo/wdth.css';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -29,6 +30,7 @@ import './profiles/profiles.css';
 import './styles/loading.css';
 import './title_bar/title_bar.css';
 
+init_accent_theme();
 mark_frame();
 listen_for_install();
 register_service_worker();

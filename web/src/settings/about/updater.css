@@ -1,0 +1,105 @@
+.update-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.update-status-dot[data-channel="stable"] { background: var(--t3); }
+.update-status-dot[data-channel="nightly"] { background: var(--accent); }
+
+.update-version-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--t2);
+  font-size: var(--type-card);
+  font-variant-numeric: tabular-nums;
+}
+.update-version-readout .version-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--type-meta);
+  color: var(--t1);
+}
+
+.android-update-banner[data-tone="ready"] {
+  background: color-mix(in srgb, var(--watching) 6%, var(--s1));
+}
+.android-update-banner[data-tone="current"] {
+  background: var(--s1);
+}
+.android-update-banner[data-tone="error"] {
+  background: color-mix(in srgb, var(--dropped) 8%, var(--s1));
+}
+
+.update-progress {
+  display: grid;
+  gap: var(--space-2);
+}
+.update-progress-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--s3);
+}
+.update-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  transition: width .25s var(--ease-out);
+}
+.update-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--t2);
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+.update-progress-meta strong {
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.update-notes-list {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+  color: var(--t2);
+  font-size: var(--type-meta);
+  line-height: 1.5;
+}
+
+.update-current-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.update-current-check {
+  color: var(--watching);
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.update-error-icon {
+  color: var(--dropped);
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+@keyframes update-spin {
+  to { transform: rotate(360deg); }
+}
+.update-spinning {
+  animation: update-spin .9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-progress-fill { transition: none; }
+  .update-spinning { animation: none; }
+}
