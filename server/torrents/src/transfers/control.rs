@@ -61,6 +61,36 @@ impl Transfers {
         self.transfer(&info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))
     }
 
+    pub async fn pause_all(self: &Arc<Self>) -> AppResult<usize> {
+        let active: Vec<String> = {
+            let entries = self.entries();
+            entries
+                .iter()
+                .filter(|(_, entry)| !entry.record.paused)
+                .map(|(hash, _)| hash.clone())
+                .collect()
+        };
+        let mut paused = 0usize;
+        for info_hash in active {
+            if self
+                .change(
+                    &info_hash,
+                    Change {
+                        paused: Some(true),
+                        kind: None,
+                        notify_when_ready: None,
+                        queue_position: None,
+                    },
+                )
+                .await
+                .is_ok()
+            {
+                paused += 1;
+            }
+        }
+        Ok(paused)
+    }
+
     pub async fn remove(&self, id: &str, delete_files: bool) -> AppResult<()> {
         let info_hash = valid_info_hash(id)?;
         let entry = {

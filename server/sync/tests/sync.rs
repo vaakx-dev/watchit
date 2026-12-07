@@ -412,6 +412,75 @@ fn bidirectional_lww_sync_conflict_resolution_and_tombstones() {
     let _ = std::fs::remove_dir_all(mobile_dir);
 }
 
+#[test]
+fn dismiss_continue_watching_propagates_tombstones_across_sync() {
+    let pc_dir = temp_dir("dismiss-pc");
+    let mobile_dir = temp_dir("dismiss-mobile");
+    let pc_db = Db::open(&pc_dir.join("watchit.sqlite")).unwrap();
+    let mobile_db = Db::open(&mobile_dir.join("watchit.sqlite")).unwrap();
+
+    pc_db
+        .run_blocking(|conn| {
+            create_app_tables(conn);
+            store::create_tables(conn)?;
+            conn.execute(
+                "INSERT INTO profiles (name, created_at, is_admin, avatar_seed) VALUES ('Sam', '2026-01-01T00:00:00Z', 1, 1)",
+                [],
+            )?;
+            let pid: i64 = conn.query_row("SELECT id FROM profiles WHERE name = 'Sam'", [], |row| row.get(0))?;
+            conn.execute(
+                "INSERT INTO library_entries (profile_id, id, status) VALUES (?1, 'tt0133093', 'watching')",
+                [pid],
+            )?;
+            conn.execute(
+                "INSERT INTO watch_progress (profile_id, id, position_seconds, duration_seconds, updated_at)
+                 VALUES (?1, 'tt0133093', 1500.0, 8160.0, '2026-01-01T00:25:00Z')",
+                [pid],
+            )?;
+            state::refresh_local_state(conn, 1000)?;
+            Ok(())
+        })
+        .unwrap();
+
+    mobile_db
+        .run_blocking(|conn| {
+            create_app_tables(conn);
+            store::create_tables(conn)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let (_, initial) = pc_db.run_blocking(|conn| state::export_changes(conn, 0)).unwrap();
+    mobile_db.run_blocking(|conn| state::apply_changes(conn, &initial)).unwrap();
+
+    mobile_db
+        .run_blocking(|conn| {
+            conn.execute("DELETE FROM watch_progress WHERE id = 'tt0133093'", [])?;
+            conn.execute("DELETE FROM library_entries WHERE id = 'tt0133093'", [])?;
+            state::refresh_local_state(conn, 2000)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let (_, tombstones) = mobile_db.run_blocking(|conn| state::export_changes(conn, 1500)).unwrap();
+    assert!(tombstones.iter().any(|record| record.entity_type == "watch_progress" && record.deleted_at.is_some()));
+    assert!(tombstones.iter().any(|record| record.entity_type == "library_entry" && record.deleted_at.is_some()));
+
+    pc_db
+        .run_blocking(|conn| {
+            state::apply_changes(conn, &tombstones)?;
+            let progress_count: i64 = conn.query_row("SELECT COUNT(*) FROM watch_progress WHERE id = 'tt0133093'", [], |row| row.get(0))?;
+            let entry_count: i64 = conn.query_row("SELECT COUNT(*) FROM library_entries WHERE id = 'tt0133093'", [], |row| row.get(0))?;
+            assert_eq!(progress_count, 0);
+            assert_eq!(entry_count, 0);
+            Ok(())
+        })
+        .unwrap();
+
+    let _ = std::fs::remove_dir_all(pc_dir);
+    let _ = std::fs::remove_dir_all(mobile_dir);
+}
+
 #[tokio::test]
 async fn lan_first_tailscale_fallback_and_offline_degradation() {
     let (lan_dir, lan_ctx, _lan_svc, lan_addr) = spawn_peer_server("probe-lan").await;

@@ -43,3 +43,29 @@ pub fn forget(conn: &Connection, profile: i64, id: &str) -> AppResult<()> {
         .execute(params![profile, id])?;
     Ok(())
 }
+
+pub fn list_series_episodes(conn: &Connection, profile: i64, series_id: &str) -> AppResult<Vec<(String, SavedPosition)>> {
+    let prefix = format!("{series_id}:%");
+    let mut statement = conn.prepare_cached(
+        "SELECT id, position_seconds, duration_seconds FROM watch_progress
+         WHERE profile_id = ?1 AND id LIKE ?2
+         ORDER BY id",
+    )?;
+    let rows = statement.query_map(params![profile, prefix], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            SavedPosition {
+                position_seconds: row.get(1)?,
+                duration_seconds: row.get(2)?,
+            },
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn forget_series_episodes(conn: &Connection, profile: i64, series_id: &str) -> AppResult<()> {
+    let prefix = format!("{series_id}:%");
+    conn.prepare_cached("DELETE FROM watch_progress WHERE profile_id = ?1 AND id LIKE ?2")?
+        .execute(params![profile, prefix])?;
+    Ok(())
+}

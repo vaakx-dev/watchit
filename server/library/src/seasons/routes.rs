@@ -5,7 +5,7 @@ use watchit_catalog::{MediaKind, is_imdb_id};
 use watchit_core::{AppError, AppResult, JsonBody, Viewer};
 
 use super::store;
-use super::types::{SeasonPatch, SeasonResponse, SeasonWatched};
+use super::types::{SeasonPatch, SeasonResponse, SeasonWatched, SeasonWatchedUpTo, WatchedUpToRequest};
 use crate::Library;
 use crate::progress::series_progress;
 
@@ -57,4 +57,46 @@ pub async fn update(
     let rating = patch.rating.flatten();
     library.db.run(move |conn| store::rate(conn, profile, &series_id, season, rating)).await?;
     library.snapshot(profile).await.map(|snapshot| Json(SeasonResponse::Rated(snapshot)))
+}
+
+pub async fn watched_up_to(
+    State(library): State<Library>,
+    viewer: Viewer,
+    Path((series_id, season)): Path<(String, String)>,
+    JsonBody(body): JsonBody<WatchedUpToRequest>,
+) -> AppResult<Json<SeasonWatchedUpTo>> {
+    if !is_imdb_id(&series_id) {
+        return Err(AppError::bad_request("Invalid series identifier."));
+    }
+    if body.episode == 0 {
+        return Err(AppError::bad_request("Episode number must be at least 1."));
+    }
+    let season = season_number(&season)?;
+    if library.title(&series_id).await?.kind != MediaKind::Series {
+        return Err(AppError::not_found("Series catalog entry not found."));
+    }
+    let profile = viewer.profile;
+    let episode = body.episode;
+    let (catalog, id) = (library.catalog.clone(), series_id.clone());
+    let (marked_count, episode_ids, previous_states) = library
+        .db
+        .run(move |conn| {
+            if catalog.episodes_pending(conn, &id)? {
+                return Err(
+                    AppError::new(StatusCode::CONFLICT, "Episodes for this season are still importing. Try again shortly.").retry_after(2),
+                );
+            }
+            store::mark_watched_up_to(conn, &catalog, profile, &id, season, episode)
+        })
+        .await?;
+    let snapshot = library.snapshot(profile).await?;
+    let (catalog, id) = (library.catalog.clone(), series_id);
+    let progress = library.db.run(move |conn| series_progress(conn, &catalog, profile, &id)).await?;
+    Ok(Json(SeasonWatchedUpTo {
+        snapshot,
+        progress,
+        marked_count,
+        episode_ids,
+        previous_states,
+    }))
 }

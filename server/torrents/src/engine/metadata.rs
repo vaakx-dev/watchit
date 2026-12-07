@@ -30,6 +30,43 @@ pub struct AddRequest {
     pub trackers: Vec<String>,
 }
 
+pub async fn parse_torrent_bytes(session: &Arc<Session>, raw: Bytes) -> anyhow::Result<(String, Metadata)> {
+    let options = AddTorrentOptions {
+        list_only: true,
+        ..Default::default()
+    };
+    let response = session.add_torrent(AddTorrent::from_bytes(raw), Some(options)).await?;
+    let AddTorrentResponse::ListOnly(listed) = response else {
+        anyhow::bail!("torrent metadata was not listed");
+    };
+    let info_hash = listed.info_hash.as_string().to_ascii_lowercase();
+    let files = listed
+        .info
+        .iter_file_details()
+        .enumerate()
+        .filter(|(_, details)| !details.attrs().padding)
+        .map(|(index, details)| MetadataFile {
+            index,
+            path: details.filename.to_vec().join("/"),
+            size_bytes: details.len,
+        })
+        .collect();
+    let name = listed
+        .info
+        .name()
+        .map(|name| name.into_owned())
+        .unwrap_or_else(|| info_hash.clone());
+    Ok((
+        info_hash,
+        Metadata {
+            name,
+            files,
+            torrent_bytes: listed.torrent_bytes,
+            seen_peers: listed.seen_peers,
+        },
+    ))
+}
+
 pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &[String]) -> anyhow::Result<Metadata> {
     let options = AddTorrentOptions {
         list_only: true,

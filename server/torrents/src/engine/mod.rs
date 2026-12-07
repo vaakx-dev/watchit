@@ -10,7 +10,8 @@ use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
 use librqbit::{DhtSessionConfig, ListenerMode, ListenerOptions, ManagedTorrentState, Session, SessionOptions, SessionPersistenceConfig};
 
-pub use metadata::{AddRequest, Metadata, MetadataFile, add_resolved, files_of, resolve};
+pub use magnet::parse_magnet;
+pub use metadata::{AddRequest, Metadata, MetadataFile, add_resolved, files_of, parse_torrent_bytes, resolve};
 
 pub type Handle = Arc<librqbit::ManagedTorrent>;
 

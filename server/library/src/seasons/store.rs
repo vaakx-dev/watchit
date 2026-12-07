@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use watchit_catalog::Catalog;
 use watchit_core::AppResult;
 
+use super::types::EpisodeWatchedState;
 use crate::entries;
 use crate::progress;
 use crate::rating::Rating;
+use crate::status::Status;
 
 pub const TABLE: &str = "
   CREATE TABLE IF NOT EXISTS season_ratings (
@@ -65,4 +67,42 @@ pub fn mark_watched(conn: &mut Connection, catalog: &Catalog, profile: i64, seri
     entries::drop_empty(&tx, profile)?;
     tx.commit()?;
     Ok(())
+}
+
+pub fn mark_watched_up_to(
+    conn: &mut Connection,
+    catalog: &Catalog,
+    profile: i64,
+    series_id: &str,
+    season: i64,
+    episode: u32,
+) -> AppResult<(usize, Vec<String>, Vec<EpisodeWatchedState>)> {
+    let episodes = catalog.season_episodes_up_to(conn, series_id, season, i64::from(episode))?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut previous_states = Vec::with_capacity(episodes.len());
+    let mut marked_count = 0usize;
+    for id in &episodes {
+        let previous_status: Option<Status> = tx
+            .prepare_cached("SELECT status FROM library_entries WHERE profile_id = ?1 AND id = ?2")?
+            .query_row(params![profile, id], |row| row.get(0))
+            .optional()?
+            .flatten();
+        let previous_resume = progress::get(&tx, profile, id)?;
+        if previous_status != Some(Status::Watched) {
+            marked_count += 1;
+        }
+        previous_states.push(EpisodeWatchedState {
+            id: id.clone(),
+            previous_status,
+            previous_resume,
+        });
+        tx.prepare_cached(
+            "INSERT INTO library_entries (profile_id, id, series_id, status) VALUES (?1, ?2, ?3, 'watched')
+             ON CONFLICT(profile_id, id) DO UPDATE SET status = 'watched', series_id = excluded.series_id",
+        )?
+        .execute(params![profile, id, series_id])?;
+        progress::forget(&tx, profile, id)?;
+    }
+    tx.commit()?;
+    Ok((marked_count, episodes, previous_states))
 }

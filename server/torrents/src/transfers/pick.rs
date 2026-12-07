@@ -65,8 +65,23 @@ fn with_subtitles(mut chosen: Vec<FileRecord>, available: &[MetadataFile], torre
     chosen
 }
 
+fn pick_unlinked(choice: &Choice, available: &[MetadataFile]) -> Vec<FileRecord> {
+    match choice {
+        Choice::Files { indexes } => available
+            .iter()
+            .filter(|file| indexes.contains(&file.index))
+            .map(|file| record(file, None))
+            .collect(),
+        Choice::Main => main_file(available).map(|file| record(file, None)).into_iter().collect(),
+        Choice::All => available.iter().map(|file| record(file, None)).collect(),
+        Choice::Season { .. } => Vec::new(),
+    }
+}
+
 fn pick_files(pick: &Pick, available: &[MetadataFile], torrent_name: &str) -> Vec<FileRecord> {
-    let Ok(title) = TitleId::parse(&pick.title_id) else { return Vec::new() };
+    let Ok(title) = TitleId::parse(&pick.title_id) else {
+        return pick_unlinked(&pick.choice, available);
+    };
     let series = match &pick.choice {
         Choice::Season { .. } => Some(pick.title_id.clone()),
         _ => title.series().map(str::to_owned),

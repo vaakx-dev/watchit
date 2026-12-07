@@ -73,6 +73,7 @@ pub fn router(library: Library) -> Router {
         .route("/api/library/continue", get(shelves::continuing))
         .route("/api/library/{id}", patch(entries::update))
         .route("/api/library/{id}/seasons/{season}", patch(seasons::update))
+        .route("/api/library/{id}/seasons/{season}/watched-up-to", post(seasons::watched_up_to))
         .route("/api/library/{id}/playback", patch(playback_source::update))
         .route("/api/rankings", get(rankings::show))
         .route("/api/rankings/unrated", get(rankings::unrated))
@@ -83,6 +84,8 @@ pub fn router(library: Library) -> Router {
         .route("/api/rankings/duels/ranked", get(rankings::duels::ranked))
         .route("/api/rankings/{id}", patch(rankings::place))
         .route("/api/progress/{id}", put(progress::save).delete(progress::clear))
+        .route("/api/progress/{id}/dismiss", post(progress::dismiss))
+        .route("/api/progress/{id}/restore", post(progress::restore))
         .route("/api/searches", get(searches::list).post(searches::remember).delete(searches::clear))
         .route("/api/searches/{query}", delete(searches::forget))
         .with_state(library)
@@ -93,6 +96,8 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     entries::PersonalPatch::export_all(config)?;
     seasons::SeasonPatch::export_all(config)?;
     seasons::SeasonWatched::export_all(config)?;
+    seasons::WatchedUpToRequest::export_all(config)?;
+    seasons::SeasonWatchedUpTo::export_all(config)?;
     shelves::LibraryPage::export_all(config)?;
     shelves::ContinuePage::export_all(config)?;
     rankings::Rankings::export_all(config)?;
@@ -106,6 +111,8 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     playback_source::PlaybackPreference::export_all(config)?;
     playback_source::SourcePatch::export_all(config)?;
     progress::ProgressSaved::export_all(config)?;
+    progress::ProgressDismissed::export_all(config)?;
+    progress::ProgressRestore::export_all(config)?;
     searches::RecentSearches::export_all(config)?;
     searches::NewSearch::export_all(config)?;
     progress::Reading::export_all(config)

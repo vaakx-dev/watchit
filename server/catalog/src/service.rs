@@ -120,6 +120,10 @@ impl Catalog {
         episodes::season_ids(conn, series_id, season)
     }
 
+    pub fn season_episodes_up_to(&self, conn: &Connection, series_id: &str, season: i64, episode: i64) -> AppResult<Vec<String>> {
+        episodes::season_ids_up_to(conn, series_id, season, episode)
+    }
+
     pub fn season_episode_count(&self, conn: &Connection, series_id: &str, season: i64) -> AppResult<i64> {
         episodes::season_episode_count(conn, series_id, season)
     }

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use watchit_core::{AppError, AppResult};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -9,7 +10,7 @@ const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 use super::entry::Entry;
 use super::model::{Kind, Transfer};
 use super::pick;
-use super::record::{Pick, Record};
+use super::record::{Choice, Pick, Record};
 use super::{Transfers, now};
 use crate::engine::{self, AddRequest, Metadata};
 use crate::queue;
@@ -106,6 +107,123 @@ impl Transfers {
         }
         self.wake();
         self.transfer(&info_hash).ok_or_else(|| AppError::not_found("Transfer was removed."))
+    }
+
+    pub async fn add_magnet(
+        self: &Arc<Self>,
+        uri: &str,
+        title_id: Option<String>,
+        kind: Kind,
+        notify_when_ready: bool,
+    ) -> AppResult<Transfer> {
+        let parsed = engine::parse_magnet(uri)?;
+        let info_hash = parsed.info_hash;
+        let mut trackers = parsed.trackers;
+        for tracker in self.search.trackers(&info_hash) {
+            if !trackers.iter().any(|existing| existing == &tracker) {
+                trackers.push(tracker);
+            }
+        }
+        let title = title_id.unwrap_or_else(|| format!("magnet:{info_hash}"));
+        let choice = match kind {
+            Kind::Stream => Choice::Main,
+            Kind::Download => Choice::All,
+        };
+        let pick = Pick { title_id: title, choice };
+        let initial_name = parsed.name.unwrap_or_else(|| info_hash.clone());
+        let existing = self.insert_or_merge_entry(&info_hash, initial_name, pick, kind, notify_when_ready, trackers);
+        self.persist(&info_hash).await?;
+        if !existing {
+            self.fetch_metadata(&info_hash);
+        }
+        self.wake();
+        self.transfer(&info_hash).ok_or_else(|| AppError::not_found("Transfer was removed."))
+    }
+
+    pub async fn add_torrent_bytes(
+        self: &Arc<Self>,
+        raw: Bytes,
+        title_id: Option<String>,
+        kind: Kind,
+        notify_when_ready: bool,
+    ) -> AppResult<Transfer> {
+        let (info_hash, metadata) = engine::parse_torrent_bytes(&self.session, raw)
+            .await
+            .map_err(|error| AppError::bad_request(format!("Invalid torrent file: {error:#}")))?;
+        let title = title_id.unwrap_or_else(|| format!("magnet:{info_hash}"));
+        let choice = match kind {
+            Kind::Stream => Choice::Main,
+            Kind::Download => Choice::All,
+        };
+        let pick = Pick { title_id: title, choice };
+        let trackers = self.search.trackers(&info_hash);
+        let existing = self.insert_or_merge_entry(&info_hash, metadata.name.clone(), pick, kind, notify_when_ready, trackers);
+        self.persist(&info_hash).await?;
+        let needs_attach = !existing || self.entries().get(&info_hash).is_some_and(|entry| entry.handle.is_none());
+        if needs_attach {
+            self.attach(&info_hash, metadata).await?;
+        }
+        self.wake();
+        self.transfer(&info_hash).ok_or_else(|| AppError::not_found("Transfer was removed."))
+    }
+
+    fn insert_or_merge_entry(
+        &self,
+        info_hash: &str,
+        initial_name: String,
+        pick: Pick,
+        kind: Kind,
+        notify_when_ready: bool,
+        trackers: Vec<String>,
+    ) -> bool {
+        let mut entries = self.entries();
+        match entries.get_mut(info_hash) {
+            Some(entry) => {
+                entry.record.kind = entry.record.kind.max(kind);
+                entry.record.notify_when_ready |= notify_when_ready;
+                entry.record.last_used_at = now();
+                for tracker in trackers {
+                    if !entry.record.trackers.iter().any(|existing| existing == &tracker) {
+                        entry.record.trackers.push(tracker);
+                    }
+                }
+                if entry.handle.is_some() {
+                    let resolved = pick::resolve(&[pick], &entry.available, &entry.record.name, &[]);
+                    for file in resolved {
+                        if !entry.files.iter().any(|known| known.index == file.index) {
+                            entry.files.push(file);
+                        }
+                    }
+                    entry.files.sort_by_key(|file| file.index);
+                } else {
+                    entry.record.picks.push(pick);
+                }
+                true
+            }
+            None => {
+                let record = Record {
+                    info_hash: info_hash.to_owned(),
+                    name: initial_name,
+                    title_id: pick.title_id.clone(),
+                    kind,
+                    paused: false,
+                    added_at: now(),
+                    last_used_at: now(),
+                    uploaded_bytes: 0,
+                    seeded_seconds: 0,
+                    trackers,
+                    error: None,
+                    download_dir: self.settings().torrents_folder(),
+                    picks: vec![pick],
+                    notify_when_ready,
+                    pinned: false,
+                };
+                let mut entry = Entry::new(record, Vec::new());
+                entry.queue_rank = queue::next_rank(&entries);
+                entries.insert(info_hash.to_owned(), entry);
+                false
+            }
+        }
     }
 
     pub fn fetch_metadata(self: &Arc<Self>, info_hash: &str) {

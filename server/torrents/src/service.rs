@@ -174,6 +174,14 @@ impl Torrents {
         }
     }
 
+    pub async fn pause_all(&self) -> AppResult<usize> {
+        let state = self.startup.borrow().clone();
+        match state {
+            Startup::Ready(transfers) => transfers.pause_all().await,
+            Startup::Starting | Startup::Failed(_) => Ok(0),
+        }
+    }
+
     pub async fn source(&self, viewer: &Viewer, info_hash: &str, file_index: usize, origin: &str) -> AppResult<MediaSource> {
         let transfers = self.transfers().await?;
         let info_hash = info_hash.to_ascii_lowercase();

@@ -2,14 +2,16 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::Router;
+use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware;
-use axum::routing::any;
+use axum::routing::{any, post};
+use axum::{Json, Router};
+use serde::Serialize;
 use tower_http::set_header::SetResponseHeaderLayer;
 use watchit_artwork::Artwork;
 use watchit_catalog::Catalog;
-use watchit_core::{AppError, AppResult, Context};
+use watchit_core::{AppError, AppResult, Context, Viewer};
 use watchit_library::Library;
 use watchit_party::Party;
 use watchit_playback::Playback;
@@ -22,6 +24,37 @@ use crate::auth::{Auth, authenticate, require_viewer};
 use crate::origin::reject_cross_origin_writes;
 use crate::torrent_sources::TorrentSources;
 use crate::torrent_titles::CatalogTitles;
+
+#[derive(Clone)]
+struct PauseAllState {
+    torrents: Torrents,
+    sync: SyncService,
+}
+
+#[derive(Serialize)]
+struct PauseAllResponse {
+    paused_transfers: usize,
+    paused_downloads: usize,
+    total_paused: usize,
+}
+
+async fn pause_all_transfers(
+    State(state): State<PauseAllState>,
+    viewer: Option<Extension<Viewer>>,
+    connect: Option<Extension<ConnectInfo<SocketAddr>>>,
+) -> AppResult<Json<PauseAllResponse>> {
+    let loopback = connect.is_some_and(|Extension(info)| info.0.ip().is_loopback());
+    if viewer.is_none() && !loopback {
+        return Err(AppError::signed_out());
+    }
+    let paused_transfers = state.torrents.pause_all().await?;
+    let paused_downloads = state.sync.pause_all_downloads();
+    Ok(Json(PauseAllResponse {
+        paused_transfers,
+        paused_downloads,
+        total_paused: paused_transfers + paused_downloads,
+    }))
+}
 
 async fn not_found() -> AppError {
     AppError::not_found("API route not found.")
@@ -40,6 +73,10 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
     let torrents = Torrents::open(context, Arc::new(CatalogTitles::new(catalog.clone(), context.db.clone())))?;
     let sources = Arc::new(TorrentSources::new(torrents.clone(), listen));
     let sync = SyncService::open(context, listen)?;
+    let pause_state = PauseAllState {
+        torrents: torrents.clone(),
+        sync: sync.clone(),
+    };
     let signed_in = Router::new()
         .merge(watchit_torrents::router(torrents))
         .merge(watchit_playback::router(Playback::open(context, sources, ffmpeg_dir)?))
@@ -55,6 +92,7 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
         .merge(watchit_profiles::router(profiles))
         .merge(watchit_artwork::router(artwork))
         .merge(watchit_sync::peer_router(sync))
+        .route("/api/transfers/pause-all", post(pause_all_transfers).with_state(pause_state))
         .merge(signed_in)
         .route("/api", any(not_found))
         .route("/api/{*path}", any(not_found))

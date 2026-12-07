@@ -77,6 +77,15 @@ pub(crate) fn season_ids(conn: &Connection, series_id: &str, season: i64) -> App
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+pub(crate) fn season_ids_up_to(conn: &Connection, series_id: &str, season: i64, episode: i64) -> AppResult<Vec<String>> {
+    let sql = format!(
+        "SELECT titles.id {EPISODES} AND titles.season = ?2 AND titles.episode IS NOT NULL AND titles.episode >= 1 AND titles.episode <= ?3 ORDER BY {RANK}"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map(params![series_id, season, episode], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn season_episode_count(conn: &Connection, series_id: &str, season: i64) -> AppResult<i64> {
     let sql = format!("SELECT COUNT(*) {EPISODES} AND titles.season = ?2");
     Ok(conn.prepare_cached(&sql)?.query_row(params![series_id, season], |row| row.get(0))?)

@@ -2,8 +2,11 @@ use std::convert::Infallible;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD as BASE64_STD, URL_SAFE_NO_PAD as BASE64_URL};
+use bytes::Bytes;
 use futures::{Stream, StreamExt, future};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,6 +32,27 @@ pub struct TransferList {
     transfers: Vec<Transfer>,
     disks: Vec<Disk>,
     speed: SpeedStatus,
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "torrents/")]
+pub struct AddMagnetRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub magnet: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub torrent_base64: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub title_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<Kind>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub notify_when_ready: Option<bool>,
 }
 
 #[derive(Deserialize, TS)]
@@ -116,6 +140,49 @@ pub async fn create(State(torrents): State<Torrents>, JsonBody(body): JsonBody<N
         .add(&body.info_hash, pick, body.kind, body.notify_when_ready.unwrap_or(false))
         .await
         .map(Json)
+}
+
+fn is_raw_torrent(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+        .is_some_and(|mime| mime == "application/x-bittorrent" || mime == "application/octet-stream")
+}
+
+fn decode_base64_torrent(encoded: &str) -> AppResult<Bytes> {
+    let trimmed = encoded.trim();
+    BASE64_STD
+        .decode(trimmed)
+        .or_else(|_| BASE64_URL.decode(trimmed))
+        .map(Bytes::from)
+        .map_err(|_| AppError::bad_request("Invalid base64 torrent payload."))
+}
+
+pub async fn add_magnet(State(torrents): State<Torrents>, headers: HeaderMap, body: Bytes) -> AppResult<Json<Transfer>> {
+    if body.is_empty() {
+        return Err(AppError::bad_request("Request body is empty."));
+    }
+    let transfers = torrents.transfers().await?;
+    if is_raw_torrent(&headers) {
+        return transfers.add_torrent_bytes(body, None, Kind::Download, false).await.map(Json);
+    }
+    let request: AddMagnetRequest =
+        serde_json::from_slice(&body).map_err(|error| AppError::bad_request(format!("Invalid magnet request: {error}")))?;
+    let title_id = match request.title_id {
+        Some(raw) => Some(TitleId::parse(&raw)?.to_string()),
+        None => None,
+    };
+    let kind = request.kind.unwrap_or(Kind::Download);
+    let notify = request.notify_when_ready.unwrap_or(false);
+    if let Some(magnet) = request.magnet.filter(|value| !value.trim().is_empty()) {
+        return transfers.add_magnet(&magnet, title_id, kind, notify).await.map(Json);
+    }
+    if let Some(encoded) = request.torrent_base64.filter(|value| !value.trim().is_empty()) {
+        let raw = decode_base64_torrent(&encoded)?;
+        return transfers.add_torrent_bytes(raw, title_id, kind, notify).await.map(Json);
+    }
+    Err(AppError::bad_request("Provide a magnet link or torrent_base64 payload."))
 }
 
 pub async fn season(State(torrents): State<Torrents>, viewer: Viewer, JsonBody(body): JsonBody<SeasonDownload>) -> AppResult<Json<Vec<Transfer>>> {

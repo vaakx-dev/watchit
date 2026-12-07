@@ -73,6 +73,7 @@ pub struct SyncService {
     http: reqwest::Client,
     runtime: Arc<Mutex<SyncRuntime>>,
     downloads: Arc<Mutex<HashMap<String, PcDownloadProgress>>>,
+    download_cancels: Arc<Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
     notify: Arc<Notify>,
     background: Background,
 }
@@ -156,6 +157,7 @@ impl SyncService {
             http,
             runtime: Arc::new(Mutex::new(SyncRuntime::default())),
             downloads: Arc::new(Mutex::new(HashMap::new())),
+            download_cancels: Arc::new(Mutex::new(HashMap::new())),
             notify: Arc::new(Notify::new()),
             background: context.background.clone(),
         };
@@ -513,9 +515,12 @@ impl SyncService {
 
         let http = self.http.clone();
         let downloads = Arc::clone(&self.downloads);
+        let download_cancels = Arc::clone(&self.download_cancels);
         let offline_dir = self.offline_dir.clone();
         let token = peer.token.clone();
         let media_id = id.clone();
+        let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
+        download_cancels.lock().unwrap().insert(media_id.clone(), cancel_tx);
 
         self.background.spawn(async move {
             let safe_name = format!("{}_{}", sanitize_filename(&media_id), sanitize_filename(&file_name));
@@ -524,9 +529,15 @@ impl SyncService {
             let url = format!("{active_url}/api/sync/media/{media_id}/file");
 
             if let Some(entry) = downloads.lock().unwrap().get_mut(&media_id) {
+                if *cancel_rx.borrow() {
+                    entry.state = DownloadState::Paused;
+                    download_cancels.lock().unwrap().remove(&media_id);
+                    return;
+                }
                 entry.state = DownloadState::Downloading;
             }
 
+            let mut paused = false;
             let result: Result<(u64, PathBuf), String> = async {
                 let response = http
                     .get(url)
@@ -548,7 +559,20 @@ impl SyncService {
                     .map_err(|error| format!("Could not create local file: {error}"))?;
                 let mut stream = response.bytes_stream();
                 let mut downloaded = 0u64;
-                while let Some(chunk) = stream.next().await {
+                loop {
+                    let next = tokio::select! {
+                        _ = cancel_rx.changed() => {
+                            if *cancel_rx.borrow() {
+                                paused = true;
+                                return Ok((downloaded, final_path));
+                            }
+                            continue;
+                        }
+                        chunk = stream.next() => chunk,
+                    };
+                    let Some(chunk) = next else {
+                        break;
+                    };
                     let bytes = chunk.map_err(|error| format!("Stream read error: {error}"))?;
                     file.write_all(&bytes)
                         .await
@@ -572,8 +596,15 @@ impl SyncService {
             }
             .await;
 
+            download_cancels.lock().unwrap().remove(&media_id);
             let mut guard = downloads.lock().unwrap();
             if let Some(entry) = guard.get_mut(&media_id) {
+                if paused {
+                    entry.state = DownloadState::Paused;
+                    entry.error = None;
+                    let _ = std::fs::remove_file(&temp_path);
+                    return;
+                }
                 match result {
                     Ok((downloaded, path)) => {
                         entry.state = DownloadState::Completed;
@@ -595,6 +626,25 @@ impl SyncService {
         });
 
         Ok(initial)
+    }
+
+    pub fn pause_all_downloads(&self) -> usize {
+        let cancels: Vec<tokio::sync::watch::Sender<bool>> = {
+            let mut map = self.download_cancels.lock().unwrap();
+            map.drain().map(|(_, sender)| sender).collect()
+        };
+        for sender in cancels {
+            let _ = sender.send(true);
+        }
+        let mut guard = self.downloads.lock().unwrap();
+        let mut paused = 0usize;
+        for entry in guard.values_mut() {
+            if matches!(entry.state, DownloadState::Queued | DownloadState::Downloading) {
+                entry.state = DownloadState::Paused;
+                paused += 1;
+            }
+        }
+        paused
     }
 
     pub fn list_pc_media_downloads(&self) -> PcDownloadsResponse {

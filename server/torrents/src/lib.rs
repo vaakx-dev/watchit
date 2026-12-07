@@ -42,6 +42,7 @@ pub fn router(torrents: Torrents) -> Router {
         .route("/api/torrents/storage/clean", post(transfers::routes::clean_storage))
         .route("/api/torrents/{info_hash}/{file_index}/raw", get(media::raw::raw))
         .route("/api/transfers", get(transfers::routes::list).post(transfers::routes::create))
+        .route("/api/transfers/magnet", post(transfers::routes::add_magnet))
         .route("/api/transfers/events", get(transfers::routes::events))
         .route("/api/transfers/prebuffer", post(transfers::routes::start_prebuffer).delete(transfers::routes::clear_prebuffers))
         .route(
@@ -60,6 +61,7 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     search::routes::SearchResponse::export_all(config)?;
     transfers::routes::TransferList::export_all(config)?;
     transfers::routes::NewTransfer::export_all(config)?;
+    transfers::routes::AddMagnetRequest::export_all(config)?;
     transfers::routes::SeasonDownload::export_all(config)?;
     transfers::routes::TransferPatch::export_all(config)?;
     transfers::routes::PrebufferRequest::export_all(config)?;

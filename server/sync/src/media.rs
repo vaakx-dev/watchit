@@ -38,6 +38,7 @@ pub struct PcMediaResponse {
 pub enum DownloadState {
     Queued,
     Downloading,
+    Paused,
     Completed,
     Failed,
 }
