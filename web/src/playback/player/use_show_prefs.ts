@@ -121,6 +121,7 @@ export function use_show_prefs(scope_id: string, engine: Engine | null) {
     audio_lang: prefs.audio_lang,
     subtitle_lang: prefs.subtitle_lang,
     set_speed,
+    set_subtitle_offset: (offset: number) => update({ subtitle_offset: offset }),
     nudge_earlier: () => nudge_subtitle_offset(-SUBTITLE_OFFSET_STEP),
     nudge_later: () => nudge_subtitle_offset(SUBTITLE_OFFSET_STEP),
     reset_subtitle_offset,

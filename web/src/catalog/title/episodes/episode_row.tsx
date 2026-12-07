@@ -7,19 +7,30 @@ import { DownloadEpisodeButton } from '../../../downloads/actions/download_episo
 import { StatusEye } from '../../../library/components/eye';
 import type { Library } from '../../../library/use_library';
 import { PcMediaBar } from '../../../sync/pc_media_bar';
+import { episode_context_config } from '../../../ui/context_menu/title_actions';
+import { use_context_menu } from '../../../ui/context_menu/use_context_menu';
 
-type Props = { episode: EpisodeEntry; minutes: number | null; up_next: boolean; resume: SavedPosition | null; library: Library };
+type Props = {
+  episode: EpisodeEntry;
+  series_id?: string;
+  season?: number;
+  minutes: number | null;
+  up_next: boolean;
+  resume: SavedPosition | null;
+  library: Library;
+};
 
 function detail(minutes: number | null, watched: boolean, resume: SavedPosition | null) {
   const state = watched ? 'Watched' : resume ? time_left(resume) : null;
   return [runtime(minutes), state].filter(Boolean).join(' · ');
 }
 
-export function EpisodeRow({ episode, minutes, up_next, resume, library }: Props) {
+export function EpisodeRow({ episode, series_id, season, minutes, up_next, resume, library }: Props) {
   const watched = library.entries[episode.id]?.status === 'watched';
   const name = `${episode.episode ?? ''}. ${episode.title}`;
+  const menu = use_context_menu(() => episode_context_config({ episode, series_id, season, watched, library }));
 
-  return <li className="episode-row" data-up-next={up_next || undefined} data-watched={watched || undefined}>
+  return <li className="episode-row" data-up-next={up_next || undefined} data-watched={watched || undefined} {...menu}>
     <a className="episode-link" href={`#/watch/${episode.id}`} aria-label={`Play episode ${name}`}>
       <span className="episode-still">
         <Artwork src={episode.artwork} />

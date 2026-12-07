@@ -1,16 +1,40 @@
 import { useEffect, useRef, useState } from 'react';
 import { error_message } from '../../catalog/client';
 import { delete_transfer } from '../../torrents/api';
-import { remove_transfer } from '../../torrents/transfer_store';
+import { remove_transfer, upsert_transfer } from '../../torrents/transfer_store';
 import type { Transfer } from '../../torrents/types';
+import { show_toast } from '../../ui/toast/toast_store';
 
 export type Deletion = { heading: string; body: string; transfers: Transfer[] };
 
+const UNDO_WINDOW_MS = 5000;
+
 export async function delete_downloads(transfers: readonly Transfer[]) {
-  for (const transfer of transfers) {
-    await delete_transfer(transfer.id, true);
-    remove_transfer(transfer.id);
-  }
+  if (!transfers.length) return;
+  const copy = [...transfers];
+  for (const transfer of copy) remove_transfer(transfer.id);
+  let cancelled = false;
+
+  const timer = window.setTimeout(() => {
+    if (cancelled) return;
+    for (const transfer of copy) {
+      void delete_transfer(transfer.id, true).catch(() => upsert_transfer(transfer));
+    }
+  }, UNDO_WINDOW_MS);
+
+  const label = copy.length === 1 ? `Deleted "${copy[0]?.name ?? 'item'}"` : `Deleted ${copy.length} items`;
+  show_toast({
+    message: label,
+    duration_ms: UNDO_WINDOW_MS,
+    action: {
+      label: 'Undo',
+      on_click: () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+        for (const transfer of copy) upsert_transfer(transfer);
+      },
+    },
+  });
 }
 
 export function DeleteDialog({ deletion, on_close }: { deletion: Deletion; on_close: () => void }) {

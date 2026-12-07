@@ -1,12 +1,20 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import type { TimeRange } from '../engine/types';
+import type { PlaybackSegment } from '../segments/segments';
 import { clock } from './clock';
 
-type Props = { time: number; duration: number | null; buffered: TimeRange[]; on_seek: (seconds: number) => void; on_drag: (dragging: boolean) => void };
+type Props = {
+  time: number;
+  duration: number | null;
+  buffered: TimeRange[];
+  segments?: PlaybackSegment[];
+  on_seek: (seconds: number) => void;
+  on_drag: (dragging: boolean) => void;
+};
 
 const share = (value: number, duration: number) => `${Math.min(Math.max(value / duration, 0), 1) * 100}%`;
 
-export function SeekBar({ time, duration, buffered, on_seek, on_drag }: Props) {
+export function SeekBar({ time, duration, buffered, segments = [], on_seek, on_drag }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [hover, set_hover] = useState<number | null>(null);
   const [drag, set_drag] = useState<number | null>(null);
@@ -39,6 +47,8 @@ export function SeekBar({ time, duration, buffered, on_seek, on_drag }: Props) {
     onPointerLeave={() => set_hover(null)} data-dragging={drag !== null || undefined}>
     <div className="seek-track">
       {length && buffered.map(range => <span key={range.start} className="seek-buffered" style={{ left: share(range.start, length), width: share(range.end - range.start, length) }} />)}
+      {length && segments.map(segment => <span key={`${segment.kind}:${segment.start_secs}`} className="seek-segment" data-kind={segment.kind}
+        style={{ left: share(segment.start_secs, length), width: share(Math.max(0, segment.end_secs - segment.start_secs), length) }} />)}
       {length && hover !== null && hover > shown && <span className="seek-hover" style={{ left: share(shown, length), width: share(hover - shown, length) }} />}
       {length && <span className="seek-played" style={{ width: share(shown, length) }} />}
     </div>

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { CatalogEntry } from '../../catalog/types';
 import { Artwork } from '../../catalog/components/artwork';
-import { use_long_press } from '../../ui/use_long_press';
+import { title_context_config } from '../../ui/context_menu/title_actions';
+import { use_context_menu } from '../../ui/context_menu/use_context_menu';
 import { StatusMore } from '../components/status_more';
 import { TitleRating } from '../components/title_rating';
 import { use_status_menu } from '../components/use_status_menu';
@@ -20,9 +21,13 @@ function CardRating({ title, library }: { title: CatalogEntry; library: Library 
 export function LibraryCard({ item, shelf, library }: { item: LibraryItem; shelf: Shelf; library: Library }) {
   const { title } = item;
   const menu = use_status_menu(title, library);
-  const press = use_long_press(menu.show);
+  const context = use_context_menu(() => title_context_config({
+    entry: title,
+    library,
+    on_status_menu: menu.show,
+  }));
 
-  return <article className="myshows-card" {...press}>
+  return <article className="myshows-card" {...context}>
     <a className="card-link" href={`#/title/${title.id}`} title={title.title}>
       <div className="card-image"><Artwork src={title.artwork} label={title.title} /></div>
       <h3>{title.title}</h3>

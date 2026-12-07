@@ -1,0 +1,62 @@
+import { useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { native_haptic } from '../platform/android_player';
+import './pull_to_refresh.css';
+
+const PULL_THRESHOLD = 64;
+const MAX_PULL = 96;
+
+function PullToRefresh({ on_refresh, children }: { on_refresh: () => void | Promise<void>; children: ReactNode }) {
+  const [pull, set_pull] = useState(0);
+  const [refreshing, set_refreshing] = useState(false);
+  const start_y = useRef<number | null>(null);
+
+  function can_pull(): boolean {
+    const main = document.getElementById('main-content');
+    return !main || main.scrollTop <= 0;
+  }
+
+  function on_touch_start(event: TouchEvent<HTMLDivElement>) {
+    if (refreshing || event.touches.length !== 1 || !can_pull()) {
+      start_y.current = null;
+      return;
+    }
+    start_y.current = event.touches[0]?.clientY ?? null;
+  }
+
+  function on_touch_move(event: TouchEvent<HTMLDivElement>) {
+    if (start_y.current === null || event.touches.length !== 1) return;
+    const current_y = event.touches[0]?.clientY ?? start_y.current;
+    const delta = current_y - start_y.current;
+    if (delta <= 0) {
+      set_pull(0);
+      return;
+    }
+    set_pull(Math.min(MAX_PULL, Math.round(delta * 0.5)));
+  }
+
+  function on_touch_end() {
+    if (start_y.current === null) return;
+    start_y.current = null;
+    if (pull >= PULL_THRESHOLD) {
+      set_refreshing(true);
+      set_pull(0);
+      void native_haptic('light');
+      Promise.resolve(on_refresh()).finally(() => {
+        window.setTimeout(() => set_refreshing(false), 350);
+      });
+      return;
+    }
+    set_pull(0);
+  }
+
+  return <div className="ptr-wrap" onTouchStart={on_touch_start} onTouchMove={on_touch_move} onTouchEnd={on_touch_end} onTouchCancel={on_touch_end}>
+    {(pull > 10 || refreshing) && <div className="ptr-indicator" data-ready={(pull >= PULL_THRESHOLD || refreshing) || undefined} style={{ height: refreshing ? 40 : pull }}>
+      <RefreshCw className={refreshing ? 'ptr-spin' : undefined} aria-hidden="true" />
+      <span>{refreshing ? 'Refreshing…' : pull >= PULL_THRESHOLD ? 'Release to refresh' : 'Pull to refresh'}</span>
+    </div>}
+    {children}
+  </div>;
+}
+
+export { PULL_THRESHOLD, PullToRefresh };

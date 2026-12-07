@@ -1,6 +1,7 @@
 import { Play } from 'lucide-react';
 import { Artwork } from '../../catalog/components/artwork';
-import { use_long_press } from '../../ui/use_long_press';
+import { title_context_config } from '../../ui/context_menu/title_actions';
+import { use_context_menu } from '../../ui/context_menu/use_context_menu';
 import { StatusEye } from '../components/eye';
 import { StatusMore } from '../components/status_more';
 import { TitleRating } from '../components/title_rating';
@@ -24,14 +25,18 @@ function Progress({ fraction }: { fraction: number }) {
 export function LibraryRow({ item, shelf, library }: { item: LibraryItem; shelf: Shelf; library: Library }) {
   const { title } = item;
   const menu = use_status_menu(title, library);
-  const press = use_long_press(menu.show);
+  const context = use_context_menu(() => title_context_config({
+    entry: title,
+    library,
+    on_status_menu: menu.show,
+  }));
   const href = `#/title/${title.id}`;
   const progress = shows_progress(shelf) ? progress_lines(item) : null;
   const status_shelf = STATUSES.some(status => status === shelf);
   const action = shelf === 'watched' || shelf === 'dropped' ? null : play_action(item);
   const note = progress ? progress.note : added_line(item);
 
-  return <article className="myshows-row" data-status={menu.status ?? undefined} data-more={progress ? 'hover' : undefined} {...press}>
+  return <article className="myshows-row" data-status={menu.status ?? undefined} data-more={progress ? 'hover' : undefined} {...context}>
     <a className="myshows-poster" href={href} tabIndex={-1} aria-hidden="true"><Artwork src={title.artwork} label={title.title} /></a>
     <div className="myshows-copy">
       <h3><a href={href}>{title.title}</a></h3>

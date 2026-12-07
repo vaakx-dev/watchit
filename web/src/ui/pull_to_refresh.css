@@ -1,0 +1,6 @@
+.ptr-wrap { min-height: 100%; }
+.ptr-indicator { display: flex; align-items: center; justify-content: center; gap: 8px; overflow: hidden; color: var(--t3); font-size: var(--type-meta); font-weight: 600; transition: height .14s var(--ease-out), color .14s var(--ease-out); }
+.ptr-indicator[data-ready] { color: var(--accent); }
+.ptr-indicator .lucide { width: 15px; height: 15px; }
+.ptr-spin { animation: ptr-rotate .7s linear infinite; }
+@keyframes ptr-rotate { to { transform: rotate(360deg); } }

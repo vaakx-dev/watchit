@@ -2,6 +2,8 @@ import { Zap } from 'lucide-react';
 import type { LibraryItem } from '../../library/types';
 import type { Library } from '../../library/use_library';
 import { mine_route } from '../../navigation/route';
+import { continue_context_config } from '../../ui/context_menu/title_actions';
+import { use_context_menu } from '../../ui/context_menu/use_context_menu';
 import { Artwork } from '../components/artwork';
 import { ProgressBar } from '../components/progress_bar';
 import { Shelf } from '../components/shelf';
@@ -15,13 +17,14 @@ function target_id_of(item: LibraryItem): string | null {
   return item.title.kind === 'movie' ? item.title.id : null;
 }
 
-function ContinueCard({ item, ready }: { item: LibraryItem; ready: boolean }) {
+function ContinueCard({ item, ready, library, on_removed }: { item: LibraryItem; ready: boolean; library: Library; on_removed: () => void }) {
   const { title, progress } = item;
   const line = progress_line(item);
   const play = play_target(item);
   const resume = item_resume(item);
+  const menu = use_context_menu(() => continue_context_config({ item, play_href: play, library, on_removed }));
 
-  return <article className="continue-card">
+  return <article className="continue-card" {...menu}>
     <a className="continue-image" href={play ?? `#/title/${title.id}`} aria-label={`${play ? 'Play ' : ''}${title.title}, ${line}`}>
       <Artwork src={progress?.next?.artwork || title.artwork} label={title.title} />
       {ready && <span className="continue-ready"><Zap aria-hidden="true" />Instant play</span>}
@@ -32,14 +35,15 @@ function ContinueCard({ item, ready }: { item: LibraryItem; ready: boolean }) {
   </article>;
 }
 
-export function ContinueRow({ library }: { library: Library }) {
+export function ContinueRow({ library, only_ids }: { library: Library; only_ids?: Set<string> | null }) {
   const { resource, retry } = use_continue(library);
-  const items = resource.status === 'ready' ? resource.data.items : [];
+  const all_items = resource.status === 'ready' ? resource.data.items : [];
+  const items = only_ids ? all_items.filter(item => only_ids.has(item.title.id)) : all_items;
   const ready_id = use_home_prewarm(items);
   if (resource.status === 'error') return <CatalogStatus error={resource.error} retry={retry} />;
   if (resource.status !== 'ready' || !items.length) return null;
 
   return <Shelf title="Continue watching" link={{ href: mine_route('watching'), label: 'My shows' }}>
-    {items.map(item => <ContinueCard item={item} ready={ready_id !== null && target_id_of(item) === ready_id} key={item.title.id} />)}
+    {items.map(item => <ContinueCard item={item} ready={ready_id !== null && target_id_of(item) === ready_id} library={library} on_removed={retry} key={item.title.id} />)}
   </Shelf>;
 }

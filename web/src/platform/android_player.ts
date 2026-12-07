@@ -69,6 +69,22 @@ interface MappedNativeState {
 
 const NATIVE_PLAYER_EVENT = 'native-player-state';
 const NETWORK_CHANGED_EVENT = 'network-changed';
+const ANDROID_BACK_EVENT = 'watchit-back';
+const DEEP_LINK_EVENT = 'deep-link';
+
+type ResizeMode = 'fit' | 'zoom' | 'fill';
+type HapticKind = 'light' | 'medium' | 'heavy' | 'long_press';
+
+interface NativeSubtitleStyle {
+  font_scale: number;
+  bg_opacity: number;
+  bottom_padding_fraction: number;
+}
+
+interface NativeStorageInfo {
+  free_bytes: number;
+  total_bytes: number;
+}
 
 function absolute_media_url(raw: string, base?: string): string {
   const trimmed = raw.trim();
@@ -224,28 +240,106 @@ function listen_network_changed(handler: (state: NetworkState) => void): () => v
   return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
 }
 
+function native_player_set_resize_mode(mode: ResizeMode): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_player_set_resize_mode', { mode }).catch(() => undefined);
+}
+
+function native_set_orientation_lock(locked: boolean): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_set_orientation_lock', { locked }).catch(() => undefined);
+}
+
+function native_set_brightness(level: number): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_set_brightness', { level: Math.min(Math.max(level, 0), 1) }).catch(() => undefined);
+}
+
+function native_get_brightness(): Promise<number> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve(0.5);
+  return invoke<number>('native_get_brightness').catch(() => 0.5);
+}
+
+function native_set_volume(level: number): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_set_volume', { level: Math.min(Math.max(level, 0), 1) }).catch(() => undefined);
+}
+
+function native_get_volume(): Promise<number> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve(0.5);
+  return invoke<number>('native_get_volume').catch(() => 0.5);
+}
+
+function native_player_set_subtitle_style(style: NativeSubtitleStyle): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_player_set_subtitle_style', {
+    font_scale: style.font_scale,
+    bg_opacity: style.bg_opacity,
+    bottom_padding_fraction: style.bottom_padding_fraction,
+  }).catch(() => undefined);
+}
+
+function native_haptic(kind: HapticKind): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_haptic', { kind }).catch(() => undefined);
+}
+
+function native_storage_info(): Promise<NativeStorageInfo | null> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve(null);
+  return invoke<NativeStorageInfo>('native_storage_info').catch(() => null);
+}
+
+function listen_android_back(handler: () => void): () => void {
+  if (!IS_ANDROID_TAURI) return () => undefined;
+  const unlisten = listen<unknown>(ANDROID_BACK_EVENT, () => handler());
+  return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
+}
+
+function listen_deep_link(handler: (url: string) => void): () => void {
+  if (!IS_ANDROID_TAURI) return () => undefined;
+  const unlisten = listen<string>(DEEP_LINK_EVENT, event => {
+    if (typeof event.payload === 'string') handler(event.payload);
+  });
+  return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
+}
+
 export {
   absolute_media_url,
+  listen_android_back,
+  listen_deep_link,
   listen_native_player_state,
   listen_network_changed,
   map_native_state,
+  native_get_brightness,
+  native_get_volume,
+  native_haptic,
   native_player_enter_pip,
   native_player_load,
   native_player_pause,
   native_player_play,
   native_player_seek,
   native_player_set_audio,
+  native_player_set_resize_mode,
   native_player_set_speed,
   native_player_set_subtitle,
+  native_player_set_subtitle_style,
   native_player_state,
   native_player_stop,
+  native_set_brightness,
+  native_set_orientation_lock,
+  native_set_volume,
+  native_storage_info,
   set_background_activity,
   type BackgroundActivityOptions,
+  type HapticKind,
   type MappedNativeState,
   type NativeAudioTrack,
   type NativeLoadOptions,
   type NativePlayerState,
+  type NativeStorageInfo,
   type NativeSubtitleOptions,
+  type NativeSubtitleStyle,
   type NativeSubtitleTrack,
   type NetworkState,
+  type ResizeMode,
 };

@@ -2,7 +2,8 @@ import { memo, useRef } from 'react';
 import { Play } from 'lucide-react';
 import { StatusControls, type StatusMenuHandle } from '../../library/components/status';
 import type { Library } from '../../library/use_library';
-import { use_long_press } from '../../ui/use_long_press';
+import { title_context_config } from '../../ui/context_menu/title_actions';
+import { use_context_menu } from '../../ui/context_menu/use_context_menu';
 import { Artwork } from './artwork';
 import { CardBadge } from './card_badge';
 import { full_kind_label } from '../kinds';
@@ -23,9 +24,13 @@ export const Card = memo(function Card({ entry, library, meta = 'kind', position
 }) {
   const status = useRef<StatusMenuHandle>(null);
   const markable = entry.kind !== 'episode';
-  const press = use_long_press(() => status.current?.open());
+  const menu = use_context_menu(() => markable ? title_context_config({
+    entry,
+    library,
+    on_status_menu: () => status.current?.open(),
+  }) : null);
 
-  return <article className="title-card" {...(markable ? press : {})}>
+  return <article className="title-card" {...(markable ? menu : {})}>
     <a className="card-link" href={`#/title/${entry.id}`} aria-label={`${entry.title}${entry.year ? `, ${entry.year}` : ''}`} title={entry.title}>
       <div className="card-image">
         <Artwork src={entry.artwork} label={entry.title} />

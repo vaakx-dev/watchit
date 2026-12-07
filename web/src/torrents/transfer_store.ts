@@ -93,6 +93,11 @@ export function current_transfers(): readonly Transfer[] {
   return snapshot.transfers;
 }
 
+export function refresh_transfers(): Promise<void> {
+  const controller = new AbortController();
+  return refresh(controller.signal).catch(() => undefined);
+}
+
 export function use_transfers() {
   return useSyncExternalStore(subscribe, () => snapshot);
 }

@@ -12,21 +12,48 @@ function subtitle_track(file: SubtitleFile): EngineTrack {
   return { id: file.id, language: file.language, title: file.title, codec: null, channels: null };
 }
 
+const MAX_BROWSER_VOLUME = 200;
+
 export function create_browser_engine(video: HTMLVideoElement): Engine {
   const store = create_state_store();
   const baselines = new WeakMap<object, CueBaseline>();
   let hls: Hls | null = null;
+  let audio_ctx: AudioContext | null = null;
+  let gain_node: GainNode | null = null;
   let loading = 0;
   let current_speed = 1;
   let current_offset = 0;
-  video.volume = saved_volume() / 100;
+  let current_volume = saved_volume();
+  video.volume = Math.min(current_volume, 100) / 100;
+
+  function apply_gain(volume: number) {
+    if (volume <= 100) {
+      if (gain_node) gain_node.gain.value = 1;
+      return;
+    }
+    try {
+      if (!audio_ctx) {
+        const AudioCtor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtor) return;
+        audio_ctx = new AudioCtor();
+        const source = audio_ctx.createMediaElementSource(video);
+        gain_node = audio_ctx.createGain();
+        source.connect(gain_node);
+        gain_node.connect(audio_ctx.destination);
+      }
+      if (audio_ctx.state === 'suspended') void audio_ctx.resume().catch(() => undefined);
+      if (gain_node) gain_node.gain.value = volume / 100;
+    } catch {
+      undefined;
+    }
+  }
 
   const sync = () => store.update({
     paused: video.paused,
     time: video.currentTime,
     duration: Number.isFinite(video.duration) ? video.duration : null,
     buffered: ranges(video),
-    volume: Math.round(video.volume * 100),
+    volume: current_volume > 100 ? current_volume : Math.round(video.volume * 100),
     muted: video.muted,
     ended: video.ended,
   });
@@ -88,11 +115,13 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
 
   return {
     kind: 'browser',
+    max_volume: MAX_BROWSER_VOLUME,
     load(media) {
       const attempt = ++loading;
       release();
       store.reset('volume', 'muted', 'speed', 'subtitle_offset');
-      store.update({ volume: Math.round(video.volume * 100), muted: video.muted, speed: current_speed, subtitle_offset: current_offset });
+      store.update({ volume: current_volume, muted: video.muted, speed: current_speed, subtitle_offset: current_offset });
+      if (current_volume > 100) apply_gain(current_volume);
       video.addEventListener('loadedmetadata', () => {
         if (attempt !== loading) return;
         video.playbackRate = current_speed;
@@ -107,9 +136,13 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     pause: () => video.pause(),
     seek: seconds => { video.currentTime = Math.max(0, seconds); },
     set_volume: volume => {
-      video.volume = Math.min(Math.max(volume, 0), 100) / 100;
-      video.muted = volume <= 0;
-      remember_volume(volume);
+      const clamped = Math.min(Math.max(Math.round(volume), 0), MAX_BROWSER_VOLUME);
+      current_volume = clamped;
+      video.volume = Math.min(clamped, 100) / 100;
+      video.muted = clamped <= 0;
+      apply_gain(clamped);
+      remember_volume(clamped);
+      store.update({ volume: clamped, muted: clamped <= 0 });
     },
     set_muted: muted => { video.muted = muted; },
     select_audio: () => undefined,
@@ -142,6 +175,11 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     destroy: () => {
       loading++;
       release();
+      if (audio_ctx) {
+        void audio_ctx.close().catch(() => undefined);
+        audio_ctx = null;
+        gain_node = null;
+      }
     },
     subscribe: store.subscribe,
     state: store.state,

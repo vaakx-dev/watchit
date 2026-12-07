@@ -1,6 +1,11 @@
+import type { ResizeMode } from '../../platform/android_player';
+import type { SubtitleStyle } from '../player/subtitle_style';
+
 export type TimeRange = { start: number; end: number };
 
 export type EngineTrack = { id: number; language: string | null; title: string | null; codec: string | null; channels: number | null };
+
+export type AudioDevice = { name: string; description: string };
 
 export type EngineState = {
   paused: boolean;
@@ -14,6 +19,8 @@ export type EngineState = {
   error: string | null;
   audio_tracks: EngineTrack[];
   subtitle_tracks: EngineTrack[];
+  audio_devices: AudioDevice[];
+  audio_device: string | null;
   audio: number | null;
   subtitle: number | null;
   speed: number;
@@ -26,6 +33,7 @@ export type Media = { url: string; protocol: 'file' | 'hls'; start: number; subt
 
 export type Engine = {
   kind: 'mpv' | 'android' | 'browser';
+  max_volume: number;
   load: (media: Media) => void;
   play: () => void;
   pause: () => void;
@@ -33,10 +41,13 @@ export type Engine = {
   set_volume: (volume: number) => void;
   set_muted: (muted: boolean) => void;
   select_audio: (id: number) => void;
+  select_audio_device?: (name: string) => void;
   select_subtitle: (id: number | null) => void;
   load_external_subtitle: (sub: { label: string; lang: string; url: string }) => void;
   set_speed: (speed: number) => void;
   set_subtitle_offset: (seconds: number) => void;
+  set_resize_mode?: (mode: ResizeMode) => void;
+  set_subtitle_style?: (style: SubtitleStyle) => void;
   destroy: () => void;
   subscribe: (listener: () => void) => () => void;
   state: () => EngineState;
@@ -54,6 +65,8 @@ export const INITIAL_STATE: EngineState = {
   error: null,
   audio_tracks: [],
   subtitle_tracks: [],
+  audio_devices: [],
+  audio_device: null,
   audio: null,
   subtitle: null,
   speed: 1,

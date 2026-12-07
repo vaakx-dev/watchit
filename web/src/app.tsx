@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { scroll_to_top } from './navigation/scroll';
+import { install_back_handler } from './navigation/back_handler';
+import { ensure_pop_listener, restore_scroll_position, save_scroll_position } from './navigation/scroll';
 import { use_history_shortcuts } from './navigation/use_history_shortcuts';
+import { listen_desktop_file_drop } from './platform/desktop_bridge';
 import { framed } from './title_bar/frame';
 import { TitleSkeleton } from './catalog/title/title_skeleton';
 import { Home } from './catalog/pages/home';
@@ -16,7 +18,10 @@ import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
 import { TabBar } from './shell/tab_bar';
+import { ContextMenuHost } from './ui/context_menu/context_menu';
 import { EmptyState } from './ui/empty_state';
+import { ToastHost } from './ui/toast/toast_host';
+import { show_toast } from './ui/toast/toast_store';
 
 const DiscoverPage = lazy(() => import('./discover/discover_page').then(module => ({ default: module.DiscoverPage })));
 const SearchPage = lazy(() => import('./search/search_page').then(module => ({ default: module.SearchPage })));
@@ -58,10 +63,24 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const searching = route.view === 'search';
 
   useEffect(() => {
+    ensure_pop_listener();
+    return install_back_handler();
+  }, []);
+
+  useEffect(() => listen_desktop_file_drop(payload => {
+    const first = payload.subtitles[0] ?? payload.paths[0];
+    if (!first) return;
+    const name = first.split(/[\\/]/).pop() ?? first;
+    const message = payload.subtitles.length > 0 ? `Loaded subtitle "${name}"` : `Dropped "${name}"`;
+    show_toast({ message });
+  }), []);
+
+  useEffect(() => {
     if (watching) return;
-    scroll_to_top();
+    restore_scroll_position(route_key);
     const target = searching ? document.getElementById('search-input') : main.current;
     target?.focus({ preventScroll: true });
+    return () => { save_scroll_position(route_key); };
   }, [route_key, searching, watching]);
 
   useEffect(() => {
@@ -92,5 +111,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     </main>
     {!watching && <TabBar route={route} />}
     <ReadyNotifications />
+    <ContextMenuHost />
+    <ToastHost />
   </>;
 }

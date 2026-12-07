@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Trophy } from 'lucide-react';
 import { EmptyState } from '../../ui/empty_state';
+import { show_toast } from '../../ui/toast/toast_store';
 import { CatalogStatus } from '../../catalog/components/status';
 import { plural } from '../../catalog/kinds';
 import type { CatalogKind } from '../../catalog/types';
@@ -52,7 +53,14 @@ export function StarsRanking({ query, layout, library, toolbar, change }: Props)
       {error && <p className="ranking-error" role="alert">That move wasn’t saved, so the order is back as it was. {error}</p>}
       {layout === 'tiers'
         ? <RankingTiers rankings={rankings} unrated={unrated.titles} rate={rate} />
-        : <><Podium rankings={rankings} /><RankedList rankings={rankings} reorder={reorder} /></>}
+        : <><Podium rankings={rankings} /><RankedList rankings={rankings} library={library} reorder={reorder} on_remove_rating={id => {
+          const previous = library.entries[id]?.rating ?? null;
+          void rate_title(id, null);
+          show_toast({
+            message: 'Removed from rankings',
+            action: previous !== null ? { label: 'Undo', on_click: () => { void rate_title(id, previous); } } : undefined,
+          });
+        }} /></>}
     </>;
   }
 

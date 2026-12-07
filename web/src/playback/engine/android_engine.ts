@@ -7,12 +7,15 @@ import {
   native_player_play,
   native_player_seek,
   native_player_set_audio,
+  native_player_set_resize_mode,
   native_player_set_speed,
   native_player_set_subtitle,
+  native_player_set_subtitle_style,
   native_player_state,
   native_player_stop,
   type NativePlayerState,
 } from '../../platform/android_player';
+import { native_subtitle_style } from '../player/subtitle_style';
 import { create_state_store } from './state_store';
 import { clamp_subtitle_offset } from './subtitle_offset';
 import type { Engine, Media } from './types';
@@ -50,6 +53,7 @@ function create_android_engine(): Engine {
 
   return {
     kind: 'android',
+    max_volume: 100,
     load(media: Media) {
       store.reset('volume', 'muted', 'paused', 'speed', 'subtitle_offset');
       active_sub_track = null;
@@ -112,6 +116,12 @@ function create_android_engine(): Engine {
       offset_ms = Math.round(clamped * 1000);
       apply_subtitle_selection();
       store.update({ subtitle_offset: clamped });
+    },
+    set_resize_mode: mode => {
+      void native_player_set_resize_mode(mode);
+    },
+    set_subtitle_style: style => {
+      void native_player_set_subtitle_style(native_subtitle_style(style));
     },
     destroy: () => {
       void native_player_stop().catch(() => undefined);

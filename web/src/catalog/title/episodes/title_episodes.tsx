@@ -17,7 +17,7 @@ function Rows({ series, progress, navigation, library }: Shared & { navigation: 
   if (!navigation.items.length) return <p className="episodes-note">This season has no episodes yet.</p>;
   const next = progress?.next?.id;
   return <ol className="episode-rows">
-    {navigation.items.map(episode => <EpisodeRow key={episode.id} episode={episode} minutes={series.minutes} up_next={episode.id === next}
+    {navigation.items.map(episode => <EpisodeRow key={episode.id} episode={episode} series_id={series.id} season={navigation.season} minutes={series.minutes} up_next={episode.id === next}
       resume={episode.id === next ? progress?.resume ?? null : null} library={library} />)}
   </ol>;
 }

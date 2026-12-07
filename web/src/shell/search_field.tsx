@@ -19,9 +19,15 @@ export function SearchField({ query }: { query: string | null }) {
 
   useEffect(() => {
     function focus(event: KeyboardEvent) {
-      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
+      const slash = event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target);
+      const quick = (event.key === 'k' || event.key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey;
+      if (!slash && !quick) return;
       event.preventDefault();
-      input.current?.focus();
+      if (input.current && input.current.offsetParent !== null) {
+        input.current.focus();
+      } else {
+        window.location.hash = search_route('');
+      }
     }
     window.addEventListener('keydown', focus);
     return () => window.removeEventListener('keydown', focus);
