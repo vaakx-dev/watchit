@@ -7788,6 +7788,7 @@ dependencies = [
  "tokio",
  "watchit-server",
  "windows",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -7933,6 +7934,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "base64 0.23.1",
  "bytes",
  "chrono",
  "fs4",

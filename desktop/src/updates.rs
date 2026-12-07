@@ -1,10 +1,12 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde_json::json;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::logging;
 use crate::server::EmbeddedServer;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -30,7 +32,7 @@ pub fn spawn_checks(app: &AppHandle) {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             if let Err(error) = check(&app).await {
-                eprintln!("update check failed: {error}");
+                logging::log("updates", format!("update check failed: {error}"));
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
@@ -46,7 +48,7 @@ pub fn activate(app: &AppHandle) {
             None => check(&app).await.map(|_| ()),
         };
         if let Err(error) = result {
-            eprintln!("update failed: {error}");
+            logging::log("updates", format!("update failed: {error}"));
         }
     });
 }
@@ -73,13 +75,39 @@ async fn check(app: &AppHandle) -> anyhow::Result<Option<String>> {
     };
     state.item.set_text(label)?;
     *state.pending.lock().unwrap() = update;
+    if let Some(version) = &version {
+        emit_ui(app, "updater-available", json!({ "version": version }));
+    }
     Ok(version)
 }
 
 async fn install(app: &AppHandle, update: Update) -> anyhow::Result<()> {
     app.state::<Updates>().item.set_text("Downloading update…")?;
-    let installer = update.download(|_, _| {}, || {}).await?;
+    let progress_app = app.clone();
+    let mut downloaded: u64 = 0;
+    let installer = update
+        .download(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let percent = total
+                    .filter(|total| *total > 0)
+                    .map(|total| ((downloaded as f64 / total as f64) * 100.0).min(100.0));
+                emit_ui(
+                    &progress_app,
+                    "updater-progress",
+                    json!({ "downloaded": downloaded, "total": total, "percent": percent }),
+                );
+            },
+            || {},
+        )
+        .await?;
     app.state::<EmbeddedServer>().stop().await;
     update.install(installer)?;
     Ok(())
+}
+
+fn emit_ui(app: &AppHandle, event: &str, payload: serde_json::Value) {
+    if let Some(webview) = app.get_webview("ui") {
+        webview.emit(event, payload).ok();
+    }
 }

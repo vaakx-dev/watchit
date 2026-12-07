@@ -1,15 +1,20 @@
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod file_drop;
 mod fullscreen;
+mod logging;
+mod media_controls;
 mod notifications;
 mod player;
 mod server;
+mod taskbar;
 mod title_bar;
 mod tools;
 mod tray;
 mod updates;
 mod window;
+mod window_state;
 
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -17,25 +22,41 @@ const HIDDEN_ARG: &str = "--hidden";
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| window::show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            window::show(app);
+            window::forward_launch_args(app, &args);
+        }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle();
+            logging::init(handle);
             let port = server::start(handle)?;
-            let hidden = std::env::args().any(|arg| arg == HIDDEN_ARG);
+            let args: Vec<String> = std::env::args().collect();
+            let hidden = args.iter().any(|arg| arg == HIDDEN_ARG);
             window::create(handle, port, hidden)?;
             autostart::enable_on_first_run(handle)?;
             tray::create(handle)?;
             notifications::open_window_on_click(handle)?;
             updates::spawn_checks(handle);
+            window::forward_launch_args(handle, &args);
             Ok(())
         })
         .on_window_event(window::on_event)
         .invoke_handler(tauri::generate_handler![
             player::bridge::mpv_message,
+            player::commands::mpv_set_audio_device,
+            player::commands::mpv_set_aspect_ratio,
+            player::commands::mpv_set_zoom_panscan,
+            player::commands::mpv_frame_step,
+            player::commands::mpv_set_loudness_norm,
+            player::commands::mpv_screenshot,
+            player::commands::mpv_add_subtitle,
             fullscreen::set_fullscreen,
+            fullscreen::set_always_on_top,
+            media_controls::set_media_metadata,
+            taskbar::set_taskbar_progress,
             title_bar::snap_button::maximize_button_area,
             title_bar::system_menu::show_system_menu,
             updates::check_for_updates,

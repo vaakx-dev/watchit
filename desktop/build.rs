@@ -15,7 +15,17 @@ fn main() {
     }
     let commands = tauri_build::AppManifest::new().commands(&[
         "mpv_message",
+        "mpv_set_audio_device",
+        "mpv_set_aspect_ratio",
+        "mpv_set_zoom_panscan",
+        "mpv_frame_step",
+        "mpv_set_loudness_norm",
+        "mpv_screenshot",
+        "mpv_add_subtitle",
         "set_fullscreen",
+        "set_always_on_top",
+        "set_media_metadata",
+        "set_taskbar_progress",
         "maximize_button_area",
         "show_system_menu",
         "check_for_updates",

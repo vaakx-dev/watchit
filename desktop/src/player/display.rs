@@ -1,6 +1,6 @@
 use std::mem;
-use std::sync::Arc;
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use libmpv2::Mpv;
@@ -12,8 +12,11 @@ use windows::Win32::Devices::Display::{
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow};
 
+use crate::logging;
+
 const GET_ADVANCED_COLOR_INFO_2: i32 = 15;
 const ADVANCED_COLOR_MODE_HDR: u32 = 2;
+const VISIBLE_RECHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 #[repr(C)]
 struct AdvancedColorInfo2 {
@@ -24,26 +27,104 @@ struct AdvancedColorInfo2 {
     active_color_mode: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OutputMode {
     Hdr,
     Sdr,
     Auto,
 }
 
-pub fn spawn_output_thread(mpv: Arc<Mpv>, wid: isize) {
-    thread::spawn(move || {
-        let mut last = None;
-        loop {
-            let mode = current_mode(HWND(wid as _));
-            if last != Some(mode) {
-                println!("[display] output mode {mode:?}");
-                apply(&mpv, mode);
-                last = Some(mode);
-            }
-            thread::sleep(Duration::from_millis(500));
+struct DisplayWake {
+    visible: bool,
+    dirty: bool,
+    stop: bool,
+}
+
+pub struct DisplayMonitor {
+    state: Arc<(Mutex<DisplayWake>, Condvar)>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl DisplayMonitor {
+    pub fn spawn(mpv: Arc<Mpv>, wid: isize, visible: bool) -> Self {
+        let state = Arc::new((
+            Mutex::new(DisplayWake {
+                visible,
+                dirty: visible,
+                stop: false,
+            }),
+            Condvar::new(),
+        ));
+        let shared = Arc::clone(&state);
+        let handle = thread::spawn(move || run_watcher(mpv, wid, shared));
+        Self {
+            state,
+            thread: Mutex::new(Some(handle)),
         }
-    });
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        let (lock, condvar) = &*self.state;
+        let mut wake = lock.lock().unwrap();
+        wake.visible = visible;
+        if visible {
+            wake.dirty = true;
+        }
+        condvar.notify_all();
+    }
+
+    pub fn notify_changed(&self) {
+        let (lock, condvar) = &*self.state;
+        let mut wake = lock.lock().unwrap();
+        if wake.visible {
+            wake.dirty = true;
+            condvar.notify_all();
+        }
+    }
+
+    pub fn stop(&self) {
+        let (lock, condvar) = &*self.state;
+        lock.lock().unwrap().stop = true;
+        condvar.notify_all();
+        if let Some(handle) = self.thread.lock().unwrap().take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_watcher(mpv: Arc<Mpv>, wid: isize, state: Arc<(Mutex<DisplayWake>, Condvar)>) {
+    let mut last = None;
+    let (lock, condvar) = &*state;
+    loop {
+        let should_check = {
+            let mut wake = lock.lock().unwrap();
+            while !wake.stop && !wake.visible {
+                wake = condvar.wait(wake).unwrap();
+            }
+            if wake.stop {
+                break;
+            }
+            if wake.dirty {
+                wake.dirty = false;
+                true
+            } else {
+                let (next, _) = condvar.wait_timeout(wake, VISIBLE_RECHECK_INTERVAL).unwrap();
+                if next.stop {
+                    break;
+                }
+                next.visible
+            }
+        };
+        if !should_check {
+            continue;
+        }
+        let mode = current_mode(HWND(wid as _));
+        if last != Some(mode) {
+            logging::log("display", format!("output mode {mode:?}"));
+            apply(&mpv, mode);
+            last = Some(mode);
+        }
+    }
 }
 
 fn apply(mpv: &Mpv, mode: OutputMode) {
@@ -63,7 +144,7 @@ fn apply(mpv: &Mpv, mode: OutputMode) {
     };
     for (name, value) in color {
         if let Err(error) = mpv.set_property(name, value) {
-            eprintln!("mpv: cannot set {name}={value}: {error:?}");
+            logging::log("mpv", format!("cannot set {name}={value}: {error:?}"));
         }
     }
 }
