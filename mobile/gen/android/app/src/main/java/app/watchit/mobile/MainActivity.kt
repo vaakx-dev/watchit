@@ -9,11 +9,16 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.ui.PlayerView
 
 class MainActivity : TauriActivity() {
   private var playerView: PlayerView? = null
+  private var videoLayerActive = false
 
   companion object {
     @Volatile
@@ -22,9 +27,26 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(Color.BLACK),
+      navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+    )
     super.onCreate(savedInstanceState)
     current = this
+    applyDarkSystemBars()
+    installWindowInsets()
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    requestInsetsUpdate()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus && videoLayerActive) {
+      hideSystemBars()
+    }
   }
 
   override fun onPause() {
@@ -54,6 +76,7 @@ class MainActivity : TauriActivity() {
     NetworkMonitor.stop()
     NativePlayerController.release()
     playerView = null
+    videoLayerActive = false
     if (current === this) {
       current = null
     }
@@ -78,14 +101,65 @@ class MainActivity : TauriActivity() {
   }
 
   fun setVideoLayerActive(active: Boolean) {
+    videoLayerActive = active
     val view = playerView ?: if (active) ensurePlayerView() else null
     view?.visibility = if (active) View.VISIBLE else View.GONE
     findWebView()?.setBackgroundColor(if (active) Color.TRANSPARENT else Color.BLACK)
     if (active) {
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      hideSystemBars()
     } else {
       window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      showSystemBars()
     }
+    requestInsetsUpdate()
+  }
+
+  private fun installWindowInsets() {
+    val root = findViewById<View>(android.R.id.content) ?: return
+    root.setBackgroundColor(Color.BLACK)
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+      if (videoLayerActive) {
+        view.setPadding(0, 0, 0, 0)
+        insets
+      } else {
+        val types = WindowInsetsCompat.Type.systemBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
+        val bars = insets.getInsets(types)
+        view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        WindowInsetsCompat.CONSUMED
+      }
+    }
+    ViewCompat.requestApplyInsets(root)
+  }
+
+  private fun requestInsetsUpdate() {
+    val root = findViewById<View>(android.R.id.content) ?: return
+    if (videoLayerActive) {
+      root.setPadding(0, 0, 0, 0)
+    }
+    ViewCompat.requestApplyInsets(root)
+  }
+
+  private fun applyDarkSystemBars() {
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.isAppearanceLightStatusBars = false
+    controller.isAppearanceLightNavigationBars = false
+  }
+
+  private fun hideSystemBars() {
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.systemBarsBehavior =
+      WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(WindowInsetsCompat.Type.systemBars())
+  }
+
+  private fun showSystemBars() {
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.show(WindowInsetsCompat.Type.systemBars())
+    controller.isAppearanceLightStatusBars = false
+    controller.isAppearanceLightNavigationBars = false
   }
 
   private fun findWebView(): WebView? {

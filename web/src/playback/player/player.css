@@ -9,7 +9,7 @@
 .player-gradient.top { top: 0; background: linear-gradient(var(--player-fade)); }
 .player-gradient.bottom { bottom: 0; background: linear-gradient(to top, var(--player-fade)); }
 
-.player-top-bar { position: absolute; top: 0; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); padding-top: max(8px, env(safe-area-inset-top)); }
+.player-top-bar { position: absolute; top: 0; left: max(20px, env(safe-area-inset-left)); right: max(20px, env(safe-area-inset-right)); padding-top: max(14px, env(safe-area-inset-top)); }
 .player-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .player-back { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; }
 .player-back:hover { background: rgb(255 255 255 / .1); }
@@ -19,7 +19,7 @@
 .player-series { display: block; color: rgb(255 255 255 / .7); font-size: 12px; font-weight: 500; }
 .player-top-actions { display: flex; gap: var(--space-1); }
 
-.player-bottom { position: absolute; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: 0; padding-top: 3px; padding-bottom: env(safe-area-inset-bottom); }
+.player-bottom { position: absolute; left: max(20px, env(safe-area-inset-left)); right: max(20px, env(safe-area-inset-right)); bottom: 0; padding-top: 3px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
 .control-bar { position: relative; }
 .control-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 56px; }
 .control-group { display: flex; align-items: center; min-width: 0; }
