@@ -13,11 +13,20 @@
     "allow-native-player-pause",
     "allow-native-player-seek",
     "allow-native-player-set-speed",
+    "allow-native-player-set-resize-mode",
+    "allow-native-player-set-subtitle-style",
     "allow-native-player-set-subtitle",
     "allow-native-player-set-audio",
     "allow-native-player-stop",
     "allow-native-player-enter-pip",
     "allow-native-player-state",
+    "allow-native-set-orientation-lock",
+    "allow-native-set-brightness",
+    "allow-native-get-brightness",
+    "allow-native-set-volume",
+    "allow-native-get-volume",
+    "allow-native-storage-info",
+    "allow-native-haptic",
     "allow-set-background-activity"
   ]
 }

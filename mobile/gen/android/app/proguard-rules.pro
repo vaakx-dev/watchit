@@ -8,6 +8,8 @@
     public static void pause();
     public static void seek(long);
     public static void setSpeed(float);
+    public static void setResizeMode(java.lang.String);
+    public static void setSubtitleStyle(float, float, float);
     public static void setSubtitle(java.lang.String, java.lang.String, long);
     public static void setAudio(java.lang.String);
     public static void stop();
@@ -16,8 +18,21 @@
     private static native void onStateChanged(java.lang.String);
 }
 
+-keep class app.watchit.mobile.SystemBridge {
+    public static void setOrientationLock(boolean);
+    public static void setBrightness(float);
+    public static float getBrightness(android.content.Context);
+    public static void setVolume(android.content.Context, float);
+    public static float getVolume(android.content.Context);
+    public static java.lang.String storageInfo(android.content.Context);
+    public static void haptic(java.lang.String);
+    private static native void onBackPressed();
+    private static native void onDeepLink(java.lang.String);
+}
+
 -keep class app.watchit.mobile.WatchitTorrentService {
     public static void setActivity(android.content.Context, boolean, java.lang.String, java.lang.String);
+    private static native void onStopRequested();
 }
 
 -keep class app.watchit.mobile.NetworkMonitor {
@@ -31,4 +46,3 @@
 }
 
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
-

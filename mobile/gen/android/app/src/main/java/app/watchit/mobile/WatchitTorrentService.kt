@@ -29,6 +29,9 @@ class WatchitTorrentService : Service() {
     private const val DEFAULT_SUBTITLE = "Streaming & downloads running"
 
     @JvmStatic
+    private external fun onStopRequested()
+
+    @JvmStatic
     fun setActivity(context: Context, active: Boolean, title: String, subtitle: String) {
       val appContext = context.applicationContext
       if (!active) {
@@ -48,6 +51,10 @@ class WatchitTorrentService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      try {
+        onStopRequested()
+      } catch (_: UnsatisfiedLinkError) {
+      }
       stopSelf()
       return START_NOT_STICKY
     }

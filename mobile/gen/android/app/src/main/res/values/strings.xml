@@ -1,4 +1,10 @@
 <resources>
     <string name="app_name">Watchit</string>
     <string name="main_activity_title">Watchit</string>
+    <string name="shortcut_resume_short">Resume</string>
+    <string name="shortcut_resume_long">Resume watching</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search catalog</string>
+    <string name="shortcut_downloads_short">Downloads</string>
+    <string name="shortcut_downloads_long">Open downloads</string>
 </resources>

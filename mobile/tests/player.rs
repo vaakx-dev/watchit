@@ -2,7 +2,11 @@ use std::collections::HashMap;
 
 use watchit_mobile_lib::network;
 use watchit_mobile_lib::player::{
-    build_load_payload, parse_state, validate_media_url, validate_speed,
+    build_load_payload, parse_state, validate_media_url, validate_resize_mode, validate_speed,
+    validate_subtitle_style,
+};
+use watchit_mobile_lib::system::{
+    StorageInfo, parse_storage_info, validate_brightness, validate_haptic_kind, validate_volume,
 };
 
 #[test]
@@ -17,7 +21,7 @@ fn validates_media_urls_and_rejects_bad_schemes() {
 }
 
 #[test]
-fn validates_speed_bounds() {
+fn validates_speed_and_resize_mode() {
     assert_eq!(validate_speed(1.0).unwrap(), 1.0);
     assert_eq!(validate_speed(0.25).unwrap(), 0.25);
     assert_eq!(validate_speed(4.0).unwrap(), 4.0);
@@ -25,15 +29,68 @@ fn validates_speed_bounds() {
     assert!(validate_speed(-1.0).is_err());
     assert!(validate_speed(5.0).is_err());
     assert!(validate_speed(f32::NAN).is_err());
+
+    assert_eq!(validate_resize_mode("fit").unwrap(), "fit");
+    assert_eq!(validate_resize_mode("zoom").unwrap(), "zoom");
+    assert_eq!(validate_resize_mode("fill").unwrap(), "fill");
+    assert!(validate_resize_mode("stretch").is_err());
 }
 
 #[test]
-fn builds_load_payload_with_clamped_start_and_headers() {
+fn validates_subtitle_style_bounds() {
+    let style = validate_subtitle_style(1.25, 0.75, 0.1).unwrap();
+    assert_eq!(style.font_scale, 1.25);
+    assert_eq!(style.bg_opacity, 0.75);
+    assert_eq!(style.bottom_padding_fraction, 0.1);
+    assert!(validate_subtitle_style(0.1, 0.5, 0.1).is_err());
+    assert!(validate_subtitle_style(3.0, 0.5, 0.1).is_err());
+    assert!(validate_subtitle_style(1.0, -0.1, 0.1).is_err());
+    assert!(validate_subtitle_style(1.0, 1.5, 0.1).is_err());
+    assert!(validate_subtitle_style(1.0, 0.5, 0.5).is_err());
+    assert!(validate_subtitle_style(f32::NAN, 0.5, 0.1).is_err());
+}
+
+#[test]
+fn validates_system_controls_and_storage_info() {
+    assert_eq!(validate_brightness(-1.0).unwrap(), -1.0);
+    assert_eq!(validate_brightness(0.0).unwrap(), 0.0);
+    assert_eq!(validate_brightness(1.0).unwrap(), 1.0);
+    assert!(validate_brightness(1.1).is_err());
+    assert!(validate_brightness(f32::NAN).is_err());
+
+    assert_eq!(validate_volume(0.0).unwrap(), 0.0);
+    assert_eq!(validate_volume(0.6).unwrap(), 0.6);
+    assert_eq!(validate_volume(1.0).unwrap(), 1.0);
+    assert!(validate_volume(-0.1).is_err());
+    assert!(validate_volume(1.2).is_err());
+    assert!(validate_volume(f32::INFINITY).is_err());
+
+    assert_eq!(validate_haptic_kind("light").unwrap(), "light");
+    assert_eq!(validate_haptic_kind("medium").unwrap(), "medium");
+    assert_eq!(validate_haptic_kind("heavy").unwrap(), "heavy");
+    assert_eq!(validate_haptic_kind("long_press").unwrap(), "long_press");
+    assert!(validate_haptic_kind("buzz").is_err());
+
+    let info = parse_storage_info(r#"{"free_bytes":1024,"total_bytes":4096}"#).unwrap();
+    assert_eq!(
+        info,
+        StorageInfo {
+            free_bytes: 1024,
+            total_bytes: 4096,
+        }
+    );
+    assert!(parse_storage_info("{}").is_err());
+}
+
+#[test]
+fn builds_load_payload_with_metadata_and_clamped_start() {
     let mut headers = HashMap::new();
     headers.insert("Authorization".into(), "Bearer token".into());
     let payload = build_load_payload(
         "http://127.0.0.1:8080/video.mkv",
         Some("Blade Runner".into()),
+        Some("S01E01 - Pilot".into()),
+        Some("https://example.com/poster.jpg".into()),
         Some("http://127.0.0.1:8080/subs.vtt".into()),
         Some(-500),
         Some(headers.clone()),
@@ -41,9 +98,24 @@ fn builds_load_payload_with_clamped_start_and_headers() {
     .unwrap();
     assert_eq!(payload.url, "http://127.0.0.1:8080/video.mkv");
     assert_eq!(payload.title, "Blade Runner");
+    assert_eq!(payload.subtitle, "S01E01 - Pilot");
+    assert_eq!(payload.artwork_url, "https://example.com/poster.jpg");
     assert_eq!(payload.subtitle_url, "http://127.0.0.1:8080/subs.vtt");
     assert_eq!(payload.start_position_ms, 0);
     assert_eq!(payload.headers, headers);
+
+    assert!(
+        build_load_payload(
+            "http://127.0.0.1:8080/video.mkv",
+            None,
+            None,
+            Some("javascript:alert(1)".into()),
+            None,
+            None,
+            None,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -57,6 +129,8 @@ fn parses_player_and_network_state_snapshots() {
         "duration_ms": 7200000,
         "buffered_ms": 48000,
         "speed": 1.25,
+        "subtitle_offset_ms": -500,
+        "resize_mode": "zoom",
         "error": null,
         "audio_tracks": [
             {"id":"g0:t0","label":"English","language":"en","codec":"audio/eac3","channels":6,"selected":true}
@@ -68,6 +142,8 @@ fn parses_player_and_network_state_snapshots() {
     let state = parse_state(player_json).unwrap();
     assert!(state.active && state.playing);
     assert_eq!(state.position_ms, 12000);
+    assert_eq!(state.subtitle_offset_ms, -500);
+    assert_eq!(state.resize_mode, "zoom");
     assert_eq!(state.audio_tracks.len(), 1);
     assert_eq!(state.audio_tracks[0].channels, Some(6));
     assert_eq!(state.subtitle_tracks.len(), 1);

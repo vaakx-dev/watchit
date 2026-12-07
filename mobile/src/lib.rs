@@ -3,6 +3,7 @@ pub mod background;
 pub mod embedded;
 pub mod network;
 pub mod player;
+pub mod system;
 pub mod updater;
 
 use tauri::window::Color;
@@ -33,11 +34,20 @@ pub fn run() {
             player::native_player_pause,
             player::native_player_seek,
             player::native_player_set_speed,
+            player::native_player_set_resize_mode,
+            player::native_player_set_subtitle_style,
             player::native_player_set_subtitle,
             player::native_player_set_audio,
             player::native_player_stop,
             player::native_player_enter_pip,
             player::native_player_state,
+            system::native_set_orientation_lock,
+            system::native_set_brightness,
+            system::native_get_brightness,
+            system::native_set_volume,
+            system::native_get_volume,
+            system::native_storage_info,
+            system::native_haptic,
             background::set_background_activity,
         ])
         .setup(setup)

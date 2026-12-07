@@ -1,13 +1,18 @@
 package app.watchit.mobile
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -31,6 +36,10 @@ import java.util.Locale
 
 @OptIn(UnstableApi::class)
 object NativePlayerController {
+  const val ACTION_PIP_SEEK_BACK = "app.watchit.mobile.pip.SEEK_BACK"
+  const val ACTION_PIP_TOGGLE_PLAY = "app.watchit.mobile.pip.TOGGLE_PLAY"
+  const val ACTION_PIP_SEEK_FORWARD = "app.watchit.mobile.pip.SEEK_FORWARD"
+
   private const val TICK_MS = 250L
   private const val MIN_PIP_RATIO = 0.42f
   private const val MAX_PIP_RATIO = 2.38f
@@ -45,6 +54,12 @@ object NativePlayerController {
   private var videoHeight = 9
   private var currentUrl = ""
   private var currentTitle = ""
+  private var currentSubtitle = ""
+  private var currentArtworkUrl = ""
+  private var currentSubtitleUrl = ""
+  private var resizeMode = "fit"
+
+  @Volatile
   private var subtitleOffsetMs = 0L
 
   @Volatile
@@ -63,10 +78,14 @@ object NativePlayerController {
 
   private val listener = object : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
+      updateKeepScreenOn()
+      updatePipParams()
       publishState()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+      updateKeepScreenOn()
+      updatePipParams()
       publishState()
     }
 
@@ -82,11 +101,13 @@ object NativePlayerController {
       if (videoSize.width > 0 && videoSize.height > 0) {
         videoWidth = videoSize.width
         videoHeight = videoSize.height
+        updatePipParams()
       }
     }
 
     override fun onPlayerError(error: PlaybackException) {
       lastError = error.localizedMessage ?: error.errorCodeName
+      updateKeepScreenOn()
       publishState()
     }
   }
@@ -98,19 +119,24 @@ object NativePlayerController {
       val payload = JSONObject(payloadJson)
       val url = payload.getString("url")
       val title = payload.optString("title", "")
+      val subtitle = payload.optString("subtitle", "")
+      val artworkUrl = payload.optString("artwork_url", "")
       val subtitleUrl = payload.optString("subtitle_url", "")
       val startPositionMs = payload.optLong("start_position_ms", 0L).coerceAtLeast(0L)
       val headers = parseHeaders(payload.optJSONObject("headers"))
 
       currentUrl = url
       currentTitle = title
+      currentSubtitle = subtitle
+      currentArtworkUrl = artworkUrl
+      currentSubtitleUrl = subtitleUrl
       subtitleOffsetMs = 0L
       lastError = null
       active = true
 
       recreatePlayer(appContext, headers)
       val exo = player ?: return@post
-      val mediaItem = buildMediaItem(url, title, subtitleUrl)
+      val mediaItem = buildMediaItem(url, title, subtitle, artworkUrl, subtitleUrl)
       exo.setMediaItem(mediaItem, startPositionMs)
       exo.prepare()
       exo.playWhenReady = true
@@ -118,9 +144,12 @@ object NativePlayerController {
       MainActivity.current?.let { activity ->
         val view = activity.ensurePlayerView()
         view.player = exo
+        activity.setResizeMode(resizeMode)
         activity.setVideoLayerActive(true)
       }
 
+      updateKeepScreenOn()
+      updatePipParams()
       startTicking()
       publishState()
     }
@@ -130,6 +159,8 @@ object NativePlayerController {
   fun play() {
     mainHandler.post {
       player?.play()
+      updateKeepScreenOn()
+      updatePipParams()
       publishState()
     }
   }
@@ -138,6 +169,8 @@ object NativePlayerController {
   fun pause() {
     mainHandler.post {
       player?.pause()
+      updateKeepScreenOn()
+      updatePipParams()
       publishState()
     }
   }
@@ -160,15 +193,37 @@ object NativePlayerController {
   }
 
   @JvmStatic
+  fun setResizeMode(mode: String) {
+    mainHandler.post {
+      resizeMode = when (mode) {
+        "zoom", "fill" -> mode
+        else -> "fit"
+      }
+      MainActivity.current?.setResizeMode(resizeMode)
+      publishState()
+    }
+  }
+
+  @JvmStatic
+  fun setSubtitleStyle(fontScale: Float, bgOpacity: Float, bottomPaddingFraction: Float) {
+    mainHandler.post {
+      MainActivity.current?.setSubtitleStyle(fontScale, bgOpacity, bottomPaddingFraction)
+    }
+  }
+
+  @JvmStatic
   fun setSubtitle(trackId: String, externalUrl: String, offsetMs: Long) {
     mainHandler.post {
+      val offsetChanged = subtitleOffsetMs != offsetMs
       subtitleOffsetMs = offsetMs
       val exo = player ?: return@post
       if (externalUrl.isNotBlank()) {
+        currentSubtitleUrl = externalUrl
         reloadWithExternalSubtitle(exo, externalUrl)
         return@post
       }
-      if (trackId.isBlank() || trackId == "off") {
+      if (trackId == "off") {
+        currentSubtitleUrl = ""
         val params = exo.trackSelectionParameters
           .buildUpon()
           .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -177,7 +232,12 @@ object NativePlayerController {
         publishState()
         return@post
       }
-      selectTrack(exo, C.TRACK_TYPE_TEXT, trackId)
+      if (trackId.isNotBlank()) {
+        selectTrack(exo, C.TRACK_TYPE_TEXT, trackId)
+      }
+      if (offsetChanged) {
+        applySubtitleOffset(exo)
+      }
       publishState()
     }
   }
@@ -196,10 +256,12 @@ object NativePlayerController {
     mainHandler.post {
       active = false
       lastError = null
+      currentSubtitleUrl = ""
       stopTicking()
       player?.stop()
       player?.clearMediaItems()
       MainActivity.current?.setVideoLayerActive(false)
+      updatePipParams()
       publishState()
     }
   }
@@ -209,11 +271,7 @@ object NativePlayerController {
     mainHandler.post {
       val activity = MainActivity.current ?: return@post
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@post
-      val ratio = clampedAspectRatio(videoWidth, videoHeight)
-      val params = PictureInPictureParams.Builder()
-        .setAspectRatio(ratio)
-        .build()
-      activity.enterPictureInPictureMode(params)
+      activity.enterPictureInPictureMode(buildPipParams(activity))
     }
   }
 
@@ -222,10 +280,35 @@ object NativePlayerController {
 
   fun isPlaying(): Boolean = active && (player?.isPlaying == true)
 
+  fun togglePlayPause() {
+    mainHandler.post {
+      val exo = player ?: return@post
+      if (exo.isPlaying) {
+        exo.pause()
+      } else {
+        exo.play()
+      }
+      updateKeepScreenOn()
+      updatePipParams()
+      publishState()
+    }
+  }
+
+  fun seekRelative(deltaMs: Long) {
+    mainHandler.post {
+      val exo = player ?: return@post
+      val duration = if (exo.duration == C.TIME_UNSET) Long.MAX_VALUE else exo.duration
+      val target = (exo.currentPosition + deltaMs).coerceIn(0L, duration)
+      exo.seekTo(target)
+      publishState()
+    }
+  }
+
   fun onActivityPause() {
     mainHandler.post {
       if (active) {
         player?.pause()
+        updateKeepScreenOn()
         publishState()
       }
     }
@@ -240,6 +323,72 @@ object NativePlayerController {
     }
   }
 
+  private fun applySubtitleOffset(exo: ExoPlayer) {
+    if (currentSubtitleUrl.isNotBlank()) {
+      reloadWithExternalSubtitle(exo, currentSubtitleUrl)
+      return
+    }
+    exo.seekTo(exo.currentPosition.coerceAtLeast(0L))
+  }
+
+  private fun updateKeepScreenOn() {
+    val exo = player
+    val keepOn = active && exo != null && (exo.isPlaying || exo.playbackState == Player.STATE_BUFFERING)
+    MainActivity.current?.setKeepScreenOn(keepOn)
+  }
+
+  private fun updatePipParams() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val activity = MainActivity.current ?: return
+    try {
+      activity.setPictureInPictureParams(buildPipParams(activity))
+    } catch (_: IllegalStateException) {
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.O)
+  private fun buildPipParams(activity: MainActivity): PictureInPictureParams {
+    val ratio = clampedAspectRatio(videoWidth, videoHeight)
+    val builder = PictureInPictureParams.Builder()
+      .setAspectRatio(ratio)
+      .setActions(buildPipActions(activity))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      builder.setAutoEnterEnabled(isPlaying())
+      builder.setSeamlessResizeEnabled(true)
+    }
+    return builder.build()
+  }
+
+  @RequiresApi(Build.VERSION_CODES.O)
+  private fun buildPipActions(context: Context): List<RemoteAction> {
+    val playing = isPlaying()
+    val playIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+    val playTitle = if (playing) "Pause" else "Play"
+    return listOf(
+      pipAction(context, 101, ACTION_PIP_SEEK_BACK, android.R.drawable.ic_media_rew, "Back 10s"),
+      pipAction(context, 102, ACTION_PIP_TOGGLE_PLAY, playIcon, playTitle),
+      pipAction(context, 103, ACTION_PIP_SEEK_FORWARD, android.R.drawable.ic_media_ff, "Forward 10s")
+    )
+  }
+
+  @RequiresApi(Build.VERSION_CODES.O)
+  private fun pipAction(
+    context: Context,
+    requestCode: Int,
+    action: String,
+    iconRes: Int,
+    label: String,
+  ): RemoteAction {
+    val intent = Intent(action).setPackage(context.packageName)
+    val pending = PendingIntent.getBroadcast(
+      context,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    return RemoteAction(Icon.createWithResource(context, iconRes), label, label, pending)
+  }
+
   private fun recreatePlayer(context: Context, headers: Map<String, String>) {
     releasePlayerInternal()
     val httpFactory = DefaultHttpDataSource.Factory()
@@ -249,12 +398,15 @@ object NativePlayerController {
     }
     val renderersFactory = DefaultRenderersFactory(context)
       .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+    val subtitleFactory = OffsetSubtitleParserFactory { subtitleOffsetMs }
+    val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
+      .setSubtitleParserFactory(subtitleFactory)
     val audioAttributes = AudioAttributes.Builder()
       .setUsage(C.USAGE_MEDIA)
       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
       .build()
     val exo = ExoPlayer.Builder(context, renderersFactory)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+      .setMediaSourceFactory(mediaSourceFactory)
       .setAudioAttributes(audioAttributes, true)
       .setHandleAudioBecomingNoisy(true)
       .build()
@@ -276,7 +428,13 @@ object NativePlayerController {
     val position = exo.currentPosition.coerceAtLeast(0L)
     val shouldPlay = exo.playWhenReady
     val speed = exo.playbackParameters.speed
-    val mediaItem = buildMediaItem(currentUrl, currentTitle, subtitleUrl)
+    val mediaItem = buildMediaItem(
+      currentUrl,
+      currentTitle,
+      currentSubtitle,
+      currentArtworkUrl,
+      subtitleUrl
+    )
     exo.trackSelectionParameters = exo.trackSelectionParameters
       .buildUpon()
       .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -288,16 +446,30 @@ object NativePlayerController {
     publishState()
   }
 
-  private fun buildMediaItem(url: String, title: String, subtitleUrl: String): MediaItem {
+  private fun buildMediaItem(
+    url: String,
+    title: String,
+    subtitle: String,
+    artworkUrl: String,
+    subtitleUrl: String,
+  ): MediaItem {
+    val metaBuilder = MediaMetadata.Builder().setTitle(title)
+    if (subtitle.isNotBlank()) {
+      metaBuilder.setSubtitle(subtitle)
+      metaBuilder.setArtist(subtitle)
+    }
+    if (artworkUrl.isNotBlank()) {
+      metaBuilder.setArtworkUri(Uri.parse(artworkUrl))
+    }
     val builder = MediaItem.Builder()
       .setUri(Uri.parse(url))
-      .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+      .setMediaMetadata(metaBuilder.build())
     if (subtitleUrl.isNotBlank()) {
-      val subtitle = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
+      val sub = MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
         .setMimeType(subtitleMimeType(subtitleUrl))
         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
         .build()
-      builder.setSubtitleConfigurations(listOf(subtitle))
+      builder.setSubtitleConfigurations(listOf(sub))
     }
     return builder.build()
   }
@@ -380,6 +552,7 @@ object NativePlayerController {
     root.put("buffered_ms", exo.bufferedPosition.coerceAtLeast(0L))
     root.put("speed", exo.playbackParameters.speed.toDouble())
     root.put("subtitle_offset_ms", subtitleOffsetMs)
+    root.put("resize_mode", resizeMode)
     root.put("error", lastError ?: JSONObject.NULL)
     root.put("audio_tracks", collectTracks(exo.currentTracks, C.TRACK_TYPE_AUDIO))
     root.put("subtitle_tracks", collectTracks(exo.currentTracks, C.TRACK_TYPE_TEXT))
@@ -440,6 +613,8 @@ object NativePlayerController {
     root.put("duration_ms", 0L)
     root.put("buffered_ms", 0L)
     root.put("speed", 1.0)
+    root.put("subtitle_offset_ms", 0L)
+    root.put("resize_mode", resizeMode)
     root.put("error", lastError ?: JSONObject.NULL)
     root.put("audio_tracks", JSONArray())
     root.put("subtitle_tracks", JSONArray())
