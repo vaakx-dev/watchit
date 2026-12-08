@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Layers, ListVideo } from 'lucide-react';
 import { read } from '../catalog/client';
 import type { TitleResult } from '../catalog/types';
 import { use_season_navigation } from '../catalog/use_season_navigation';
@@ -12,15 +13,23 @@ import { PartyPanel } from './party/party_panel';
 import { use_party } from './party/use_party';
 import { EmbedStage } from './player/embed_stage';
 import { MediaStage } from './player/media_stage';
+import { PlayerButton } from './player/player_button';
 import { EmbedBar } from './player/top_bar';
 import { use_fullscreen } from './player/use_fullscreen';
 import { resume_at } from './progress/resume';
-import { source_key } from './sources/types';
 import { use_sources } from './sources/use_sources';
 import './playback.css';
 import './player/player.css';
 
-export function WatchPage({ result, library, profile_name, initial_pc_id }: { result: TitleResult; library: Library; profile_name: string; initial_pc_id?: string }) {
+type LoadError = { message: string; retry: () => void };
+
+export function WatchPage({ result, library, profile_name, initial_pc_id, load_error }: {
+  result: TitleResult;
+  library: Library;
+  profile_name: string;
+  initial_pc_id?: string;
+  load_error?: LoadError | null;
+}) {
   const { title } = result;
   const root = useRef<HTMLDivElement>(null);
   const position = useRef(resume_at(result.resume));
@@ -51,14 +60,42 @@ export function WatchPage({ result, library, profile_name, initial_pc_id }: { re
     return () => controller.abort();
   }, [next_id]);
 
+  function fallback_actions() {
+    return <div className="player-pill top-utility-pill">
+      <PlayerButton label="Sources" pressed={panel === 'sources'} on_click={() => set_panel(panel === 'sources' ? null : 'sources')}><Layers /></PlayerButton>
+      {has_episodes && <PlayerButton label="Episodes" pressed={panel === 'episodes'} on_click={() => set_panel(panel === 'episodes' ? null : 'episodes')}><ListVideo /></PlayerButton>}
+    </div>;
+  }
+
   function stage() {
+    if (load_error) {
+      return <div className="stage embed-stage">
+        <EmbedBar title={title}>{fallback_actions()}</EmbedBar>
+        <div className="stage-status" role="alert">
+          <p>{load_error.message}</p>
+          <div className="stage-status-actions">
+            <button type="button" className="button primary small" onClick={load_error.retry}>Retry</button>
+            <button type="button" className="button secondary small" onClick={() => set_panel('sources')}>Sources</button>
+            {has_episodes && <button type="button" className="button secondary small" onClick={() => set_panel('episodes')}>Episodes</button>}
+          </div>
+        </div>
+      </div>;
+    }
     if (selected?.kind === 'embed') return <EmbedStage title={title} provider={selected.provider} library={library} panel={panel} has_episodes={has_episodes} on_panel={set_panel} />;
-    if (selected) return <MediaStage key={`${title.id}:${source_key(selected)}`} title={title} source={selected} start={position.current} position={position}
+    if (selected) return <MediaStage title={title} source={selected} start={position.current} position={position}
       next={seasons.navigation?.next ?? null} library={library} panel={panel} party={party} has_episodes={has_episodes} fullscreen={fullscreen}
       switched_from={sources.switched_from} on_stall={sources.automatic_pick ? () => sources.skip_stalled(selected) : null} on_panel={set_panel} />;
     return <div className="stage embed-stage">
-      <EmbedBar title={title} />
-      <p className="player-unavailable" role="status">{sources.searching ? 'Looking for sources…' : 'No playback sources are available for this title.'}</p>
+      <EmbedBar title={title}>{fallback_actions()}</EmbedBar>
+      <div className="stage-status" role={sources.searching ? 'status' : 'alert'}>
+        {sources.searching && <span className="spinner" aria-hidden="true" />}
+        <p>{sources.searching ? 'Looking for sources…' : 'No playback sources are available for this title.'}</p>
+        <div className="stage-status-actions">
+          {!sources.searching && <button type="button" className="button primary small" onClick={sources.retry}>Retry</button>}
+          <button type="button" className="button secondary small" onClick={() => set_panel('sources')}>Choose source</button>
+          {has_episodes && <button type="button" className="button secondary small" onClick={() => set_panel('episodes')}>Episodes</button>}
+        </div>
+      </div>
     </div>;
   }
 

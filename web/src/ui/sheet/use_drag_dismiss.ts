@@ -3,7 +3,7 @@ import { useRef, type PointerEvent } from 'react';
 const DISMISS_DISTANCE = 64;
 
 function panel(event: PointerEvent<HTMLElement>) {
-  return event.currentTarget.closest<HTMLElement>('[popover], .ctx-panel[data-mode="sheet"]');
+  return event.currentTarget.closest<HTMLElement>('[popover], .ctx-panel[data-mode="sheet"], .settings-menu[data-layout="sheet"]');
 }
 
 function is_sheet(element: HTMLElement | null): boolean {

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ChevronLeft, Lock, PictureInPicture2, Pin, RotateCw, Users } from 'lucide-react';
+import { ChevronLeft, Layers, Lock, PictureInPicture2, Pin, RotateCw, Users } from 'lucide-react';
 import { episode_code } from '../../catalog/episodes';
 import type { Title } from '../../catalog/types';
 import { framed } from '../../title_bar/frame';
@@ -10,11 +10,13 @@ import type { PipState } from './use_pip';
 
 interface TopUtilityProps {
   controls: readonly TopControl[];
+  sources_open: boolean;
   party_open: boolean;
   party_active: boolean;
   always_on_top: boolean;
   orientation_locked: boolean;
   pip: PipState;
+  on_toggle_sources: () => void;
   on_toggle_party: () => void;
   on_toggle_always_on_top: () => void;
   on_toggle_orientation_lock: () => void;
@@ -30,6 +32,8 @@ export function TopUtilityPill(props: TopUtilityProps) {
   return <div className="player-pill top-utility-pill">
     {props.controls.map(control => {
       switch (control) {
+        case 'sources':
+          return <PlayerButton key={control} label="Sources" pressed={props.sources_open} on_click={props.on_toggle_sources}><Layers /></PlayerButton>;
         case 'party':
           return <PlayerButton key={control} label="Watch Party" pressed={props.party_open || props.party_active} on_click={props.on_toggle_party}><Users /></PlayerButton>;
         case 'pin':

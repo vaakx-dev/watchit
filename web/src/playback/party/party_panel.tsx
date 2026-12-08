@@ -1,5 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Copy, LogOut, Radio, UserPlus, Users } from 'lucide-react';
+import { native_copy_sensitive_text } from '../../platform/android_player';
+import { copy_sensitive_text } from '../../platform/desktop_bridge';
+import { IS_ANDROID_TAURI } from '../../platform/platform';
 import { Switch } from '../../settings/controls/switch';
 import type { PartyController } from './use_party';
 import './party.css';
@@ -16,7 +19,9 @@ function CopyCodeRow({ label, hint, code }: { label: string; hint: string; code:
   const [copied, set_copied] = useState(false);
 
   function copy() {
-    void navigator.clipboard?.writeText(code).then(() => {
+    const write = IS_ANDROID_TAURI ? native_copy_sensitive_text : copy_sensitive_text;
+    void write(code).then(ok => {
+      if (!ok) return;
       set_copied(true);
       window.setTimeout(() => set_copied(false), 1800);
     }).catch(() => undefined);
