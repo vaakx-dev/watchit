@@ -63,11 +63,11 @@ export function StoragePanel() {
       </div>
       <dl className="storage-stats">
         <div>
-          <dt><span className="storage-dot storage-seg-cache" />Stream cache</dt>
+          <dt>Stream cache</dt>
           <dd>{bar.budget_label}</dd>
         </div>
         <div>
-          <dt><span className="storage-dot storage-seg-downloads" />Downloads</dt>
+          <dt>Downloads</dt>
           <dd>{bytes(summary.downloads_bytes)}</dd>
         </div>
         <div>

@@ -1,0 +1,38 @@
+.app-banners {
+  display: grid;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+}
+
+.app-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px var(--gutter);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.app-banner + .app-banner {
+  border-top: 1px solid var(--hairline);
+}
+
+.app-banner-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.app-banner-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.app-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

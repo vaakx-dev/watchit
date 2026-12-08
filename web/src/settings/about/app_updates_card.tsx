@@ -221,7 +221,6 @@ function AppUpdatesCard({ fallback_version }: { fallback_version: string }) {
       label={desktop ? 'Windows app' : 'Android app'}
       hint={desktop ? 'Updates download and install inside Watchit.' : 'Running Watchit standalone on this device.'}>
       <span className="update-version-readout">
-        <span className="update-status-dot" data-channel={state.channel} />
         <span className="version-mono">{version}</span>
         <span aria-hidden="true">·</span>
         <span>{channel_label}</span>

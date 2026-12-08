@@ -322,7 +322,43 @@ function native_storage_info(): Promise<NativeStorageInfo | null> {
 
 function take_pending_deep_link(): Promise<string | null> {
   if (!IS_ANDROID_TAURI) return Promise.resolve(null);
-  return invoke<string | null>('take_pending_deep_link').catch(() => null);
+  return invoke<string | null>('native_take_pending_deep_link')
+    .catch(() => invoke<string | null>('take_pending_deep_link'))
+    .catch(() => null);
+}
+
+function native_take_pending_deep_link(): Promise<string | null> {
+  return take_pending_deep_link();
+}
+
+async function native_copy_sensitive_text(text: string): Promise<boolean> {
+  if (IS_ANDROID_TAURI) {
+    try {
+      await invoke<void>('native_copy_sensitive_text', { text });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function native_set_system_bars_theme(theme: 'dark' | 'light'): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_set_system_bars_theme', { theme }).catch(() => undefined);
+}
+
+function native_set_shake_to_report(enabled: boolean): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_set_shake_to_report', { enabled }).catch(() => undefined);
 }
 
 function listen_deep_link(handler: (url: string) => void): () => void {
@@ -349,6 +385,7 @@ export {
   listen_native_player_state,
   listen_network_changed,
   map_native_state,
+  native_copy_sensitive_text,
   native_get_brightness,
   native_get_volume,
   native_haptic,
@@ -369,8 +406,11 @@ export {
   native_player_stop,
   native_set_brightness,
   native_set_orientation_lock,
+  native_set_shake_to_report,
+  native_set_system_bars_theme,
   native_set_volume,
   native_storage_info,
+  native_take_pending_deep_link,
   set_background_activity,
   take_pending_deep_link,
   type BackgroundActivityOptions,
