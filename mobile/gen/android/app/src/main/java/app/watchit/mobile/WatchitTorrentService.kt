@@ -43,6 +43,9 @@ class WatchitTorrentService : Service() {
         putExtra(EXTRA_TITLE, title.ifBlank { DEFAULT_TITLE })
         putExtra(EXTRA_SUBTITLE, subtitle.ifBlank { DEFAULT_SUBTITLE })
       }
+      MainActivity.current?.runOnUiThread {
+        MainActivity.current?.requestNotificationsIfNeeded()
+      }
       ContextCompat.startForegroundService(appContext, intent)
     }
   }

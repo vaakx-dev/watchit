@@ -92,6 +92,21 @@
   height: 18px;
 }
 
+.permission-granted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t2);
+  font-size: var(--type-meta);
+  font-weight: 500;
+}
+.permission-granted svg {
+  color: var(--watching);
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
 @keyframes update-spin {
   to { transform: rotate(360deg); }
 }

@@ -26,8 +26,12 @@
     public static float getVolume(android.content.Context);
     public static java.lang.String storageInfo(android.content.Context);
     public static void haptic(java.lang.String);
+    public static java.lang.String permissionsJson(android.content.Context);
+    public static void requestPermission(java.lang.String);
+    public static void openAppSettings();
     private static native void onBackPressed();
     private static native void onDeepLink(java.lang.String);
+    private static native void onPermissionsChanged(java.lang.String);
 }
 
 -keep class app.watchit.mobile.WatchitTorrentService {

@@ -1,15 +1,21 @@
 package app.watchit.mobile
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -18,7 +24,9 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -39,6 +47,25 @@ class MainActivity : TauriActivity() {
   private var subtitleBgOpacity = 0.75f
   private var subtitleBottomPadding = 0.08f
   private var pipReceiverRegistered = false
+  private var pendingUpdateApkPath: String? = null
+
+  private val notificationPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission()
+  ) { _ ->
+    SystemBridge.emitPermissionsChanged(this)
+  }
+
+  private val unknownSourcesLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+  ) { _ ->
+    onUnknownSourcesResult()
+  }
+
+  private val settingsReturnLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+  ) { _ ->
+    SystemBridge.emitPermissionsChanged(this)
+  }
 
   private val pipActionReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -51,6 +78,9 @@ class MainActivity : TauriActivity() {
   }
 
   companion object {
+    private const val PREFS_PERMISSIONS = "watchit_permissions"
+    private const val KEY_NOTIFICATIONS_REQUESTED = "notifications_requested"
+
     @Volatile
     var current: MainActivity? = null
       private set
@@ -69,6 +99,12 @@ class MainActivity : TauriActivity() {
     registerBackHandler()
     registerPipReceiver()
     handleIncomingIntent(intent)
+    requestNotificationsIfNeeded()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    SystemBridge.emitPermissionsChanged(this)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -119,10 +155,43 @@ class MainActivity : TauriActivity() {
     playerView = null
     videoLayerActive = false
     orientationLocked = false
+    pendingUpdateApkPath = null
     if (current === this) {
       current = null
     }
     super.onDestroy()
+  }
+
+  fun requestNotificationsIfNeeded() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+    if (granted) return
+    val prefs = getSharedPreferences(PREFS_PERMISSIONS, MODE_PRIVATE)
+    if (prefs.getBoolean(KEY_NOTIFICATIONS_REQUESTED, false)) return
+    prefs.edit().putBoolean(KEY_NOTIFICATIONS_REQUESTED, true).apply()
+    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+  }
+
+  fun requestPermission(name: String) {
+    when (name) {
+      "notifications" -> requestNotificationsPermission()
+      "install_updates" -> requestInstallUpdatesPermission()
+      "battery_optimization" -> requestBatteryOptimizationExemption()
+    }
+  }
+
+  fun requestUnknownSourcesAndInstall(apkPath: String) {
+    pendingUpdateApkPath = apkPath
+    requestInstallUpdatesPermission()
+  }
+
+  fun openAppSettings() {
+    val intent = Intent(
+      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+      Uri.parse("package:$packageName")
+    )
+    launchSettingsIntent(intent)
   }
 
   fun ensurePlayerView(): PlayerView {
@@ -208,6 +277,102 @@ class MainActivity : TauriActivity() {
       return currentLevel.coerceIn(0f, 1f)
     }
     return SystemBridge.readSystemBrightness(this)
+  }
+
+  private fun requestNotificationsPermission() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      SystemBridge.emitPermissionsChanged(this)
+      return
+    }
+    val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+    if (granted) {
+      SystemBridge.emitPermissionsChanged(this)
+      return
+    }
+    val prefs = getSharedPreferences(PREFS_PERMISSIONS, MODE_PRIVATE)
+    val requestedBefore = prefs.getBoolean(KEY_NOTIFICATIONS_REQUESTED, false)
+    val shouldPrompt = !requestedBefore ||
+      ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)
+    if (shouldPrompt) {
+      prefs.edit().putBoolean(KEY_NOTIFICATIONS_REQUESTED, true).apply()
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      return
+    }
+    openNotificationSettings()
+  }
+
+  private fun openNotificationSettings() {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+    }
+    launchSettingsIntent(intent)
+  }
+
+  private fun requestInstallUpdatesPermission() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+      onUnknownSourcesResult()
+      return
+    }
+    val intent = Intent(
+      Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+      Uri.parse("package:$packageName")
+    )
+    try {
+      unknownSourcesLauncher.launch(intent)
+    } catch (_: ActivityNotFoundException) {
+      openAppSettings()
+    }
+  }
+
+  private fun onUnknownSourcesResult() {
+    SystemBridge.emitPermissionsChanged(this)
+    val pendingPath = pendingUpdateApkPath
+    if (pendingPath == null) return
+    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+    if (allowed) {
+      pendingUpdateApkPath = null
+      UpdateInstaller.launchApkInstaller(applicationContext, pendingPath)
+    }
+  }
+
+  private fun requestBatteryOptimizationExemption() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      SystemBridge.emitPermissionsChanged(this)
+      return
+    }
+    val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    if (power != null && power.isIgnoringBatteryOptimizations(packageName)) {
+      SystemBridge.emitPermissionsChanged(this)
+      return
+    }
+    val direct = Intent(
+      Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+      Uri.parse("package:$packageName")
+    )
+    try {
+      settingsReturnLauncher.launch(direct)
+    } catch (_: ActivityNotFoundException) {
+      launchSettingsIntent(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+  }
+
+  private fun launchSettingsIntent(intent: Intent) {
+    try {
+      settingsReturnLauncher.launch(intent)
+    } catch (_: ActivityNotFoundException) {
+      val fallback = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:$packageName")
+      )
+      try {
+        settingsReturnLauncher.launch(fallback)
+      } catch (_: ActivityNotFoundException) {
+      }
+    }
   }
 
   private fun registerBackHandler() {

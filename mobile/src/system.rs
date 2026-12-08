@@ -9,10 +9,26 @@ const BACK_EVENT: &str = "watchit-back";
 #[cfg(target_os = "android")]
 const DEEP_LINK_EVENT: &str = "deep-link";
 
+#[cfg(target_os = "android")]
+const PERMISSIONS_EVENT: &str = "permissions-changed";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StorageInfo {
     pub free_bytes: u64,
     pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PermissionStatus {
+    pub granted: bool,
+    pub can_request: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AndroidPermissions {
+    pub notifications: PermissionStatus,
+    pub install_updates: PermissionStatus,
+    pub battery_optimization: PermissionStatus,
 }
 
 pub fn validate_brightness(level: f32) -> Result<f32, String> {
@@ -39,8 +55,21 @@ pub fn validate_haptic_kind(kind: &str) -> Result<&'static str, String> {
     }
 }
 
+pub fn validate_permission_name(name: &str) -> Result<&'static str, String> {
+    match name.trim() {
+        "notifications" => Ok("notifications"),
+        "install_updates" => Ok("install_updates"),
+        "battery_optimization" => Ok("battery_optimization"),
+        other => Err(format!("Unsupported permission name: {other}")),
+    }
+}
+
 pub fn parse_storage_info(raw: &str) -> Result<StorageInfo, String> {
     serde_json::from_str(raw).map_err(|err| format!("Invalid storage info JSON: {err}"))
+}
+
+pub fn parse_permissions(raw: &str) -> Result<AndroidPermissions, String> {
+    serde_json::from_str(raw).map_err(|err| format!("Invalid permissions JSON: {err}"))
 }
 
 #[cfg(target_os = "android")]
@@ -49,7 +78,8 @@ mod platform {
     use tauri::Emitter;
 
     use super::{
-        BACK_EVENT, BRIDGE_CLASS, DEEP_LINK_EVENT, StorageInfo, parse_storage_info,
+        AndroidPermissions, BACK_EVENT, BRIDGE_CLASS, DEEP_LINK_EVENT, PERMISSIONS_EVENT,
+        StorageInfo, parse_permissions, parse_storage_info,
     };
     use crate::android::{app_handle, load_class, with_env};
 
@@ -159,6 +189,50 @@ mod platform {
         })
     }
 
+    pub fn get_permissions() -> Result<AndroidPermissions, String> {
+        let raw = with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let obj = env
+                .call_static_method(
+                    class,
+                    "permissionsJson",
+                    "(Landroid/content/Context;)Ljava/lang/String;",
+                    &[JValue::Object(context)],
+                )
+                .map_err(|err| err.to_string())?
+                .l()
+                .map_err(|err| err.to_string())?;
+            let jstr = JString::from(obj);
+            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
+            Ok(String::from(value))
+        })?;
+        parse_permissions(&raw)
+    }
+
+    pub fn request_permission(name: &str) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let arg = env.new_string(name).map_err(|err| err.to_string())?;
+            env.call_static_method(
+                class,
+                "requestPermission",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&arg)],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn open_app_settings() -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            env.call_static_method(class, "openAppSettings", "()V", &[])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_app_watchit_mobile_SystemBridge_onBackPressed(
         _env: jni::JNIEnv,
@@ -186,11 +260,29 @@ mod platform {
             let _ = app.emit(DEEP_LINK_EVENT, value);
         }
     }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_watchit_mobile_SystemBridge_onPermissionsChanged(
+        mut env: jni::JNIEnv,
+        _class: jni::objects::JClass,
+        state_json: JString,
+    ) {
+        let Ok(raw) = env.get_string(&state_json) else {
+            return;
+        };
+        let raw_str = String::from(raw);
+        let Ok(parsed) = parse_permissions(&raw_str) else {
+            return;
+        };
+        if let Some(app) = app_handle() {
+            let _ = app.emit(PERMISSIONS_EVENT, parsed);
+        }
+    }
 }
 
 #[cfg(not(target_os = "android"))]
 mod platform {
-    use super::StorageInfo;
+    use super::{AndroidPermissions, PermissionStatus, StorageInfo};
 
     pub fn set_orientation_lock(_locked: bool) -> Result<(), String> {
         Ok(())
@@ -220,6 +312,26 @@ mod platform {
     }
 
     pub fn haptic(_kind: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn get_permissions() -> Result<AndroidPermissions, String> {
+        let granted = PermissionStatus {
+            granted: true,
+            can_request: false,
+        };
+        Ok(AndroidPermissions {
+            notifications: granted,
+            install_updates: granted,
+            battery_optimization: granted,
+        })
+    }
+
+    pub fn request_permission(_name: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn open_app_settings() -> Result<(), String> {
         Ok(())
     }
 }
@@ -260,4 +372,20 @@ pub fn native_storage_info() -> Result<StorageInfo, String> {
 pub fn native_haptic(kind: String) -> Result<(), String> {
     let valid = validate_haptic_kind(&kind)?;
     platform::haptic(valid)
+}
+
+#[tauri::command]
+pub fn native_get_permissions() -> Result<AndroidPermissions, String> {
+    platform::get_permissions()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_request_permission(name: String) -> Result<(), String> {
+    let valid = validate_permission_name(&name)?;
+    platform::request_permission(valid)
+}
+
+#[tauri::command]
+pub fn native_open_app_settings() -> Result<(), String> {
+    platform::open_app_settings()
 }

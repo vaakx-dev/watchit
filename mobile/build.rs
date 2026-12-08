@@ -21,6 +21,9 @@ fn main() {
         "native_get_volume",
         "native_storage_info",
         "native_haptic",
+        "native_get_permissions",
+        "native_request_permission",
+        "native_open_app_settings",
         "set_background_activity",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))

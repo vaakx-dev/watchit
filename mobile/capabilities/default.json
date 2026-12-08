@@ -27,6 +27,9 @@
     "allow-native-get-volume",
     "allow-native-storage-info",
     "allow-native-haptic",
+    "allow-native-get-permissions",
+    "allow-native-request-permission",
+    "allow-native-open-app-settings",
     "allow-set-background-activity"
   ]
 }

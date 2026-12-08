@@ -1,12 +1,16 @@
 package app.watchit.mobile
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.StatFs
 import android.view.HapticFeedbackConstants
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 
 object SystemBridge {
@@ -17,6 +21,9 @@ object SystemBridge {
 
   @JvmStatic
   private external fun onDeepLink(url: String)
+
+  @JvmStatic
+  private external fun onPermissionsChanged(stateJson: String)
 
   @JvmStatic
   fun setOrientationLock(locked: Boolean) {
@@ -89,6 +96,48 @@ object SystemBridge {
     }
   }
 
+  @JvmStatic
+  fun permissionsJson(context: Context): String {
+    val appContext = context.applicationContext
+    val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    } else {
+      true
+    }
+    val installGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      appContext.packageManager.canRequestPackageInstalls()
+    } else {
+      true
+    }
+    val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val batteryGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && power != null) {
+      power.isIgnoringBatteryOptimizations(appContext.packageName)
+    } else {
+      true
+    }
+
+    val root = JSONObject()
+    root.put("notifications", permissionObject(notificationsGranted, Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted))
+    root.put("install_updates", permissionObject(installGranted, Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !installGranted))
+    root.put("battery_optimization", permissionObject(batteryGranted, Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !batteryGranted))
+    return root.toString()
+  }
+
+  @JvmStatic
+  fun requestPermission(name: String) {
+    mainHandler.post {
+      MainActivity.current?.requestPermission(name)
+    }
+  }
+
+  @JvmStatic
+  fun openAppSettings() {
+    mainHandler.post {
+      MainActivity.current?.openAppSettings()
+    }
+  }
+
   fun emitBack() {
     try {
       onBackPressed()
@@ -104,6 +153,14 @@ object SystemBridge {
     }
   }
 
+  fun emitPermissionsChanged(context: Context) {
+    val payload = permissionsJson(context)
+    try {
+      onPermissionsChanged(payload)
+    } catch (_: UnsatisfiedLinkError) {
+    }
+  }
+
   fun readSystemBrightness(context: Context): Float {
     val raw = android.provider.Settings.System.getInt(
       context.contentResolver,
@@ -111,5 +168,12 @@ object SystemBridge {
       128
     )
     return (raw / 255f).coerceIn(0f, 1f)
+  }
+
+  private fun permissionObject(granted: Boolean, canRequest: Boolean): JSONObject {
+    val obj = JSONObject()
+    obj.put("granted", granted)
+    obj.put("can_request", canRequest)
+    return obj
   }
 }

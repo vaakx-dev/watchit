@@ -48,6 +48,9 @@ pub fn run() {
             system::native_get_volume,
             system::native_storage_info,
             system::native_haptic,
+            system::native_get_permissions,
+            system::native_request_permission,
+            system::native_open_app_settings,
             background::set_background_activity,
         ])
         .setup(setup)

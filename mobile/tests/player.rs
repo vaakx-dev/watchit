@@ -6,7 +6,8 @@ use watchit_mobile_lib::player::{
     validate_subtitle_style,
 };
 use watchit_mobile_lib::system::{
-    StorageInfo, parse_storage_info, validate_brightness, validate_haptic_kind, validate_volume,
+    AndroidPermissions, PermissionStatus, StorageInfo, parse_permissions, parse_storage_info,
+    validate_brightness, validate_haptic_kind, validate_permission_name, validate_volume,
 };
 
 #[test]
@@ -70,6 +71,37 @@ fn validates_system_controls_and_storage_info() {
     assert_eq!(validate_haptic_kind("heavy").unwrap(), "heavy");
     assert_eq!(validate_haptic_kind("long_press").unwrap(), "long_press");
     assert!(validate_haptic_kind("buzz").is_err());
+
+    assert_eq!(validate_permission_name("notifications").unwrap(), "notifications");
+    assert_eq!(validate_permission_name("install_updates").unwrap(), "install_updates");
+    assert_eq!(
+        validate_permission_name("battery_optimization").unwrap(),
+        "battery_optimization"
+    );
+    assert!(validate_permission_name("camera").is_err());
+
+    let perms = parse_permissions(
+        r#"{"notifications":{"granted":false,"can_request":true},"install_updates":{"granted":true,"can_request":false},"battery_optimization":{"granted":false,"can_request":true}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        perms,
+        AndroidPermissions {
+            notifications: PermissionStatus {
+                granted: false,
+                can_request: true,
+            },
+            install_updates: PermissionStatus {
+                granted: true,
+                can_request: false,
+            },
+            battery_optimization: PermissionStatus {
+                granted: false,
+                can_request: true,
+            },
+        }
+    );
+    assert!(parse_permissions("{}").is_err());
 
     let info = parse_storage_info(r#"{"free_bytes":1024,"total_bytes":4096}"#).unwrap();
     assert_eq!(
