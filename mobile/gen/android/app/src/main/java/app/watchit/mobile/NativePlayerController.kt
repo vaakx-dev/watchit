@@ -105,6 +105,9 @@ object NativePlayerController {
         lastErrorWasNetwork = false
         retriedAfterNetworkError = false
       }
+      if (active) {
+        appContextRef?.let { WatchitPlaybackService.start(it, currentTitle, currentSubtitle, isPlaying) }
+      }
       updateKeepScreenOn()
       updatePipParams()
       syncTicking()
@@ -349,6 +352,8 @@ object NativePlayerController {
 
   @JvmStatic
   fun stateJson(): String = cachedSnapshot
+
+  fun currentMediaSession(): MediaSession? = mediaSession
 
   fun isPlaying(): Boolean = active && (player?.isPlaying == true)
 

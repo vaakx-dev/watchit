@@ -43,7 +43,14 @@
     "allow-native-request-permission",
     "allow-native-open-app-settings",
     "allow-take-pending-deep-link",
+    "allow-native-take-pending-deep-link",
     "allow-native-is-tv",
+    "allow-native-copy-sensitive-text",
+    "allow-native-set-system-bars-theme",
+    "allow-native-set-shake-to-report",
+    "allow-native-get-shake-to-report",
+    "allow-native-trigger-report-problem",
+    "allow-native-get-diagnostics",
     "allow-set-background-activity"
   ]
 }

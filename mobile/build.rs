@@ -31,7 +31,14 @@ fn main() {
         "native_request_permission",
         "native_open_app_settings",
         "take_pending_deep_link",
+        "native_take_pending_deep_link",
         "native_is_tv",
+        "native_copy_sensitive_text",
+        "native_set_system_bars_theme",
+        "native_set_shake_to_report",
+        "native_get_shake_to_report",
+        "native_trigger_report_problem",
+        "native_get_diagnostics",
         "set_background_activity",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))

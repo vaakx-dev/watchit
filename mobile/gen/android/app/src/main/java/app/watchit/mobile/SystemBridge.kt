@@ -2,6 +2,9 @@ package app.watchit.mobile
 
 import android.Manifest
 import android.app.UiModeManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -9,6 +12,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.StatFs
 import android.view.HapticFeedbackConstants
@@ -16,7 +20,13 @@ import androidx.core.content.ContextCompat
 import org.json.JSONObject
 
 object SystemBridge {
+  private const val PREFS_APP = "watchit_system"
+  private const val KEY_SHAKE_TO_REPORT = "shake_to_report"
+
   private val mainHandler = Handler(Looper.getMainLooper())
+
+  @Volatile
+  private var pendingDeepLink: String? = null
 
   @JvmStatic
   private external fun onDeepLink(url: String)
@@ -137,6 +147,58 @@ object SystemBridge {
   }
 
   @JvmStatic
+  fun setSystemBarsTheme(light: Boolean) {
+    mainHandler.post {
+      MainActivity.current?.setSystemBarsTheme(light)
+    }
+  }
+
+  @JvmStatic
+  fun copySensitiveText(context: Context, text: String) {
+    val clipboard = context.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      ?: return
+    val clip = ClipData.newPlainText("watchit", text)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val extras = PersistableBundle()
+      extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+      clip.description.extras = extras
+    }
+    clipboard.setPrimaryClip(clip)
+  }
+
+  @JvmStatic
+  fun setShakeToReport(context: Context, enabled: Boolean) {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
+    prefs.edit().putBoolean(KEY_SHAKE_TO_REPORT, enabled).apply()
+    mainHandler.post {
+      MainActivity.current?.syncShakeDetector()
+    }
+  }
+
+  @JvmStatic
+  fun getShakeToReport(context: Context): Boolean {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
+    return prefs.getBoolean(KEY_SHAKE_TO_REPORT, true)
+  }
+
+  @JvmStatic
+  fun triggerReportProblem() {
+    mainHandler.post {
+      MainActivity.current?.triggerProblemReport()
+    }
+  }
+
+  @JvmStatic
+  fun diagnosticsText(context: Context): String = DiagnosticsLog.collectSummary(context)
+
+  @JvmStatic
+  fun takePendingDeepLink(): String {
+    val value = pendingDeepLink
+    pendingDeepLink = null
+    return value.orEmpty()
+  }
+
+  @JvmStatic
   fun permissionsJson(context: Context): String {
     val appContext = context.applicationContext
     val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -179,9 +241,12 @@ object SystemBridge {
   }
 
   fun emitDeepLink(url: String) {
-    if (url.isBlank()) return
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return
+    pendingDeepLink = trimmed
     try {
-      onDeepLink(url)
+      onDeepLink(trimmed)
+      pendingDeepLink = null
     } catch (_: UnsatisfiedLinkError) {
     }
   }

@@ -34,6 +34,13 @@
     public static void showStartupError(java.lang.String);
     public static void clearStartupOverlay();
     public static void reapplyWindowInsets();
+    public static void setSystemBarsTheme(boolean);
+    public static void copySensitiveText(android.content.Context, java.lang.String);
+    public static void setShakeToReport(android.content.Context, boolean);
+    public static boolean getShakeToReport(android.content.Context);
+    public static void triggerReportProblem();
+    public static java.lang.String diagnosticsText(android.content.Context);
+    public static java.lang.String takePendingDeepLink();
     public static java.lang.String permissionsJson(android.content.Context);
     public static void requestPermission(java.lang.String);
     public static void openAppSettings();

@@ -1,7 +1,26 @@
 use watchit_mobile_lib::updater::{
-    Channel, GithubRelease, NightlyRecord, ReleaseAsset, UpdateProgress, build_update_info,
-    compute_progress, is_newer_stable, select_apk_asset, validate_download_url,
+    Channel, ManifestAsset, NightlyRecord, ReleaseManifest, UpdateProgress, asset_download_url,
+    build_update_info, compute_progress, is_newer_stable, manifest_url, select_apk_asset,
+    validate_download_url, verify_sha256,
 };
+
+const VALID_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[test]
+fn builds_static_manifest_and_deterministic_asset_urls() {
+    assert_eq!(
+        manifest_url(Channel::Stable),
+        "https://github.com/vaakx-dev/watchit/releases/latest/download/release.json"
+    );
+    assert_eq!(
+        manifest_url(Channel::Nightly),
+        "https://github.com/vaakx-dev/watchit/releases/download/nightly/release.json"
+    );
+    assert_eq!(
+        asset_download_url("v0.5.0", "watchit-android.apk"),
+        "https://github.com/vaakx-dev/watchit/releases/download/v0.5.0/watchit-android.apk"
+    );
+}
 
 #[test]
 fn validates_github_https_download_urls_only() {
@@ -28,6 +47,21 @@ fn validates_github_https_download_urls_only() {
 }
 
 #[test]
+fn verifies_sha256_digests_strictly() {
+    assert!(verify_sha256(VALID_SHA, VALID_SHA).is_ok());
+    assert!(verify_sha256(VALID_SHA, &VALID_SHA.to_uppercase()).is_ok());
+    assert!(
+        verify_sha256(
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            VALID_SHA
+        )
+        .is_err()
+    );
+    assert!(verify_sha256(VALID_SHA, "not-a-sha256").is_err());
+    assert!(verify_sha256(VALID_SHA, "").is_err());
+}
+
+#[test]
 fn compares_stable_semver_versions() {
     assert!(is_newer_stable("0.1.6", "v0.2.0"));
     assert!(is_newer_stable("0.1.6", "0.1.7"));
@@ -39,17 +73,17 @@ fn compares_stable_semver_versions() {
 #[test]
 fn selects_expected_apk_asset_per_channel() {
     let assets = vec![
-        ReleaseAsset {
+        ManifestAsset {
             name: "watchit_0.2.0_x64-setup.exe".into(),
-            browser_download_url: "https://github.com/vaakx-dev/watchit/releases/download/v0.2.0/setup.exe".into(),
+            sha256: VALID_SHA.into(),
         },
-        ReleaseAsset {
+        ManifestAsset {
             name: "watchit-android-nightly.apk".into(),
-            browser_download_url: "https://github.com/vaakx-dev/watchit/releases/download/nightly/watchit-android-nightly.apk".into(),
+            sha256: VALID_SHA.into(),
         },
-        ReleaseAsset {
+        ManifestAsset {
             name: "watchit-android.apk".into(),
-            browser_download_url: "https://github.com/vaakx-dev/watchit/releases/download/v0.2.0/watchit-android.apk".into(),
+            sha256: VALID_SHA.into(),
         },
     ];
 
@@ -65,33 +99,39 @@ fn selects_expected_apk_asset_per_channel() {
 
 #[test]
 fn builds_stable_and_nightly_update_info() {
-    let stable_release = GithubRelease {
-        tag_name: "v0.2.0".into(),
-        body: "Android release".into(),
+    let stable_manifest = ReleaseManifest {
+        tag: "v0.2.0".into(),
+        version: "0.2.0".into(),
         published_at: "2026-12-07T00:00:00Z".into(),
-        prerelease: false,
-        assets: vec![ReleaseAsset {
+        notes: "Android release".into(),
+        assets: vec![ManifestAsset {
             name: "watchit-android.apk".into(),
-            browser_download_url: "https://github.com/vaakx-dev/watchit/releases/download/v0.2.0/watchit-android.apk".into(),
+            sha256: VALID_SHA.into(),
         }],
     };
-    let stable_info = build_update_info(&stable_release, Channel::Stable, "0.1.6", None).unwrap();
+    let stable_info = build_update_info(&stable_manifest, Channel::Stable, "0.1.6", None).unwrap();
     assert!(stable_info.available);
     assert_eq!(stable_info.channel, "stable");
     assert_eq!(stable_info.latest_version, "0.2.0");
     assert_eq!(stable_info.asset_name, "watchit-android.apk");
+    assert_eq!(
+        stable_info.download_url,
+        "https://github.com/vaakx-dev/watchit/releases/download/v0.2.0/watchit-android.apk"
+    );
+    assert_eq!(stable_info.sha256, VALID_SHA);
 
-    let nightly_release = GithubRelease {
-        tag_name: "nightly".into(),
-        body: "Nightly build".into(),
+    let nightly_manifest = ReleaseManifest {
+        tag: "nightly".into(),
+        version: "0.4.0-nightly.202612070300.abc1234".into(),
         published_at: "2026-12-07T03:00:00Z".into(),
-        prerelease: true,
-        assets: vec![ReleaseAsset {
+        notes: "Nightly build".into(),
+        assets: vec![ManifestAsset {
             name: "watchit-android-nightly.apk".into(),
-            browser_download_url: "https://github.com/vaakx-dev/watchit/releases/download/nightly/watchit-android-nightly.apk".into(),
+            sha256: VALID_SHA.into(),
         }],
     };
-    let fresh_nightly = build_update_info(&nightly_release, Channel::Nightly, "0.1.6", None).unwrap();
+    let fresh_nightly =
+        build_update_info(&nightly_manifest, Channel::Nightly, "0.1.6", None).unwrap();
     assert!(fresh_nightly.available);
 
     let same_record = NightlyRecord {
@@ -99,7 +139,8 @@ fn builds_stable_and_nightly_update_info() {
         published_at: "2026-12-07T03:00:00Z".into(),
     };
     let installed_nightly =
-        build_update_info(&nightly_release, Channel::Nightly, "0.1.6", Some(&same_record)).unwrap();
+        build_update_info(&nightly_manifest, Channel::Nightly, "0.1.6", Some(&same_record))
+            .unwrap();
     assert!(!installed_nightly.available);
 }
 

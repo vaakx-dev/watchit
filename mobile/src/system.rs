@@ -264,6 +264,118 @@ mod platform {
         .unwrap_or(false)
     }
 
+    pub fn take_kotlin_pending_deep_link() -> Option<String> {
+        let raw = with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let obj = env
+                .call_static_method(class, "takePendingDeepLink", "()Ljava/lang/String;", &[])
+                .map_err(|err| err.to_string())?
+                .l()
+                .map_err(|err| err.to_string())?;
+            if obj.is_null() {
+                return Ok(String::new());
+            }
+            let jstr = JString::from(obj);
+            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
+            Ok(String::from(value))
+        })
+        .ok()?;
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+
+    pub fn copy_sensitive_text(text: &str) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let arg = env.new_string(text).map_err(|err| err.to_string())?;
+            env.call_static_method(
+                class,
+                "copySensitiveText",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(context), JValue::Object(&arg)],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn set_system_bars_theme(light: bool) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            env.call_static_method(
+                class,
+                "setSystemBarsTheme",
+                "(Z)V",
+                &[JValue::Bool(u8::from(light))],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn set_shake_to_report(enabled: bool) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            env.call_static_method(
+                class,
+                "setShakeToReport",
+                "(Landroid/content/Context;Z)V",
+                &[JValue::Object(context), JValue::Bool(u8::from(enabled))],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn get_shake_to_report() -> bool {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let value = env
+                .call_static_method(
+                    class,
+                    "getShakeToReport",
+                    "(Landroid/content/Context;)Z",
+                    &[JValue::Object(context)],
+                )
+                .map_err(|err| err.to_string())?
+                .z()
+                .map_err(|err| err.to_string())?;
+            Ok(value)
+        })
+        .unwrap_or(true)
+    }
+
+    pub fn trigger_report_problem() -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            env.call_static_method(class, "triggerReportProblem", "()V", &[])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn diagnostics_text() -> Result<String, String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let obj = env
+                .call_static_method(
+                    class,
+                    "diagnosticsText",
+                    "(Landroid/content/Context;)Ljava/lang/String;",
+                    &[JValue::Object(context)],
+                )
+                .map_err(|err| err.to_string())?
+                .l()
+                .map_err(|err| err.to_string())?;
+            if obj.is_null() {
+                return Ok(String::new());
+            }
+            let jstr = JString::from(obj);
+            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
+            Ok(String::from(value))
+        })
+    }
+
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_app_watchit_mobile_SystemBridge_onDeepLink(
         mut env: jni::JNIEnv,
@@ -360,6 +472,34 @@ mod platform {
     pub fn is_tv() -> bool {
         false
     }
+
+    pub fn take_kotlin_pending_deep_link() -> Option<String> {
+        None
+    }
+
+    pub fn copy_sensitive_text(_text: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn set_system_bars_theme(_light: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn set_shake_to_report(_enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn get_shake_to_report() -> bool {
+        true
+    }
+
+    pub fn trigger_report_problem() -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn diagnostics_text() -> Result<String, String> {
+        Ok(String::new())
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -418,10 +558,45 @@ pub fn native_open_app_settings() -> Result<(), String> {
 
 #[tauri::command]
 pub fn take_pending_deep_link() -> Option<String> {
-    take_pending_deep_link_value()
+    take_pending_deep_link_value().or_else(platform::take_kotlin_pending_deep_link)
+}
+
+#[tauri::command]
+pub fn native_take_pending_deep_link() -> Option<String> {
+    take_pending_deep_link()
 }
 
 #[tauri::command]
 pub fn native_is_tv() -> bool {
     platform::is_tv()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_copy_sensitive_text(text: String) -> Result<(), String> {
+    platform::copy_sensitive_text(&text)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_set_system_bars_theme(light: bool) -> Result<(), String> {
+    platform::set_system_bars_theme(light)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_set_shake_to_report(enabled: bool) -> Result<(), String> {
+    platform::set_shake_to_report(enabled)
+}
+
+#[tauri::command]
+pub fn native_get_shake_to_report() -> bool {
+    platform::get_shake_to_report()
+}
+
+#[tauri::command]
+pub fn native_trigger_report_problem() -> Result<(), String> {
+    platform::trigger_report_problem()
+}
+
+#[tauri::command]
+pub fn native_get_diagnostics() -> Result<String, String> {
+    platform::diagnostics_text()
 }
