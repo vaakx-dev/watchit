@@ -13,9 +13,10 @@
 
 .ctx-list { display: grid; gap: 2px; padding-top: 4px; overflow-y: auto; }
 .ctx-divider { margin: 4px 8px; border: 0; border-top: 1px solid var(--border-subtle); }
-.ctx-item { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 30px; padding: 5px 10px; border: 0; border-radius: var(--radius); color: var(--text); font-size: var(--type-card); font-weight: 500; line-height: 1; text-align: left; transition: background-color .15s ease, color .15s ease; }
+.ctx-item { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 30px; padding: 5px 10px; border: 0; border-radius: var(--radius); color: var(--text); font-size: var(--type-card); font-weight: 500; line-height: 1; text-align: left; transition: background-color .15s ease, color .15s ease, transform .1s ease; }
 .ctx-panel[data-mode="sheet"] .ctx-item { min-height: 46px; padding: 10px 12px; font-size: var(--type-body); }
 .ctx-item:is(:hover, :focus-visible) { outline: none; background: var(--s2); }
+.ctx-item:active { background: var(--raised-hover); transform: scale(.985); }
 .ctx-item:disabled { opacity: .45; pointer-events: none; }
 .ctx-item[data-danger] { color: var(--dropped); }
 .ctx-item[data-danger]:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--dropped) 18%, var(--s1)); }

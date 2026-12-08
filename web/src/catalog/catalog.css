@@ -33,6 +33,7 @@
 
 .title-card { position: relative; min-width: 0; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; transition: transform .22s var(--ease-out); }
 .title-card:hover, .title-card:focus-within { transform: translateY(-4px); }
+.title-card:active { transform: scale(.97); }
 .card-link { display: block; border-radius: var(--radius-poster); }
 .card-image { position: relative; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-poster); background: var(--s1); box-shadow: inset 0 0 0 1px var(--border-subtle); transition: box-shadow .22s var(--ease-out); }
 .title-card:hover .card-image, .title-card:focus-within .card-image { box-shadow: 0 14px 28px rgb(0 0 0 / .52), inset 0 0 0 1px var(--border-strong); }
@@ -75,7 +76,7 @@
   .title-card:hover .card-image .artwork-image { transform: none; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
   .hero { min-height: 300px; padding: 0 var(--gutter) 6px; }
   .hero::before { background: linear-gradient(rgb(10 10 11 / 0) 35%, var(--bg) 96%); }
   .hero h1 { font-size: 34px; }
@@ -87,4 +88,8 @@
   .hero-actions > .primary { flex: 1; }
   .synopsis { -webkit-line-clamp: 3; }
   .title-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) 10px; }
+}
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .hero { min-height: 210px; }
 }

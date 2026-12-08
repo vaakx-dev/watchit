@@ -12,7 +12,7 @@
 .downloads-controls .choices { margin-bottom: 0; }
 .downloads-sort select { height: 30px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); color: var(--text); font-size: var(--type-card); font-weight: 500; line-height: normal; }
 .downloads-head h1 { font-size: var(--type-page); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
-.downloads-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
+.downloads-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 28px; padding: 6px 10px; border: 0; border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 12px; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .downloads-status > span + span::before { content: ''; display: inline-block; width: 3px; height: 3px; margin-right: 10px; border-radius: 50%; background: var(--muted); vertical-align: middle; }
 
 .downloads-section { margin-bottom: 18px; }
@@ -50,7 +50,8 @@
 .download-pin[aria-pressed="true"] { background: transparent; color: var(--accent); }
 .download-pin[aria-pressed="true"]:hover:not(:disabled) { background: var(--s2); }
 
-.download-play { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: var(--on-ink); line-height: 1; transition: background-color .15s ease; }
+.download-play { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: var(--on-ink); line-height: 1; transition: background-color .15s ease, transform .1s ease; }
+.download-play:active { transform: scale(.93); }
 .download-play .lucide { width: 14px; height: 14px; margin-left: 1px; }
 .download-play:hover { background: var(--white-hover); }
 .download-open { display: grid; place-items: center; width: 32px; height: 32px; color: var(--muted); }
@@ -82,7 +83,7 @@
 .show-episodes .download-play { width: 30px; height: 30px; }
 .download-number { color: var(--t3); font-size: var(--type-card); font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .downloads-head { display: block; }
   .downloads-head h1 { margin: 6px 0 2px; font-size: 26px; }
   .downloads-at-once { display: none; }
@@ -92,5 +93,11 @@
   .download-sub[data-layout="narrow"] { display: block; }
   .download-sub[data-layout="wide"] { display: none; }
   .download-progress { max-width: none; }
-  .download-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .download-more { width: 44px; height: 44px; }
+}
+
+@media (pointer: coarse) {
+  .download-more { min-width: 44px; min-height: 44px; }
+  .download-play::after { content: ''; position: absolute; inset: -7px; }
+  .progress-ring::after { content: ''; position: absolute; inset: -5px; }
 }

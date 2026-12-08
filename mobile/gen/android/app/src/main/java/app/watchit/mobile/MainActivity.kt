@@ -16,11 +16,17 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -40,12 +46,16 @@ import androidx.media3.ui.SubtitleView
 @OptIn(UnstableApi::class)
 class MainActivity : TauriActivity() {
   private var playerView: PlayerView? = null
+  private var startupOverlay: FrameLayout? = null
   private var videoLayerActive = false
   private var orientationLocked = false
   private var currentResizeMode = "fit"
   private var subtitleFontScale = 1.0f
   private var subtitleBgOpacity = 0.75f
   private var subtitleBottomPadding = 0.08f
+  private var customSubtitleStyleApplied = false
+  private var controlsVisible = false
+  private var webViewConfigured = false
   private var pipReceiverRegistered = false
   private var pendingUpdateApkPath: String? = null
 
@@ -80,6 +90,7 @@ class MainActivity : TauriActivity() {
   companion object {
     private const val PREFS_PERMISSIONS = "watchit_permissions"
     private const val KEY_NOTIFICATIONS_REQUESTED = "notifications_requested"
+    private const val CONTROLS_PADDING_BUMP = 0.14f
 
     @Volatile
     var current: MainActivity? = null
@@ -99,12 +110,20 @@ class MainActivity : TauriActivity() {
     registerBackHandler()
     registerPipReceiver()
     handleIncomingIntent(intent)
-    requestNotificationsIfNeeded()
+    showStartupLoading()
   }
 
   override fun onResume() {
     super.onResume()
+    configureWebViewIfNeeded()
     SystemBridge.emitPermissionsChanged(this)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    if (!isChangingConfigurations) {
+      NativePlayerController.onActivityPause()
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -120,6 +139,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
+    configureWebViewIfNeeded()
     if (hasFocus && videoLayerActive) {
       hideSystemBars()
     }
@@ -136,7 +156,7 @@ class MainActivity : TauriActivity() {
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
     if (NativePlayerController.isPlaying()) {
-      NativePlayerController.enterPip()
+      NativePlayerController.enterPipSync(this)
     }
   }
 
@@ -146,12 +166,44 @@ class MainActivity : TauriActivity() {
   ) {
     super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     findWebView()?.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+    if (!isInPictureInPictureMode && videoLayerActive) {
+      hideSystemBars()
+    }
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN && videoLayerActive) {
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+          NativePlayerController.togglePlayPause()
+          return true
+        }
+        KeyEvent.KEYCODE_MEDIA_PLAY -> {
+          NativePlayerController.play()
+          return true
+        }
+        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+          NativePlayerController.pause()
+          return true
+        }
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+          NativePlayerController.seekRelative(10_000L)
+          return true
+        }
+        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+          NativePlayerController.seekRelative(-10_000L)
+          return true
+        }
+      }
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   override fun onDestroy() {
     unregisterPipReceiver()
     NetworkMonitor.stop()
     NativePlayerController.release()
+    clearStartupOverlay()
     playerView = null
     videoLayerActive = false
     orientationLocked = false
@@ -160,6 +212,84 @@ class MainActivity : TauriActivity() {
       current = null
     }
     super.onDestroy()
+  }
+
+  fun showStartupLoading() {
+    val root = findViewById<FrameLayout>(android.R.id.content) ?: return
+    clearStartupOverlay()
+    val overlay = FrameLayout(this).apply {
+      setBackgroundColor(Color.BLACK)
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    }
+    val spinner = ProgressBar(this).apply {
+      isIndeterminate = true
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        Gravity.CENTER
+      )
+    }
+    overlay.addView(spinner)
+    root.addView(overlay)
+    startupOverlay = overlay
+  }
+
+  fun showStartupError(message: String) {
+    val root = findViewById<FrameLayout>(android.R.id.content) ?: return
+    clearStartupOverlay()
+    val overlay = FrameLayout(this).apply {
+      setBackgroundColor(Color.BLACK)
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    }
+    val box = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+      setPadding(64, 64, 64, 64)
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        Gravity.CENTER
+      )
+    }
+    val title = TextView(this).apply {
+      text = "Unable to start Watchit"
+      setTextColor(Color.WHITE)
+      textSize = 18f
+      gravity = Gravity.CENTER
+    }
+    val detail = TextView(this).apply {
+      text = message
+      setTextColor(Color.parseColor("#A3A3A3"))
+      textSize = 14f
+      gravity = Gravity.CENTER
+      setPadding(0, 16, 0, 32)
+    }
+    val retry = Button(this).apply {
+      text = "Retry"
+      setOnClickListener {
+        showStartupLoading()
+        SystemBridge.emitRetryStartup()
+      }
+    }
+    box.addView(title)
+    box.addView(detail)
+    box.addView(retry)
+    overlay.addView(box)
+    root.addView(overlay)
+    startupOverlay = overlay
+  }
+
+  fun clearStartupOverlay() {
+    val existing = startupOverlay ?: return
+    (existing.parent as? ViewGroup)?.removeView(existing)
+    startupOverlay = null
+    configureWebViewIfNeeded()
   }
 
   fun requestNotificationsIfNeeded() {
@@ -220,12 +350,13 @@ class MainActivity : TauriActivity() {
     findWebView()?.setBackgroundColor(if (active) Color.TRANSPARENT else Color.BLACK)
     if (active) {
       if (!orientationLocked) {
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        requestedOrientation = playbackLandscapeOrientation()
       }
       hideSystemBars()
     } else {
       orientationLocked = false
-      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+      controlsVisible = false
+      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
       setKeepScreenOn(false)
       showSystemBars()
     }
@@ -243,9 +374,10 @@ class MainActivity : TauriActivity() {
   fun setOrientationLock(locked: Boolean) {
     orientationLocked = locked
     requestedOrientation = when {
+      locked && videoLayerActive -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
       locked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
-      videoLayerActive -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-      else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+      videoLayerActive -> playbackLandscapeOrientation()
+      else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
     }
   }
 
@@ -258,6 +390,12 @@ class MainActivity : TauriActivity() {
     subtitleFontScale = fontScale.coerceIn(0.5f, 2.5f)
     subtitleBgOpacity = bgOpacity.coerceIn(0f, 1f)
     subtitleBottomPadding = bottomPaddingFraction.coerceIn(0f, 0.4f)
+    customSubtitleStyleApplied = true
+    playerView?.let { applySubtitleStyle(it) }
+  }
+
+  fun setControlsVisible(visible: Boolean) {
+    controlsVisible = visible
     playerView?.let { applySubtitleStyle(it) }
   }
 
@@ -277,6 +415,26 @@ class MainActivity : TauriActivity() {
       return currentLevel.coerceIn(0f, 1f)
     }
     return SystemBridge.readSystemBrightness(this)
+  }
+
+  private fun isAutoRotateEnabled(): Boolean =
+    Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+
+  private fun playbackLandscapeOrientation(): Int =
+    if (isAutoRotateEnabled()) {
+      ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    } else {
+      ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+    }
+
+  private fun configureWebViewIfNeeded() {
+    if (webViewConfigured) return
+    val webView = findWebView() ?: return
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
+    webView.isHapticFeedbackEnabled = true
+    webViewConfigured = true
   }
 
   private fun requestNotificationsPermission() {
@@ -330,8 +488,7 @@ class MainActivity : TauriActivity() {
 
   private fun onUnknownSourcesResult() {
     SystemBridge.emitPermissionsChanged(this)
-    val pendingPath = pendingUpdateApkPath
-    if (pendingPath == null) return
+    val pendingPath = pendingUpdateApkPath ?: return
     val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
     if (allowed) {
       pendingUpdateApkPath = null
@@ -394,7 +551,6 @@ class MainActivity : TauriActivity() {
   }
 
   private fun handleUnhandledBack(webView: WebView?) {
-    SystemBridge.emitBack()
     if (videoLayerActive) {
       NativePlayerController.stop()
       return
@@ -449,10 +605,20 @@ class MainActivity : TauriActivity() {
 
   private fun applySubtitleStyle(view: PlayerView) {
     val subView = view.subtitleView ?: return
-    subView.setApplyEmbeddedStyles(false)
+    val effectivePadding = if (controlsVisible) {
+      (subtitleBottomPadding + CONTROLS_PADDING_BUMP).coerceAtMost(0.45f)
+    } else {
+      subtitleBottomPadding
+    }
+    subView.setBottomPaddingFraction(effectivePadding)
+    if (!customSubtitleStyleApplied) {
+      subView.setApplyEmbeddedStyles(true)
+      subView.setApplyEmbeddedFontSizes(true)
+      return
+    }
+    subView.setApplyEmbeddedStyles(true)
     subView.setApplyEmbeddedFontSizes(false)
     subView.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleFontScale)
-    subView.setBottomPaddingFraction(subtitleBottomPadding)
     val bgAlpha = (subtitleBgOpacity * 255f).toInt().coerceIn(0, 255)
     val style = CaptionStyleCompat(
       Color.WHITE,
@@ -465,10 +631,27 @@ class MainActivity : TauriActivity() {
     subView.setStyle(style)
   }
 
+  private fun injectCutoutInsets(insets: WindowInsetsCompat) {
+    val webView = findWebView() ?: return
+    val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val top = (cutout.top / density).toInt()
+    val right = (cutout.right / density).toInt()
+    val bottom = (cutout.bottom / density).toInt()
+    val left = (cutout.left / density).toInt()
+    val script = "(function(){var s=document.documentElement&&document.documentElement.style;if(!s)return;" +
+      "s.setProperty('--cutout-top','${top}px');" +
+      "s.setProperty('--cutout-right','${right}px');" +
+      "s.setProperty('--cutout-bottom','${bottom}px');" +
+      "s.setProperty('--cutout-left','${left}px');})()"
+    webView.evaluateJavascript(script, null)
+  }
+
   private fun installWindowInsets() {
     val root = findViewById<View>(android.R.id.content) ?: return
     root.setBackgroundColor(Color.BLACK)
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+      injectCutoutInsets(insets)
       if (videoLayerActive) {
         view.setPadding(0, 0, 0, 0)
         insets

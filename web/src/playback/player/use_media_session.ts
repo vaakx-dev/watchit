@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { episode_code } from '../../catalog/episodes';
 import type { Title } from '../../catalog/types';
+import { IS_ANDROID_TAURI } from '../../platform/platform';
 
 export interface MediaSessionInput {
   title: Title;
@@ -23,7 +24,7 @@ export function use_media_session(input: MediaSessionInput) {
   latest.current = input;
 
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (IS_ANDROID_TAURI || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const { title } = input;
     const artist = title.series
       ? `${title.series.title}${title.season !== null && title.episode !== null ? ` · ${episode_code(title)}` : ''}`
@@ -74,7 +75,7 @@ export function use_media_session(input: MediaSessionInput) {
   }, [input.title, input.has_next]);
 
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (IS_ANDROID_TAURI || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     navigator.mediaSession.playbackState = input.playing ? 'playing' : 'paused';
     if (input.duration && input.duration > 0 && Number.isFinite(input.time)) {
       try {

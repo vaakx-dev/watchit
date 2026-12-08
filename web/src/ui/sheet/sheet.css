@@ -8,14 +8,15 @@
 .sheet-action:hover:not(:disabled) { color: var(--t1); }
 
 .sheet-options { display: grid; gap: 2px; }
-.sheet-option { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 42px; padding: 0 10px; border-radius: var(--radius-button); text-align: left; font-size: 14px; font-weight: 500; }
+.sheet-option { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 42px; padding: 0 10px; border-radius: var(--radius-button); text-align: left; font-size: 14px; font-weight: 500; transition: background-color .15s ease, transform .1s ease; }
 .sheet-option:hover { background: var(--s2); }
+.sheet-option:active { background: var(--raised-hover); transform: scale(.985); }
 .sheet-option:focus-visible { outline-offset: -2px; }
 .sheet-option .lucide { width: 16px; height: 16px; margin-left: auto; visibility: hidden; }
 .sheet-option[aria-pressed="true"] { background: var(--s2); font-weight: 700; }
 .sheet-option[aria-pressed="true"] .lucide { visibility: visible; }
 
-.sheet[data-layout="sheet"] { inset: auto 0 0; width: 100%; max-width: 520px; max-height: 88dvh; margin: 0 auto; padding: 10px var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; transition: translate .2s ease-out; }
+.sheet[data-layout="sheet"] { inset: auto 0 0; width: 100%; max-width: 520px; max-height: 88dvh; margin: 0 auto; padding: 10px var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 12px 12px 0 0; transition: translate .2s ease-out; }
 .sheet[data-layout="sheet"]::backdrop { background: var(--scrim); }
 .sheet[data-layout="sheet"] .sheet-header { padding-top: 14px; }
 .sheet[data-layout="sheet"] .sheet-grab { align-self: stretch; margin-top: -24px; padding-top: 24px; touch-action: none; }

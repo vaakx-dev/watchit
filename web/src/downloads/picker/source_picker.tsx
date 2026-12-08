@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { use_resource } from '../../catalog/api';
+import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { FilterPanel } from '../../torrents/filters/filter_panel';
 import { FilterToolbar } from '../../torrents/filters/filter_toolbar';
 import { use_torrent_filters } from '../../torrents/filters/use_torrent_filters';
@@ -40,6 +41,7 @@ export function SourcePicker({ heading, url, season, start, on_close }: Props) {
   const recommended_hash = results[0]?.info_hash ?? null;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
+  use_dialog_back(dialog);
 
   async function download(result: TorrentResult | null) {
     if (await run(result, notify_wanted())) dialog.current?.close();

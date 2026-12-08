@@ -1,15 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { install_back_handler } from './navigation/back_handler';
+import { parse_deep_link } from './navigation/deep_link';
 import { ensure_pop_listener, restore_scroll_position, save_scroll_position } from './navigation/scroll';
 import { use_history_shortcuts } from './navigation/use_history_shortcuts';
+import { listen_deep_link, take_pending_deep_link } from './platform/android_player';
 import { listen_desktop_file_drop } from './platform/desktop_bridge';
 import { framed } from './title_bar/frame';
 import { TitleSkeleton } from './catalog/title/title_skeleton';
 import { Home } from './catalog/pages/home';
+import { play_target } from './catalog/pages/home_progress';
 import { CatalogStatus } from './catalog/components/status';
 import { use_title } from './catalog/api';
+import { read } from './catalog/client';
 import type { TitleResult } from './catalog/types';
 import { ReadyNotifications } from './downloads/notify/ready_notifications';
+import type { ContinuePage } from './library/types';
 import { use_library } from './library/use_library';
 import { use_library_refresh } from './library/use_library_refresh';
 import { use_route } from './navigation/route';
@@ -38,6 +43,22 @@ type Props = { profile: Profile; profiles: Profile[]; on_profiles_changed: () =>
 function RouteFallback({ view }: { view: string }) {
   if (view === 'title') return <TitleSkeleton />;
   if (view === 'watch') return <div className="watch-fallback" role="status" aria-label="Loading player" />;
+  if (view === 'discover') {
+    return <div className="route-skeleton page page-gutter" role="status" aria-label="Loading discover">
+      <div className="route-skeleton-bar" />
+      <div className="route-skeleton-grid">
+        {Array.from({ length: 6 }, (_, index) => <div key={index} className="route-skeleton-card" />)}
+      </div>
+    </div>;
+  }
+  if (view === 'downloads' || view === 'settings') {
+    return <div className="route-skeleton page page-gutter" role="status" aria-label={`Loading ${view}`}>
+      <div className="route-skeleton-title" />
+      <div className="route-skeleton-list">
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className="route-skeleton-row" />)}
+      </div>
+    </div>;
+  }
   return null;
 }
 
@@ -65,6 +86,34 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   useEffect(() => {
     ensure_pop_listener();
     return install_back_handler();
+  }, []);
+
+  useEffect(() => {
+    const handle_deep_link = (url: string) => {
+      const action = parse_deep_link(url);
+      if (!action) return;
+      if (action.kind === 'navigate') {
+        window.location.hash = action.hash;
+        return;
+      }
+      if (action.kind === 'magnet') {
+        window.location.hash = '#/downloads';
+        show_toast({ message: 'Magnet link opened — select a title to download.' });
+        return;
+      }
+      void read<ContinuePage>('/api/library/continue')
+        .then(page => {
+          const first = page.items[0];
+          const target = first ? (play_target(first) ?? `#/title/${first.title.id}`) : '#/';
+          window.location.hash = target;
+        })
+        .catch(() => { window.location.hash = '#/'; });
+    };
+    const unlisten = listen_deep_link(handle_deep_link);
+    void take_pending_deep_link().then(url => {
+      if (url) handle_deep_link(url);
+    });
+    return unlisten;
   }, []);
 
   useEffect(() => listen_desktop_file_drop(payload => {

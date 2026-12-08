@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { popover_position } from '../../library/menu';
+import { register_back_handler } from '../../navigation/back_handler';
 import { use_drag_dismiss } from './use_drag_dismiss';
 
 export const SHEET_QUERY = '(max-width: 640px), (pointer: coarse)';
@@ -18,6 +19,14 @@ type Props = {
 export function Sheet({ id, title, open, anchor, on_close, action, className = '', children }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const drag = use_drag_dismiss(on_close);
+
+  useEffect(() => {
+    if (!open) return;
+    return register_back_handler(() => {
+      on_close();
+      return true;
+    });
+  }, [open, on_close]);
 
   useLayoutEffect(() => {
     const element = panel.current;

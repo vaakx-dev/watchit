@@ -6,6 +6,7 @@ import { format_sleep_remaining, sleep_badge_text } from './sleep_timer';
 import { buffered_ahead } from './stats_overlay';
 import { mpv_subtitle_props, native_subtitle_style, subtitle_css_vars } from './subtitle_style';
 import { next_speed_step } from './use_shortcuts';
+import { compute_scrub_delta } from './use_surface_clicks';
 
 describe('sleep timer formatting', () => {
   it('formats remaining seconds as mm:ss and clamps negatives', () => {
@@ -56,8 +57,8 @@ describe('split-bar control placement and binge auto-skip preferences', () => {
       has_subtitles: true,
       pip_supported: true,
     });
-    expect(android_layout.top_right).toEqual(['party', 'orientation', 'lock']);
-    expect(android_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings', 'fullscreen']);
+    expect(android_layout.top_right).toEqual(['party', 'pip', 'orientation', 'lock']);
+    expect(android_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings']);
 
     const touch_movie = player_control_placement({
       platform: 'web',
@@ -68,6 +69,17 @@ describe('split-bar control placement and binge auto-skip preferences', () => {
     });
     expect(touch_movie.top_right).toEqual(['party', 'lock']);
     expect(touch_movie.bottom_right).toEqual(['settings', 'fullscreen']);
+
+    const android_tv = player_control_placement({
+      platform: 'android_tauri',
+      touch: false,
+      tv: true,
+      has_episodes: true,
+      has_subtitles: true,
+      pip_supported: true,
+    });
+    expect(android_tv.top_right).toEqual(['party', 'pip']);
+    expect(android_tv.bottom_right).toEqual(['subtitles', 'episodes', 'settings']);
   });
 
   it('syncs auto_skip_intros, auto_skip_recaps, and auto_play_next through watchit.binge', () => {
@@ -100,5 +112,11 @@ describe('playback shortcuts & stats helpers', () => {
       ],
     };
     expect(buffered_ahead(state)).toBe(24.5);
+  });
+
+  it('scales horizontal scrub distance into seek seconds', () => {
+    expect(compute_scrub_delta(180, 360)).toBe(45);
+    expect(compute_scrub_delta(-90, 360)).toBe(-22);
+    expect(compute_scrub_delta(120, 100)).toBe(45);
   });
 });

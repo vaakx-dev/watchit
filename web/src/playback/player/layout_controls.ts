@@ -6,6 +6,7 @@ type BottomControl = 'subtitles' | 'episodes' | 'settings' | 'fullscreen';
 interface ControlPlacementInput {
   platform: Platform;
   touch: boolean;
+  tv?: boolean;
   has_episodes: boolean;
   has_subtitles: boolean;
   pip_supported: boolean;
@@ -16,17 +17,19 @@ interface ControlPlacement {
   bottom_right: BottomControl[];
 }
 
-function is_touch_player(): boolean {
+function is_touch_player(tv = false): boolean {
+  if (tv) return false;
   if (IS_ANDROID_TAURI) return true;
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia('(pointer: coarse)').matches;
 }
 
 function player_control_placement(input: ControlPlacementInput): ControlPlacement {
-  const mobile = input.platform === 'android_tauri' || input.touch;
+  const mobile = !input.tv && (input.platform === 'android_tauri' || input.touch);
   const top_right: TopControl[] = mobile
     ? [
       'party',
+      ...(input.platform === 'android_tauri' && input.pip_supported ? ['pip' as const] : []),
       ...(input.platform === 'android_tauri' ? ['orientation' as const] : []),
       'lock',
     ]
@@ -40,7 +43,7 @@ function player_control_placement(input: ControlPlacementInput): ControlPlacemen
     ...(input.has_subtitles ? ['subtitles' as const] : []),
     ...(input.has_episodes ? ['episodes' as const] : []),
     'settings',
-    'fullscreen',
+    ...(input.platform === 'android_tauri' ? [] : ['fullscreen' as const]),
   ];
 
   return { top_right, bottom_right };

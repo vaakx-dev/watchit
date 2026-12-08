@@ -37,6 +37,8 @@ interface NativePlayerState {
 interface NativeLoadOptions {
   url: string;
   title?: string;
+  subtitle?: string;
+  artwork_url?: string;
   subtitle_url?: string;
   start_position_ms?: number;
   headers?: Record<string, string>;
@@ -52,6 +54,8 @@ interface BackgroundActivityOptions {
   active: boolean;
   title?: string;
   subtitle?: string;
+  progress?: number;
+  paused?: boolean;
 }
 
 interface NetworkState {
@@ -69,8 +73,8 @@ interface MappedNativeState {
 
 const NATIVE_PLAYER_EVENT = 'native-player-state';
 const NETWORK_CHANGED_EVENT = 'network-changed';
-const ANDROID_BACK_EVENT = 'watchit-back';
 const DEEP_LINK_EVENT = 'deep-link';
+const BACKGROUND_PAUSE_TOGGLE_EVENT = 'background-pause-toggle-requested';
 
 type ResizeMode = 'fit' | 'zoom' | 'fill';
 type HapticKind = 'light' | 'medium' | 'heavy' | 'long_press';
@@ -85,6 +89,8 @@ interface NativeStorageInfo {
   free_bytes: number;
   total_bytes: number;
 }
+
+let cached_is_tv: Promise<boolean> | null = null;
 
 function absolute_media_url(raw: string, base?: string): string {
   const trimmed = raw.trim();
@@ -174,6 +180,8 @@ function native_player_load(options: NativeLoadOptions): Promise<void> {
   return invoke<void>('native_player_load', {
     url: options.url,
     title: options.title,
+    subtitle: options.subtitle,
+    artwork_url: options.artwork_url,
     subtitle_url: options.subtitle_url,
     start_position_ms: options.start_position_ms,
     headers: options.headers,
@@ -194,6 +202,21 @@ function native_player_seek(position_ms: number): Promise<void> {
 
 function native_player_set_speed(speed: number): Promise<void> {
   return invoke<void>('native_player_set_speed', { speed });
+}
+
+function native_player_set_volume(level: number): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_player_set_volume', { level: Math.min(Math.max(level, 0), 1) }).catch(() => undefined);
+}
+
+function native_player_set_muted(muted: boolean): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_player_set_muted', { muted }).catch(() => undefined);
+}
+
+function native_player_set_controls_visible(visible: boolean): Promise<void> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve();
+  return invoke<void>('native_player_set_controls_visible', { visible }).catch(() => undefined);
 }
 
 function native_player_set_subtitle(options: NativeSubtitleOptions): Promise<void> {
@@ -231,7 +254,15 @@ function set_background_activity(options: BackgroundActivityOptions): Promise<vo
     active: options.active,
     title: options.title,
     subtitle: options.subtitle,
+    progress: options.progress !== undefined ? Math.round(options.progress) : undefined,
+    paused: options.paused,
   }).catch(() => undefined);
+}
+
+function listen_background_pause_toggle(handler: () => void): () => void {
+  if (!IS_ANDROID_TAURI) return () => undefined;
+  const unlisten = listen<unknown>(BACKGROUND_PAUSE_TOGGLE_EVENT, () => handler());
+  return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
 }
 
 function listen_network_changed(handler: (state: NetworkState) => void): () => void {
@@ -289,10 +320,9 @@ function native_storage_info(): Promise<NativeStorageInfo | null> {
   return invoke<NativeStorageInfo>('native_storage_info').catch(() => null);
 }
 
-function listen_android_back(handler: () => void): () => void {
-  if (!IS_ANDROID_TAURI) return () => undefined;
-  const unlisten = listen<unknown>(ANDROID_BACK_EVENT, () => handler());
-  return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
+function take_pending_deep_link(): Promise<string | null> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve(null);
+  return invoke<string | null>('take_pending_deep_link').catch(() => null);
 }
 
 function listen_deep_link(handler: (url: string) => void): () => void {
@@ -303,9 +333,18 @@ function listen_deep_link(handler: (url: string) => void): () => void {
   return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
 }
 
+function is_tv(): Promise<boolean> {
+  if (!IS_ANDROID_TAURI) return Promise.resolve(false);
+  if (!cached_is_tv) {
+    cached_is_tv = invoke<boolean>('native_is_tv').catch(() => false);
+  }
+  return cached_is_tv;
+}
+
 export {
   absolute_media_url,
-  listen_android_back,
+  is_tv,
+  listen_background_pause_toggle,
   listen_deep_link,
   listen_native_player_state,
   listen_network_changed,
@@ -319,10 +358,13 @@ export {
   native_player_play,
   native_player_seek,
   native_player_set_audio,
+  native_player_set_controls_visible,
+  native_player_set_muted,
   native_player_set_resize_mode,
   native_player_set_speed,
   native_player_set_subtitle,
   native_player_set_subtitle_style,
+  native_player_set_volume,
   native_player_state,
   native_player_stop,
   native_set_brightness,
@@ -330,6 +372,7 @@ export {
   native_set_volume,
   native_storage_info,
   set_background_activity,
+  take_pending_deep_link,
   type BackgroundActivityOptions,
   type HapticKind,
   type MappedNativeState,

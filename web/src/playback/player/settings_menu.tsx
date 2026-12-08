@@ -55,6 +55,7 @@ type Props = {
   sleep_mode: SleepMode;
   stats_open: boolean;
   source_label: string;
+  touch?: boolean;
   on_speed: (speed: number) => void;
   on_audio_device?: (name: string) => void;
   on_subtitle_style: (patch: Partial<SubtitleStyle>) => void;
@@ -148,7 +149,7 @@ function MainPage(props: Omit<Props, 'page' | 'on_speed'>) {
     <MainItem icon={Moon} label="Sleep timer" value={sleep_mode_label(sleep_mode)} on_click={() => on_page('sleep')} />
     <MainItem icon={Layers} label="Source" value={source_label} on_click={on_sources} />
     <MainItem icon={Activity} label="Stats for Nerds" value={stats_open ? 'On' : 'Off'} on_click={() => { on_toggle_stats(); on_page(null); }} />
-    <MainItem icon={Keyboard} label="Shortcuts" value="?" on_click={() => { on_page(null); on_open_shortcuts(); }} />
+    {!props.touch && <MainItem icon={Keyboard} label="Shortcuts" value="?" on_click={() => { on_page(null); on_open_shortcuts(); }} />}
   </div>;
 }
 

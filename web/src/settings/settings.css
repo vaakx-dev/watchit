@@ -30,11 +30,13 @@
 .setting-rows { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); overflow: hidden; }
 .setting-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 14px; transition: background-color .15s ease; }
 .setting-row:hover { background: var(--raised); }
+.setting-row:active:not([data-wide]) { background: var(--raised-hover); }
 .setting-row + .setting-row::before { content: ''; position: absolute; top: 0; left: 14px; right: 14px; height: 1px; background: var(--hairline); }
 .setting-row[data-wide] { display: grid; justify-content: stretch; }
 .setting-row[data-wide]:hover { background: transparent; }
 .setting-text { flex: 1 1 240px; display: grid; gap: 2px; min-width: 0; }
 .setting-text label, .setting-label { font-size: var(--type-body); font-weight: 500; color: var(--text); }
+.setting-text label { cursor: pointer; }
 .setting-hint { margin: 0; max-width: 52ch; color: var(--muted); font-size: var(--type-meta); line-height: 1.4; }
 .setting-hint[data-invalid] { color: var(--dropped); }
 .setting-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -102,10 +104,10 @@
 
 @media (max-width: 860px) {
   .settings { display: block; }
-  .settings-side { position: static; }
+  .settings-side { position: static; padding: 12px 0 24px; background: transparent; border-right: 0; }
   .settings[data-picked="true"] .settings-side, .settings[data-picked="false"] .settings-content { display: none; }
-  .settings-content { padding-top: 0; }
-  .settings-back { display: inline-flex; }
+  .settings-content { padding: 0 0 32px; background: transparent; }
+  .settings-back { display: inline-flex; margin-top: var(--space-3); }
   .settings-nav a { height: 48px; padding: 0 var(--space-4); background: var(--s1); border-radius: 0; font-size: var(--type-body); }
   .settings-nav ul { gap: 1px; overflow: hidden; border-radius: var(--radius-panel); }
   .settings-nav a[aria-current="page"] { background: var(--s1); }
@@ -113,9 +115,17 @@
   .setting-usage { grid-template-columns: 1fr 1fr 1fr; }
 }
 
+@media (max-width: 640px) {
+  .storage-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 480px) {
   .setting-row:not([data-wide]) .setting-control { width: 100%; }
   .setting-usage { grid-template-columns: 1fr; }
+}
+
+@media (pointer: coarse) {
+  .setting-switch::before { content: ''; position: absolute; inset: -12px -4px; }
 }
 
 @media (prefers-reduced-motion: reduce) { .setting-switch, .setting-switch::after { transition: none; } }

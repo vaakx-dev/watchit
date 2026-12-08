@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filter_and_sort_transfers } from '../downloads/filter';
 import { create_back_router } from '../navigation/back_handler';
+import { parse_deep_link } from '../navigation/deep_link';
 import { create_scroll_history } from '../navigation/scroll';
 import type { Transfer } from '../torrents/types';
 import { clamp_menu_position } from './context_menu/context_menu';
 import { downloaded_title_ids } from './offline/use_online';
+import { classify_pull_axis } from './pull_to_refresh';
 import { create_toast_store } from './toast/toast_store';
 
 function transfer(overrides: Partial<Transfer> = {}): Transfer {
@@ -158,5 +160,27 @@ describe('offline downloaded filter & downloads search/sort', () => {
     expect(filter_and_sort_transfers(list, { query: '', filter: 'movies', sort: 'size' }).map(t => t.id)).toEqual(['b', 'c']);
     expect(filter_and_sort_transfers(list, { query: 'dun', filter: 'all', sort: 'name' }).map(t => t.id)).toEqual(['c']);
     expect(filter_and_sort_transfers(list, { query: '', filter: 'all', sort: 'name' }).map(t => t.id)).toEqual(['b', 'c', 'a']);
+  });
+});
+
+describe('pull-to-refresh axis locking', () => {
+  it('stays pending within slop, locks out sideways swipes, and locks vertical on downward pulls', () => {
+    expect(classify_pull_axis(6, 5)).toBe('pending');
+    expect(classify_pull_axis(18, 4)).toBe('locked_out');
+    expect(classify_pull_axis(-14, 12)).toBe('locked_out');
+    expect(classify_pull_axis(4, 16)).toBe('vertical');
+  });
+});
+
+describe('deep link parsing', () => {
+  it('maps watchit schemes and magnet URIs to navigation actions', () => {
+    expect(parse_deep_link('watchit://resume')).toEqual({ kind: 'resume' });
+    expect(parse_deep_link('watchit://search?q=dune%20part')).toEqual({ kind: 'navigate', hash: '#/search?q=dune+part' });
+    expect(parse_deep_link('watchit://downloads')).toEqual({ kind: 'navigate', hash: '#/downloads' });
+    expect(parse_deep_link('watchit://downloads/tt0903747')).toEqual({ kind: 'navigate', hash: '#/downloads/tt0903747' });
+    expect(parse_deep_link('watchit://title/tt1160419')).toEqual({ kind: 'navigate', hash: '#/title/tt1160419' });
+    expect(parse_deep_link('watchit://home')).toEqual({ kind: 'navigate', hash: '#/' });
+    expect(parse_deep_link('magnet:?xt=urn:btih:abcdef')).toEqual({ kind: 'magnet', uri: 'magnet:?xt=urn:btih:abcdef' });
+    expect(parse_deep_link('https://example.com')).toBeNull();
   });
 });

@@ -12,12 +12,15 @@ function TransferLine({ transfer }: { transfer: Transfer }) {
   </p>;
 }
 
-type Props = { message: string | null; error: string | null; transfer: Transfer | null; switched: string | null; starting: boolean; on_sources: () => void };
+type Props = { message: string | null; error: string | null; transfer: Transfer | null; switched: string | null; starting: boolean; on_sources: () => void; on_retry?: () => void };
 
-export function StageStatus({ message, error, transfer, switched, starting, on_sources }: Props) {
+export function StageStatus({ message, error, transfer, switched, starting, on_sources, on_retry }: Props) {
   if (error) return <div className="stage-status" role="alert">
     <p>{error}</p>
-    <button type="button" className="button secondary small" onClick={on_sources}>Try another source</button>
+    <div className="stage-status-actions">
+      {on_retry && <button type="button" className="button primary small" onClick={on_retry}>Retry</button>}
+      <button type="button" className="button secondary small" onClick={on_sources}>Switch source</button>
+    </div>
   </div>;
   if (!message) return null;
   return <div className="stage-status" role="status">

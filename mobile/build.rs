@@ -1,14 +1,20 @@
 fn main() {
     let commands = tauri_build::AppManifest::new().commands(&[
         "check_android_update",
+        "download_android_update",
+        "cancel_android_update_download",
+        "launch_android_update",
         "install_android_update",
         "native_player_load",
         "native_player_play",
         "native_player_pause",
         "native_player_seek",
         "native_player_set_speed",
+        "native_player_set_volume",
+        "native_player_set_muted",
         "native_player_set_resize_mode",
         "native_player_set_subtitle_style",
+        "native_player_set_controls_visible",
         "native_player_set_subtitle",
         "native_player_set_audio",
         "native_player_stop",
@@ -24,6 +30,8 @@ fn main() {
         "native_get_permissions",
         "native_request_permission",
         "native_open_app_settings",
+        "take_pending_deep_link",
+        "native_is_tv",
         "set_background_activity",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))

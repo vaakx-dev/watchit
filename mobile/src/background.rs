@@ -5,7 +5,16 @@ const SERVICE_CLASS: &str = "app.watchit.mobile.WatchitTorrentService";
 const STOP_EVENT: &str = "background-stop-requested";
 
 #[cfg(target_os = "android")]
-fn update_service(active: bool, title: &str, subtitle: &str) -> Result<(), String> {
+const PAUSE_TOGGLE_EVENT: &str = "background-pause-toggle-requested";
+
+#[cfg(target_os = "android")]
+fn update_service(
+    active: bool,
+    title: &str,
+    subtitle: &str,
+    progress: i32,
+    paused: bool,
+) -> Result<(), String> {
     use jni::objects::JValue;
 
     use crate::android::{load_class, with_env};
@@ -17,12 +26,14 @@ fn update_service(active: bool, title: &str, subtitle: &str) -> Result<(), Strin
         env.call_static_method(
             class,
             "setActivity",
-            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;)V",
+            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;IZ)V",
             &[
                 JValue::Object(context),
                 JValue::Bool(u8::from(active)),
                 JValue::Object(&title_arg),
                 JValue::Object(&subtitle_arg),
+                JValue::Int(progress),
+                JValue::Bool(u8::from(paused)),
             ],
         )
         .map_err(|err| err.to_string())?;
@@ -31,7 +42,13 @@ fn update_service(active: bool, title: &str, subtitle: &str) -> Result<(), Strin
 }
 
 #[cfg(not(target_os = "android"))]
-fn update_service(_active: bool, _title: &str, _subtitle: &str) -> Result<(), String> {
+fn update_service(
+    _active: bool,
+    _title: &str,
+    _subtitle: &str,
+    _progress: i32,
+    _paused: bool,
+) -> Result<(), String> {
     Ok(())
 }
 
@@ -66,15 +83,33 @@ pub extern "system" fn Java_app_watchit_mobile_WatchitTorrentService_onStopReque
     pause_local_transfers();
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_watchit_mobile_WatchitTorrentService_onPauseToggleRequested(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+) {
+    use tauri::Emitter;
+
+    if let Some(app) = crate::android::app_handle() {
+        let _ = app.emit(PAUSE_TOGGLE_EVENT, ());
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn set_background_activity(
     active: bool,
     title: Option<String>,
     subtitle: Option<String>,
+    progress: Option<i32>,
+    paused: Option<bool>,
 ) -> Result<(), String> {
+    let clamped_progress = progress.map_or(-1, |value| value.clamp(0, 100));
     update_service(
         active,
         title.as_deref().unwrap_or(""),
         subtitle.as_deref().unwrap_or(""),
+        clamped_progress,
+        paused.unwrap_or(false),
     )
 }

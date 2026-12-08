@@ -3,7 +3,11 @@ import { useRef, type PointerEvent } from 'react';
 const DISMISS_DISTANCE = 64;
 
 function panel(event: PointerEvent<HTMLElement>) {
-  return event.currentTarget.closest<HTMLElement>('[popover]');
+  return event.currentTarget.closest<HTMLElement>('[popover], .ctx-panel[data-mode="sheet"]');
+}
+
+function is_sheet(element: HTMLElement | null): boolean {
+  return element?.dataset.layout === 'sheet' || element?.dataset.mode === 'sheet';
 }
 
 export function use_drag_dismiss(on_close: () => void) {
@@ -21,10 +25,11 @@ export function use_drag_dismiss(on_close: () => void) {
 
   return {
     onPointerDown(event: PointerEvent<HTMLElement>) {
-      if (panel(event)?.dataset.layout !== 'sheet') return;
+      const sheet = panel(event);
+      if (!is_sheet(sheet)) return;
       start.current = event.clientY;
       event.currentTarget.setPointerCapture(event.pointerId);
-      panel(event)?.style.setProperty('transition', 'none');
+      sheet?.style.setProperty('transition', 'none');
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
       if (start.current !== null) panel(event)?.style.setProperty('translate', `0 ${Math.max(0, event.clientY - start.current)}px`);

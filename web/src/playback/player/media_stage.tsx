@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { FastForward, LockOpen, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
+import { FastForward, LockOpen, Pause, Play, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
 import { episode_code } from '../../catalog/episodes';
 import type { EpisodeEntry, Title } from '../../catalog/types';
 import type { Library } from '../../library/use_library';
 import { register_back_handler } from '../../navigation/back_handler';
 import {
+  is_tv,
   native_get_brightness,
   native_get_volume,
+  native_haptic,
+  native_player_set_controls_visible,
   native_set_brightness,
   native_set_orientation_lock,
   native_set_volume,
@@ -34,6 +37,7 @@ import { use_file_source } from '../sources/use_file_source';
 import { use_stall_fallback } from '../sources/use_stall_fallback';
 import { external_subtitle_vtt_url, use_external_subtitles } from '../subtitles/external';
 import { Bezel } from './bezel';
+import { clock } from './clock';
 import { ControlBar } from './control_bar';
 import { ENDING_SECONDS, EndingCard } from './ending_card';
 import { is_touch_player, player_control_placement } from './layout_controls';
@@ -115,8 +119,12 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const [always_on_top, set_always_on_top_state] = useState(false);
   const [stats_open, set_stats_open] = useState(false);
   const [shortcuts_open, set_shortcuts_open] = useState(false);
+  const [tv, set_tv] = useState(false);
   const [osd, set_osd] = useState<{ kind: 'brightness' | 'volume'; level: number } | null>(null);
+  const [scrub, set_scrub] = useState<{ delta: number; target: number } | null>(null);
   const drag_base = useRef(0.5);
+  const scrub_base = useRef(0);
+  const scrub_target = useRef(0);
   const unlock_timer = useRef(0);
   const applied_audio = useRef<string | null>(null);
   const applied_sub = useRef<string | null>(null);
@@ -145,6 +153,21 @@ export function MediaStage({ title, source, start, position, next, library, pane
 
   const native_engine = engine?.kind === 'mpv' || engine?.kind === 'android';
   const stage_title = title.series ? `${title.series.title} · ${episode_code(title)}` : title.title;
+  const stage_subtitle = title.series ? title.title : (title.year ? String(title.year) : undefined);
+  const stage_artwork = title.artwork ?? title.backdrop ?? undefined;
+  const controls_visible = !locked && idle.shown;
+
+  useEffect(() => {
+    if (!IS_ANDROID_TAURI) return;
+    let active = true;
+    void is_tv().then(value => { if (active) set_tv(value); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!IS_ANDROID_TAURI) return;
+    void native_player_set_controls_visible(controls_visible);
+  }, [controls_visible]);
 
   const pause_action = useCallback(() => {
     engine?.pause();
@@ -165,7 +188,10 @@ export function MediaStage({ title, source, start, position, next, library, pane
 
   useEffect(() => () => {
     window.clearTimeout(unlock_timer.current);
-    if (IS_ANDROID_TAURI) void native_set_orientation_lock(false);
+    if (IS_ANDROID_TAURI) {
+      void native_set_orientation_lock(false);
+      void native_player_set_controls_visible(false);
+    }
     if (IS_DESKTOP) void set_always_on_top(false);
   }, []);
 
@@ -183,8 +209,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
       return true;
     }
     if (locked) {
-      set_locked(false);
-      set_unlock_hint(false);
+      reveal_unlock_hint();
       return true;
     }
     window.location.hash = back_href(title);
@@ -203,7 +228,11 @@ export function MediaStage({ title, source, start, position, next, library, pane
     if (IS_ANDROID_TAURI) void set_background_activity({ active: false });
   }, []);
   use_stall_fallback(on_stall !== null && session === null, transfer, () => on_stall?.());
-  use_stage_load(engine, session, effective_playback.start, text_subtitle, stage_title);
+  use_stage_load(engine, session, effective_playback.start, text_subtitle, {
+    title: stage_title,
+    subtitle_text: stage_subtitle,
+    artwork_url: stage_artwork,
+  });
   use_party_sync({
     party,
     engine,
@@ -316,23 +345,44 @@ export function MediaStage({ title, source, start, position, next, library, pane
 
   const clicks = use_surface_clicks({
     locked,
-    vertical_gestures: IS_ANDROID_TAURI,
+    vertical_gestures: IS_ANDROID_TAURI && !tv,
+    horizontal_scrub: true,
     on_locked_tap: reveal_unlock_hint,
     on_click: toggle_play_with_bezel,
     on_double_click: fullscreen.toggle,
     on_tap_toggle_controls: () => { if (idle.shown) idle.sleep(); else idle.wake(); },
-    on_double_tap_seek: (delta, zone) => {
+    on_double_tap_seek: (delta, zone, total) => {
+      void native_haptic('light');
       seek(state.time + delta);
-      set_seek_ripple(current => ({ zone, delta, count: (current?.count ?? 0) + 1 }));
+      set_seek_ripple(current => ({ zone, delta: total, count: (current?.count ?? 0) + 1 }));
     },
     on_hold_speed_start: () => {
       if (state.paused) return;
+      void native_haptic('medium');
       set_holding_speed(true);
       engine?.set_speed(HOLD_SPEED);
     },
     on_hold_speed_end: () => {
       set_holding_speed(false);
       engine?.set_speed(show_prefs.speed);
+    },
+    on_horizontal_drag_start: () => {
+      scrub_base.current = state.time;
+      scrub_target.current = state.time;
+      set_scrub({ delta: 0, target: state.time });
+    },
+    on_horizontal_drag_delta: delta => {
+      const target = Math.min(Math.max(scrub_base.current + delta, 0), duration ?? scrub_base.current + delta);
+      scrub_target.current = target;
+      set_scrub({ delta: Math.round(target - scrub_base.current), target });
+    },
+    on_horizontal_drag_end: commit => {
+      const target = scrub_target.current;
+      set_scrub(null);
+      if (commit && Math.abs(target - scrub_base.current) >= 1) {
+        void native_haptic('light');
+        seek(target);
+      }
     },
     on_vertical_drag_start: side => {
       const loader = side === 'left' ? native_get_brightness() : native_get_volume();
@@ -352,7 +402,10 @@ export function MediaStage({ title, source, start, position, next, library, pane
       }
     },
     on_vertical_drag_end: () => set_osd(null),
-    on_pinch_resize: mode => set_resize_mode(mode),
+    on_pinch_resize: mode => {
+      void native_haptic('light');
+      set_resize_mode(mode);
+    },
   });
 
   use_media_session({
@@ -394,14 +447,15 @@ export function MediaStage({ title, source, start, position, next, library, pane
   });
 
   const stage_vars = useMemo(() => subtitle_css_vars(subtitle_style) as CSSProperties, [subtitle_style]);
-  const touch = useMemo(() => is_touch_player(), []);
+  const touch = useMemo(() => is_touch_player(tv), [tv]);
   const placement = useMemo(() => player_control_placement({
     platform: PLATFORM,
     touch,
+    tv,
     has_episodes,
     has_subtitles: subtitle_menu.options.length > 0,
     pip_supported: pip.supported,
-  }), [has_episodes, pip.supported, subtitle_menu.options.length, touch]);
+  }), [has_episodes, pip.supported, subtitle_menu.options.length, touch, tv]);
 
   return <div className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
     onPointerMove={idle.move} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume))}>
@@ -409,11 +463,18 @@ export function MediaStage({ title, source, start, position, next, library, pane
     <div className="stage-surface" {...clicks} onPointerDown={event => { set_menu(null); clicks.onPointerDown(event); }} />
     <StageStatus message={error ? null : stage_message({ has_file: file !== null || pc_session !== null, session, state })} error={error} transfer={transfer}
       switched={switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`}
-      starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)} on_sources={() => on_panel('sources')} />
+      starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)}
+      on_sources={() => on_panel('sources')}
+      on_retry={source.kind === 'pc' ? undefined : () => playback.restart(state.time, playback.tracks)} />
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
     {holding_speed && <div className="speed-hold-pill" role="status" aria-live="polite">
       <FastForward aria-hidden="true" />
       <span>2x</span>
+    </div>}
+    {scrub && <div className="gesture-osd scrub-osd" role="status" aria-live="polite">
+      <span>{scrub.delta >= 0 ? `+${clock(scrub.delta)}` : `-${clock(Math.abs(scrub.delta))}`}</span>
+      <span className="scrub-osd-arrow" aria-hidden="true">→</span>
+      <span>{clock(scrub.target)}</span>
     </div>}
     {osd && <div className="gesture-osd" role="status" aria-live="polite">
       {osd.kind === 'brightness' ? <Sun aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
@@ -425,7 +486,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
       <span>{seek_ripple.delta > 0 ? `+${seek_ripple.delta}s` : `${seek_ripple.delta}s`}</span>
     </div>}
     {locked && unlock_hint && <button type="button" className="unlock-pill" onPointerDown={event => event.stopPropagation()}
-      onClick={() => { set_locked(false); set_unlock_hint(false); }}>
+      onClick={() => { void native_haptic('medium'); set_locked(false); set_unlock_hint(false); }}>
       <LockOpen aria-hidden="true" />
       <span>Tap to unlock</span>
     </button>}
@@ -446,10 +507,24 @@ export function MediaStage({ title, source, start, position, next, library, pane
             on_toggle_party={() => on_panel(panel === 'party' ? null : 'party')}
             on_toggle_always_on_top={toggle_always_on_top}
             on_toggle_orientation_lock={toggle_orientation_lock}
-            on_lock_screen={() => { set_menu(null); set_locked(true); reveal_unlock_hint(); }}
+            on_lock_screen={() => { void native_haptic('medium'); set_menu(null); set_locked(true); reveal_unlock_hint(); }}
           />
         </TopBar>
       </div>
+      {touch && !ending && !error && <div className="stage-center-controls" onPointerDown={event => event.stopPropagation()}>
+        <button type="button" className="stage-transport" aria-label="Seek back 10 seconds"
+          onClick={() => { void native_haptic('light'); seek(state.time - 10); }}>
+          <RotateCcw />
+        </button>
+        <button type="button" className="stage-transport stage-transport-play" aria-label={state.paused ? 'Play' : 'Pause'}
+          onClick={toggle_play}>
+          {state.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
+        </button>
+        <button type="button" className="stage-transport" aria-label="Seek forward 10 seconds"
+          onClick={() => { void native_haptic('light'); seek(state.time + 10); }}>
+          <RotateCw />
+        </button>
+      </div>}
       {captioned && <WindowControls active={idle.shown} />}
       <div className="player-bottom" onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
         <ControlBar

@@ -1,5 +1,4 @@
 .toast-host { position: fixed; left: 50%; bottom: calc(var(--space-5) + env(safe-area-inset-bottom)); z-index: 60; display: grid; gap: var(--space-2); width: min(440px, calc(100vw - 2 * var(--space-4))); transform: translateX(-50%); pointer-events: none; }
-#root:has(.tab-bar) .toast-host { bottom: calc(var(--tabs-height) + var(--space-3) + env(safe-area-inset-bottom)); }
 .toast-item { display: flex; align-items: center; gap: var(--space-3); padding: 10px 12px 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); color: var(--text); font-size: var(--type-card); font-weight: 500; box-shadow: var(--shadow-panel); pointer-events: auto; animation: toast-in .15s ease both; }
 .toast-item[data-tone="error"] { border-color: color-mix(in srgb, var(--dropped) 45%, var(--border)); }
 .toast-message { flex: 1; min-width: 0; line-height: 1.35; }
@@ -9,3 +8,11 @@
 .toast-close:hover { background: var(--raised); color: var(--text); }
 .toast-close .lucide { width: 15px; height: 15px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
+
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  #root:has(.tab-bar) .toast-host { bottom: calc(var(--tabs-height) + var(--space-3) + env(safe-area-inset-bottom, var(--cutout-bottom, 0px))); }
+}
+
+@media (pointer: coarse) {
+  .toast-action, .toast-close { min-width: 44px; min-height: 44px; }
+}

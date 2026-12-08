@@ -62,12 +62,12 @@
 .filter-toggle label { flex: 1; cursor: pointer; }
 .filters-sheet-submit { width: 100%; height: 44px; margin-top: 14px; border-radius: var(--radius-panel); font-size: 14.5px; font-weight: 800; }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .search-page { padding-top: var(--space-1); }
   .poster-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .poster-grid li:nth-child(n + 7) { display: none; }
   .search-home .genre-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .filter-bar { overflow-x: auto; scrollbar-width: none; margin: 0 calc(var(--gutter) * -1); padding: 6px var(--gutter) 12px; }
+  .filter-bar { position: static; overflow-x: auto; scrollbar-width: none; margin: 0 calc(var(--gutter) * -1) var(--space-3); padding: 6px var(--gutter) 10px; }
   .filter-bar::-webkit-scrollbar { display: none; }
   .top-result { grid-template-columns: 92px minmax(0, 1fr); margin-bottom: var(--space-2); }
 }

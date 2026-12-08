@@ -1,11 +1,15 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const REPO: &str = "vaakx-dev/watchit";
 const USER_AGENT: &str = "watchit-mobile";
@@ -15,6 +19,28 @@ const APK_FILE: &str = "watchit-update.apk";
 const NIGHTLY_STATE_FILE: &str = "nightly-release.json";
 const STABLE_ASSET: &str = "watchit-android.apk";
 const NIGHTLY_ASSET: &str = "watchit-android-nightly.apk";
+const PROGRESS_EVENT: &str = "android-update-progress";
+const PROGRESS_INTERVAL_MS: u64 = 120;
+
+static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: Option<u8>,
+}
+
+pub fn compute_progress(downloaded: u64, total: Option<u64>) -> UpdateProgress {
+    let percent = total
+        .filter(|size| *size > 0)
+        .map(|size| ((downloaded.saturating_mul(100)) / size).min(100) as u8);
+    UpdateProgress {
+        downloaded,
+        total,
+        percent,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
@@ -239,7 +265,17 @@ fn save_nightly_record(dir: &Path, record: &NightlyRecord) -> Result<(), String>
     fs::write(dir.join(NIGHTLY_STATE_FILE), payload).map_err(|err| err.to_string())
 }
 
-async fn download_apk(client: &Client, url: &Url, cache_dir: &Path) -> Result<PathBuf, String> {
+fn cached_apk_path(cache_dir: &Path) -> PathBuf {
+    cache_dir.join(UPDATES_DIR).join(APK_FILE)
+}
+
+async fn download_apk(
+    app: &AppHandle,
+    client: &Client,
+    url: &Url,
+    cache_dir: &Path,
+) -> Result<PathBuf, String> {
+    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
     let response = client
         .get(url.clone())
         .send()
@@ -248,37 +284,83 @@ async fn download_apk(client: &Client, url: &Url, cache_dir: &Path) -> Result<Pa
     if !response.status().is_success() {
         return Err(format!("APK download failed with {}", response.status()));
     }
-    let bytes = response.bytes().await.map_err(|err| err.to_string())?;
+    let total = response.content_length();
     let updates_dir = cache_dir.join(UPDATES_DIR);
     fs::create_dir_all(&updates_dir).map_err(|err| err.to_string())?;
-    let target = updates_dir.join(APK_FILE);
+    let target = cached_apk_path(cache_dir);
     let temp = updates_dir.join("watchit-update.tmp");
-    fs::write(&temp, &bytes).map_err(|err| err.to_string())?;
+    let mut file = File::create(&temp).map_err(|err| err.to_string())?;
+    let mut stream = response.bytes_stream();
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now() - Duration::from_millis(PROGRESS_INTERVAL_MS);
+    let _ = app.emit(PROGRESS_EVENT, compute_progress(0, total));
+
+    while let Some(chunk) = stream.next().await {
+        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err("Update download cancelled".into());
+        }
+        let bytes = match chunk {
+            Ok(data) => data,
+            Err(err) => {
+                drop(file);
+                let _ = fs::remove_file(&temp);
+                return Err(err.to_string());
+            }
+        };
+        if let Err(err) = file.write_all(&bytes) {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err(err.to_string());
+        }
+        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        if last_emit.elapsed() >= Duration::from_millis(PROGRESS_INTERVAL_MS) {
+            last_emit = Instant::now();
+            let _ = app.emit(PROGRESS_EVENT, compute_progress(downloaded, total));
+        }
+    }
+
+    file.flush().map_err(|err| err.to_string())?;
+    drop(file);
     fs::rename(&temp, &target).map_err(|err| err.to_string())?;
+    let _ = app.emit(PROGRESS_EVENT, compute_progress(downloaded, total.or(Some(downloaded))));
     Ok(target)
 }
 
 #[cfg(target_os = "android")]
 fn launch_installer(apk_path: &Path) -> Result<(), String> {
-    use jni::objects::JValue;
+    use jni::objects::{JString, JValue};
 
     use crate::android::{load_class, with_env};
 
     let path_str = apk_path
         .to_str()
         .ok_or_else(|| "Invalid APK path encoding".to_string())?;
-    with_env(|env, context| {
+    let error = with_env(|env, context| {
         let installer_class = load_class(env, context, "app.watchit.mobile.UpdateInstaller")?;
         let path_arg = env.new_string(path_str).map_err(|err| err.to_string())?;
-        env.call_static_method(
-            installer_class,
-            "install",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
-            &[JValue::Object(context), JValue::Object(&path_arg)],
-        )
-        .map_err(|err| err.to_string())?;
-        Ok(())
-    })
+        let result = env
+            .call_static_method(
+                installer_class,
+                "install",
+                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(context), JValue::Object(&path_arg)],
+            )
+            .map_err(|err| err.to_string())?
+            .l()
+            .map_err(|err| err.to_string())?;
+        if result.is_null() {
+            return Ok(String::new());
+        }
+        let jstr = JString::from(result);
+        let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
+        Ok(String::from(value))
+    })?;
+    if !error.trim().is_empty() {
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -303,11 +385,11 @@ pub async fn check_android_update(
 }
 
 #[tauri::command]
-pub async fn install_android_update(app: AppHandle, url: String) -> Result<(), String> {
+pub async fn download_android_update(app: AppHandle, url: String) -> Result<String, String> {
     let valid_url = validate_download_url(&url)?;
     let client = api_client()?;
     let cache_dir = app.path().app_cache_dir().map_err(|err| err.to_string())?;
-    let apk_path = download_apk(&client, &valid_url, &cache_dir).await?;
+    let apk_path = download_apk(&app, &client, &valid_url, &cache_dir).await?;
     if valid_url.as_str().contains("nightly") {
         if let Ok(release) = fetch_release(&client, Channel::Nightly).await {
             if let Ok(data_dir) = app.path().app_data_dir() {
@@ -319,5 +401,27 @@ pub async fn install_android_update(app: AppHandle, url: String) -> Result<(), S
             }
         }
     }
+    Ok(apk_path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn cancel_android_update_download() -> Result<(), String> {
+    DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn launch_android_update(app: AppHandle) -> Result<(), String> {
+    let cache_dir = app.path().app_cache_dir().map_err(|err| err.to_string())?;
+    let apk_path = cached_apk_path(&cache_dir);
+    if !apk_path.is_file() {
+        return Err("Update package is missing. Download the update again.".into());
+    }
     launch_installer(&apk_path)
+}
+
+#[tauri::command]
+pub async fn install_android_update(app: AppHandle, url: String) -> Result<(), String> {
+    let _ = download_android_update(app.clone(), url).await?;
+    launch_android_update(app)
 }
