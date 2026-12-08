@@ -9,6 +9,9 @@
 .stage-transport .lucide { width: 22px; height: 22px; }
 .stage-transport-play { width: 60px; height: 60px; }
 .stage-transport-play .lucide { width: 28px; height: 28px; }
+.stage-transport-spinner { width: 26px; height: 26px; border: 2.5px solid rgb(255 255 255 / .22); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
+.stage-buffering-pill { position: absolute; top: calc(100% + 12px); left: 50%; display: inline-flex; align-items: center; justify-content: center; max-width: min(360px, calc(100vw - 32px)); height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--s1); color: var(--t1-soft); font-size: 12px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; box-shadow: var(--shadow-card); transform: translateX(-50%); pointer-events: none; }
+.stage-buffering-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-overlay > .window-controls { position: absolute; top: 0; right: 0; }
 .player-overlay:has(> .window-controls) .player-top-bar { right: 150px; }
 .player-gradient { position: absolute; left: 0; right: 0; height: 98px; }
@@ -190,6 +193,7 @@
   .player-button .lucide { width: 20px; height: 20px; }
   .time-display { height: 40px; padding: 0 12px; font-size: 13px; line-height: 38px; }
   .undo-skip-pill { left: max(14px, var(--inset-left)); bottom: calc(72px + max(8px, var(--inset-bottom))); height: 40px; font-size: 12px; }
+  .stage-buffering-pill { top: calc(100% + 10px); }
 }
 
 .scrub-osd { gap: 8px; font-variant-numeric: tabular-nums; }

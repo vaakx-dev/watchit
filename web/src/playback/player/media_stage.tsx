@@ -44,7 +44,7 @@ import { is_touch_player, player_control_placement } from './layout_controls';
 import type { SettingsMenuPage } from './settings_menu';
 import { ShortcutsModal } from './shortcuts_modal';
 import { use_sleep_timer } from './sleep_timer';
-import { stage_message } from './stage_message';
+import { buffering_pill_text, stage_loading_layout } from './stage_message';
 import { StageStatus } from './stage_status';
 import { StatsOverlay } from './stats_overlay';
 import { subtitle_css_vars, use_subtitle_style } from './subtitle_style';
@@ -457,15 +457,28 @@ export function MediaStage({ title, source, start, position, next, library, pane
     pip_supported: pip.supported,
   }), [has_episodes, pip.supported, subtitle_menu.options.length, touch, tv]);
 
+  const loading = stage_loading_layout({
+    has_file: file !== null || pc_session !== null,
+    session,
+    state,
+    touch,
+    hud_shown: idle.shown && !locked,
+    ending,
+    error,
+    source_kind: source.kind,
+    start: playback.start,
+  });
+  const switched_note = switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`;
+
   return <div className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
     onPointerMove={idle.move} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume))}>
     {!desktop && !IS_ANDROID_TAURI && <video ref={video} className="stage-video" data-resize={resize_mode} playsInline aria-label={`${title.title} video`} />}
     <div className="stage-surface" {...clicks} onPointerDown={event => { set_menu(null); clicks.onPointerDown(event); }} />
-    <StageStatus message={error ? null : stage_message({ has_file: file !== null || pc_session !== null, session, state })} error={error} transfer={transfer}
-      switched={switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`}
+    {loading.show_status_card && <StageStatus message={loading.message} error={error} transfer={transfer}
+      switched={switched_note}
       starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)}
       on_sources={() => on_panel('sources')}
-      on_retry={source.kind === 'pc' ? undefined : () => playback.restart(state.time, playback.tracks)} />
+      on_retry={source.kind === 'pc' ? undefined : () => playback.restart(state.time, playback.tracks)} />}
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
     {holding_speed && <div className="speed-hold-pill" role="status" aria-live="polite">
       <FastForward aria-hidden="true" />
@@ -511,19 +524,24 @@ export function MediaStage({ title, source, start, position, next, library, pane
           />
         </TopBar>
       </div>
-      {touch && !ending && !error && <div className="stage-center-controls" onPointerDown={event => event.stopPropagation()}>
+      {loading.show_center_controls && <div className="stage-center-controls" onPointerDown={event => event.stopPropagation()}>
         <button type="button" className="stage-transport" aria-label="Seek back 10 seconds"
           onClick={() => { void native_haptic('light'); seek(state.time - 10); }}>
           <RotateCcw />
         </button>
         <button type="button" className="stage-transport stage-transport-play" aria-label={state.paused ? 'Play' : 'Pause'}
-          onClick={toggle_play}>
-          {state.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
+          data-loading={loading.inline_buffering || undefined} onClick={toggle_play}>
+          {loading.inline_buffering
+            ? <span className="stage-transport-spinner" aria-hidden="true" />
+            : state.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
         </button>
         <button type="button" className="stage-transport" aria-label="Seek forward 10 seconds"
           onClick={() => { void native_haptic('light'); seek(state.time + 10); }}>
           <RotateCw />
         </button>
+        {loading.inline_buffering && loading.message && <div className="stage-buffering-pill" role="status" aria-live="polite">
+          <span className="stage-buffering-text">{buffering_pill_text({ message: loading.message, transfer, switched: switched_note })}</span>
+        </div>}
       </div>}
       {captioned && <WindowControls active={idle.shown} />}
       <div className="player-bottom" onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
