@@ -121,6 +121,9 @@ fn sync_playback_state(app: &AppHandle, paused: bool, idle: bool) {
     };
     if let Some(controls) = app.try_state::<MediaControls>() {
         controls.set_status(status);
+        if idle {
+            controls.clear_metadata();
+        }
     }
     tray::set_playback_state(app, !paused && !idle, !idle);
 }

@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -7,7 +6,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window};
 
-use crate::logging;
+use crate::{logging, storage};
 
 const STATE_FILE: &str = "window-state.json";
 const DEBOUNCE_MS: u64 = 400;
@@ -54,8 +53,7 @@ impl StateSaver {
     }
 
     pub fn load(&self) -> Option<WindowState> {
-        let raw = fs::read_to_string(&self.path).ok()?;
-        serde_json::from_str(&raw).ok()
+        storage::read_json(&self.path)
     }
 
     pub fn schedule(&self, app: &AppHandle, state: WindowState) {
@@ -77,18 +75,10 @@ impl StateSaver {
         let Some(state) = state else {
             return;
         };
-        if let Err(error) = write_state(&self.path, state) {
+        if let Err(error) = storage::write_json(&self.path, &state) {
             logging::log("window-state", format!("cannot save window state: {error}"));
         }
     }
-}
-
-fn write_state(path: &PathBuf, state: WindowState) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let json = serde_json::to_string_pretty(&state).unwrap_or_default();
-    fs::write(path, json)
 }
 
 pub fn capture(window: &Window) -> Option<WindowState> {

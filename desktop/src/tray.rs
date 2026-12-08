@@ -1,5 +1,4 @@
-use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +7,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::player::Player;
-use crate::{autostart, logging, window};
+use crate::{autostart, logging, storage, window};
 
 const TRAY_ID: &str = "watchit";
 const OPEN: &str = "open";
@@ -160,18 +159,12 @@ fn toggle_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {
     item.set_checked(autostart::is_enabled(app)).ok();
 }
 
-fn load_prefs(path: &PathBuf) -> TrayPrefs {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+fn load_prefs(path: &Path) -> TrayPrefs {
+    storage::read_json(path).unwrap_or_default()
 }
 
-fn save_prefs(path: &PathBuf, prefs: TrayPrefs) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&prefs) {
-        let _ = fs::write(path, json);
+fn save_prefs(path: &Path, prefs: TrayPrefs) {
+    if let Err(error) = storage::write_json(path, &prefs) {
+        logging::log("tray", format!("cannot save tray prefs: {error}"));
     }
 }

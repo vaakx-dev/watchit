@@ -21,6 +21,10 @@ impl RotatingLog {
         Self { path, max_bytes }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn write_line(&mut self, line: &str) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
@@ -70,6 +74,32 @@ pub fn init(app: &AppHandle) {
     };
     let path = data_dir.join("logs").join(LOG_FILE_NAME);
     let _ = LOGGER.set(Mutex::new(RotatingLog::new(path, MAX_LOG_BYTES)));
+}
+
+pub fn read_recent_logs(max_bytes: usize) -> String {
+    let Some(logger) = LOGGER.get() else {
+        return String::new();
+    };
+    let path = match logger.lock() {
+        Ok(guard) => guard.path().to_path_buf(),
+        Err(_) => return String::new(),
+    };
+    let mut combined = String::new();
+    let backup = backup_path(&path);
+    if let Ok(old) = fs::read_to_string(&backup) {
+        combined.push_str(&old);
+    }
+    if let Ok(current) = fs::read_to_string(&path) {
+        combined.push_str(&current);
+    }
+    if combined.len() <= max_bytes {
+        return combined;
+    }
+    let mut start = combined.len() - max_bytes;
+    while start < combined.len() && !combined.is_char_boundary(start) {
+        start += 1;
+    }
+    combined[start..].to_string()
 }
 
 pub fn log(target: &str, message: impl AsRef<str>) {

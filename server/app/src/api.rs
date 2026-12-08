@@ -87,6 +87,7 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
         .merge(watchit_remote::router(Remote::new(listen)))
         .merge(watchit_sync::router(sync.clone()))
         .merge(crate::about::router())
+        .merge(crate::maintenance::router(context.clone()))
         .layer(middleware::from_fn(require_viewer));
     let router = Router::new()
         .merge(watchit_profiles::router(profiles))
