@@ -54,7 +54,9 @@ async function copy_diagnostics_text(text: string): Promise<boolean> {
 async function native_diagnostics_snapshot(): Promise<string | null> {
   if (!IS_DESKTOP && !IS_ANDROID_TAURI) return null;
   try {
-    const text = await invoke<string>('export_diagnostics');
+    const text = IS_DESKTOP
+      ? await invoke<string>('get_diagnostics')
+      : await invoke<string>('native_get_diagnostics');
     return text ? redact_diagnostics(text) : null;
   } catch {
     return null;
