@@ -28,7 +28,7 @@
 .sync-manual-fields { display: grid; gap: var(--space-3); }
 .sync-field { display: grid; gap: 6px; }
 .sync-field label { color: var(--t2); font-size: var(--type-meta); font-weight: 600; }
-.sync-field input { width: 100%; height: 34px; padding: 0 var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); color: var(--text); font-size: var(--type-card); transition: border-color .15s ease, background-color .15s ease; }
+.sync-field input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); color: var(--text); font-size: var(--type-card); line-height: normal; transition: border-color .15s ease, background-color .15s ease; }
 .sync-field input:focus { outline: none; border-color: var(--indicator); background: var(--raised-focus); box-shadow: 0 0 0 1px var(--indicator); }
 .sync-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 
