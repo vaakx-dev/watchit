@@ -197,7 +197,7 @@ async function run_android_check(channel: UpdateChannel): Promise<void> {
       ...state,
       channel,
       status: 'error',
-      error: format_install_error(cause),
+      error: format_error(cause),
       progress: null,
     });
   }

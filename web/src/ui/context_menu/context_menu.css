@@ -3,7 +3,7 @@
 
 .ctx-panel { display: grid; border: 1px solid var(--border); background: var(--surface); color: var(--text); box-shadow: var(--shadow-panel); overflow: hidden; }
 .ctx-panel[data-mode="floating"] { position: fixed; min-width: 210px; max-width: min(300px, calc(100vw - 24px)); padding: 6px; border-radius: var(--radius-card); animation: ctx-pop .14s ease both; }
-.ctx-panel[data-mode="sheet"] { width: min(520px, 100%); max-height: 82dvh; padding: 10px var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 12px 12px 0 0; animation: ctx-sheet .2s ease both; }
+.ctx-panel[data-mode="sheet"] { width: min(520px, 100%); max-height: 82dvh; padding: 10px var(--space-3) calc(var(--space-4) + var(--inset-bottom)); border-width: 1px 0 0; border-radius: 12px 12px 0 0; animation: ctx-sheet .2s ease both; }
 
 .ctx-handle { width: 38px; height: 4px; margin: 0 auto var(--space-2); border-radius: var(--radius-full); background: var(--border-strong); }
 .ctx-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 6px 10px 8px; border-bottom: 1px solid var(--border-subtle); }

@@ -33,6 +33,7 @@
     public static void showStartupLoading();
     public static void showStartupError(java.lang.String);
     public static void clearStartupOverlay();
+    public static void reapplyWindowInsets();
     public static java.lang.String permissionsJson(android.content.Context);
     public static void requestPermission(java.lang.String);
     public static void openAppSettings();

@@ -6,10 +6,25 @@ pub mod player;
 pub mod system;
 pub mod updater;
 
+use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
 use tauri::{App, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 const MAIN_WINDOW: &str = "main";
+const PAGE_BG: Color = Color(0x14, 0x14, 0x14, 255);
+
+#[cfg(target_os = "android")]
+fn notify_page_loaded() {
+    let _ = android::with_env(|env, context| {
+        let class = android::load_class(env, context, "app.watchit.mobile.SystemBridge")?;
+        env.call_static_method(class, "reapplyWindowInsets", "()V", &[])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_page_loaded() {}
 
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
@@ -17,7 +32,12 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(embedded::ManagedServer::default());
     let blank = Url::parse("about:blank")?;
     WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(blank))
-        .background_color(Color(0, 0, 0, 255))
+        .background_color(PAGE_BG)
+        .on_page_load(|_window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                notify_page_loaded();
+            }
+        })
         .build()?;
     network::start_monitor();
     embedded::launch_async(handle);

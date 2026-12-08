@@ -130,6 +130,13 @@ object SystemBridge {
   }
 
   @JvmStatic
+  fun reapplyWindowInsets() {
+    mainHandler.post {
+      MainActivity.current?.reapplyWindowInsets()
+    }
+  }
+
+  @JvmStatic
   fun permissionsJson(context: Context): String {
     val appContext = context.applicationContext
     val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

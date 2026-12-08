@@ -35,6 +35,7 @@ import androidx.annotation.OptIn
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
@@ -58,6 +59,7 @@ class MainActivity : TauriActivity() {
   private var webViewConfigured = false
   private var pipReceiverRegistered = false
   private var pendingUpdateApkPath: String? = null
+  private var latestInsets: WindowInsetsCompat? = null
 
   private val notificationPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission()
@@ -91,6 +93,7 @@ class MainActivity : TauriActivity() {
     private const val PREFS_PERMISSIONS = "watchit_permissions"
     private const val KEY_NOTIFICATIONS_REQUESTED = "notifications_requested"
     private const val CONTROLS_PADDING_BUMP = 0.14f
+    private const val PAGE_BACKGROUND = 0xFF141414.toInt()
 
     @Volatile
     var current: MainActivity? = null
@@ -99,12 +102,13 @@ class MainActivity : TauriActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge(
-      statusBarStyle = SystemBarStyle.dark(Color.BLACK),
-      navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+      statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
     )
     super.onCreate(savedInstanceState)
     current = this
     volumeControlStream = AudioManager.STREAM_MUSIC
+    configureEdgeToEdgeWindow()
     applyDarkSystemBars()
     installWindowInsets()
     registerBackHandler()
@@ -116,6 +120,7 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     configureWebViewIfNeeded()
+    reapplyWindowInsets()
     SystemBridge.emitPermissionsChanged(this)
   }
 
@@ -140,6 +145,7 @@ class MainActivity : TauriActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     configureWebViewIfNeeded()
+    reapplyWindowInsets()
     if (hasFocus && videoLayerActive) {
       hideSystemBars()
     }
@@ -218,7 +224,7 @@ class MainActivity : TauriActivity() {
     val root = findViewById<FrameLayout>(android.R.id.content) ?: return
     clearStartupOverlay()
     val overlay = FrameLayout(this).apply {
-      setBackgroundColor(Color.BLACK)
+      setBackgroundColor(PAGE_BACKGROUND)
       layoutParams = FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT
@@ -241,7 +247,7 @@ class MainActivity : TauriActivity() {
     val root = findViewById<FrameLayout>(android.R.id.content) ?: return
     clearStartupOverlay()
     val overlay = FrameLayout(this).apply {
-      setBackgroundColor(Color.BLACK)
+      setBackgroundColor(PAGE_BACKGROUND)
       layoutParams = FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT
@@ -290,6 +296,7 @@ class MainActivity : TauriActivity() {
     (existing.parent as? ViewGroup)?.removeView(existing)
     startupOverlay = null
     configureWebViewIfNeeded()
+    reapplyWindowInsets()
   }
 
   fun requestNotificationsIfNeeded() {
@@ -347,7 +354,7 @@ class MainActivity : TauriActivity() {
     videoLayerActive = active
     val view = playerView ?: if (active) ensurePlayerView() else null
     view?.visibility = if (active) View.VISIBLE else View.GONE
-    findWebView()?.setBackgroundColor(if (active) Color.TRANSPARENT else Color.BLACK)
+    findWebView()?.setBackgroundColor(if (active) Color.TRANSPARENT else PAGE_BACKGROUND)
     if (active) {
       if (!orientationLocked) {
         requestedOrientation = playbackLandscapeOrientation()
@@ -631,47 +638,88 @@ class MainActivity : TauriActivity() {
     subView.setStyle(style)
   }
 
-  private fun injectCutoutInsets(insets: WindowInsetsCompat) {
+  fun reapplyWindowInsets() {
+    val insets = latestInsets
+    if (insets != null) {
+      injectWindowInsets(insets)
+      return
+    }
+    requestInsetsUpdate()
+  }
+
+  private fun configureEdgeToEdgeWindow() {
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    @Suppress("DEPRECATION")
+    window.statusBarColor = Color.TRANSPARENT
+    @Suppress("DEPRECATION")
+    window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isStatusBarContrastEnforced = false
+      window.isNavigationBarContrastEnforced = false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      window.attributes = window.attributes.apply {
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+      }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      window.attributes = window.attributes.apply {
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+      }
+    }
+  }
+
+  private fun pxToCssPx(px: Int, density: Float): Int =
+    kotlin.math.ceil(px / density).toInt().coerceAtLeast(0)
+
+  private fun injectWindowInsets(insets: WindowInsetsCompat) {
     val webView = findWebView() ?: return
-    val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
     val density = resources.displayMetrics.density.coerceAtLeast(1f)
-    val top = (cutout.top / density).toInt()
-    val right = (cutout.right / density).toInt()
-    val bottom = (cutout.bottom / density).toInt()
-    val left = (cutout.left / density).toInt()
+    val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+    val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+    val safeSource = if (videoLayerActive) {
+      cutout
+    } else {
+      insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    }
+    val safeTop = pxToCssPx(safeSource.top, density)
+    val safeRight = pxToCssPx(safeSource.right, density)
+    val safeBottom = if (ime.bottom > 0) 0 else pxToCssPx(safeSource.bottom, density)
+    val safeLeft = pxToCssPx(safeSource.left, density)
+    val cutoutTop = pxToCssPx(cutout.top, density)
+    val cutoutRight = pxToCssPx(cutout.right, density)
+    val cutoutBottom = pxToCssPx(cutout.bottom, density)
+    val cutoutLeft = pxToCssPx(cutout.left, density)
+    val imeBottom = pxToCssPx(ime.bottom, density)
     val script = "(function(){var s=document.documentElement&&document.documentElement.style;if(!s)return;" +
-      "s.setProperty('--cutout-top','${top}px');" +
-      "s.setProperty('--cutout-right','${right}px');" +
-      "s.setProperty('--cutout-bottom','${bottom}px');" +
-      "s.setProperty('--cutout-left','${left}px');})()"
+      "s.setProperty('--safe-top','${safeTop}px');" +
+      "s.setProperty('--safe-right','${safeRight}px');" +
+      "s.setProperty('--safe-bottom','${safeBottom}px');" +
+      "s.setProperty('--safe-left','${safeLeft}px');" +
+      "s.setProperty('--cutout-top','${cutoutTop}px');" +
+      "s.setProperty('--cutout-right','${cutoutRight}px');" +
+      "s.setProperty('--cutout-bottom','${cutoutBottom}px');" +
+      "s.setProperty('--cutout-left','${cutoutLeft}px');" +
+      "s.setProperty('--ime-bottom','${imeBottom}px');})()"
     webView.evaluateJavascript(script, null)
   }
 
   private fun installWindowInsets() {
     val root = findViewById<View>(android.R.id.content) ?: return
-    root.setBackgroundColor(Color.BLACK)
+    root.setBackgroundColor(PAGE_BACKGROUND)
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-      injectCutoutInsets(insets)
-      if (videoLayerActive) {
-        view.setPadding(0, 0, 0, 0)
-        insets
-      } else {
-        val types = WindowInsetsCompat.Type.systemBars() or
-          WindowInsetsCompat.Type.displayCutout() or
-          WindowInsetsCompat.Type.ime()
-        val bars = insets.getInsets(types)
-        view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-        WindowInsetsCompat.CONSUMED
+      latestInsets = insets
+      injectWindowInsets(insets)
+      val imeBottom = if (videoLayerActive) 0 else insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      if (view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != imeBottom) {
+        view.setPadding(0, 0, 0, imeBottom)
       }
+      insets
     }
     ViewCompat.requestApplyInsets(root)
   }
 
   private fun requestInsetsUpdate() {
     val root = findViewById<View>(android.R.id.content) ?: return
-    if (videoLayerActive) {
-      root.setPadding(0, 0, 0, 0)
-    }
     ViewCompat.requestApplyInsets(root)
   }
 

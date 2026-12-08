@@ -47,7 +47,7 @@
   --on-watching: #052e14;
   --window-close: #c42b1c;
   --scrim: rgb(20 20 20 / .84);
-  --accent: var(--ink);
+  --accent: #1faaff;
   --on-accent: var(--on-ink);
   --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
   --accent-border: color-mix(in srgb, var(--accent) 28%, var(--raised));
@@ -57,7 +57,7 @@
   --want: #969696;
   --watching: #4ade80;
   --paused: #eab308;
-  --watched: var(--ink);
+  --watched: var(--accent);
   --dropped: #ee3039;
   --fav: #ef78b6;
   --star: #f2f2f2;
@@ -100,6 +100,10 @@
   --poster-width: clamp(104px, calc((100vw - 2 * var(--gutter) - 84px) / 7), 190px);
   --bar-height: 56px;
   --tabs-height: 60px;
+  --inset-top: max(env(safe-area-inset-top, 0px), var(--safe-top, 0px), var(--cutout-top, 0px));
+  --inset-right: max(env(safe-area-inset-right, 0px), var(--safe-right, 0px), var(--cutout-right, 0px));
+  --inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px), var(--cutout-bottom, 0px));
+  --inset-left: max(env(safe-area-inset-left, 0px), var(--safe-left, 0px), var(--cutout-left, 0px));
 }
 
 [data-status="want"] { --status: var(--want); }

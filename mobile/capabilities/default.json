@@ -2,7 +2,13 @@
   "identifier": "default",
   "windows": ["main"],
   "remote": {
-    "urls": ["http://*/*", "https://*/*"]
+    "urls": [
+      "http://127.0.0.1:*/*",
+      "http://*:*/*",
+      "https://*:*/*",
+      "http://*/*",
+      "https://*/*"
+    ]
   },
   "permissions": [
     "core:default",
