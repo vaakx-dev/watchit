@@ -57,6 +57,10 @@ describe('android updates channel persistence and state handling', () => {
   it('formats install permission errors with actionable Android recovery text', () => {
     expect(format_install_error('REQUEST_INSTALL_PACKAGES permission denied')).toContain('Install unknown apps');
     expect(format_install_error(new Error('Unknown sources not allowed'))).toContain('Install unknown apps');
+    expect(format_install_error('install_packages blocked')).toContain('Install unknown apps');
+    expect(format_install_error('Command check_android_update not allowed. Permissions associated with this command: ...'))
+      .toBe('Command check_android_update not allowed. Permissions associated with this command: ...');
+    expect(format_install_error(new Error('Permission denied by ACL'))).toBe('Permission denied by ACL');
     expect(format_install_error(new Error('Network timeout'))).toBe('Network timeout');
   });
 

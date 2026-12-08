@@ -17,14 +17,19 @@ object NetworkMonitor {
   private val networks = ConcurrentHashMap<Network, NetworkCapabilities>()
   private var manager: ConnectivityManager? = null
   private var callback: ConnectivityManager.NetworkCallback? = null
+  private var wasConnected = false
 
   @JvmStatic
   private external fun onNetworkChanged(stateJson: String)
 
   private val emitRunnable = Runnable {
-    val payload = snapshotJson()
+    val state = collectState()
+    if (state.connected) {
+      NativePlayerController.onNetworkRestored()
+    }
+    wasConnected = state.connected
     try {
-      onNetworkChanged(payload)
+      onNetworkChanged(state.toJson())
     } catch (_: UnsatisfiedLinkError) {
     }
   }
@@ -36,6 +41,7 @@ object NetworkMonitor {
       stopInternal()
       val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         ?: return@post
+      seedActiveNetwork(cm)
       val cb = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
           cm.getNetworkCapabilities(network)?.let { networks[network] = it }
@@ -58,12 +64,20 @@ object NetworkMonitor {
       cm.registerNetworkCallback(request, cb)
       manager = cm
       callback = cb
+      scheduleEmit()
     }
   }
 
   @JvmStatic
   fun stop() {
     mainHandler.post { stopInternal() }
+  }
+
+  private fun seedActiveNetwork(cm: ConnectivityManager) {
+    val active = cm.activeNetwork ?: return
+    val caps = cm.getNetworkCapabilities(active) ?: return
+    networks[active] = caps
+    wasConnected = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
   }
 
   private fun stopInternal() {
@@ -79,6 +93,7 @@ object NetworkMonitor {
     networks.clear()
     manager = null
     callback = null
+    wasConnected = false
   }
 
   private fun scheduleEmit() {
@@ -86,7 +101,7 @@ object NetworkMonitor {
     mainHandler.postDelayed(emitRunnable, DEBOUNCE_MS)
   }
 
-  private fun snapshotJson(): String {
+  private fun collectState(): Snapshot {
     var connected = false
     var wifi = false
     var cellular = false
@@ -105,11 +120,22 @@ object NetworkMonitor {
         vpn = true
       }
     }
-    val json = JSONObject()
-    json.put("connected", connected)
-    json.put("wifi", wifi)
-    json.put("cellular", cellular)
-    json.put("vpn", vpn)
-    return json.toString()
+    return Snapshot(connected, wifi, cellular, vpn)
+  }
+
+  private data class Snapshot(
+    val connected: Boolean,
+    val wifi: Boolean,
+    val cellular: Boolean,
+    val vpn: Boolean,
+  ) {
+    fun toJson(): String {
+      val json = JSONObject()
+      json.put("connected", connected)
+      json.put("wifi", wifi)
+      json.put("cellular", cellular)
+      json.put("vpn", vpn)
+      return json.toString()
+    }
   }
 }

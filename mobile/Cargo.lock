@@ -7440,6 +7440,7 @@ dependencies = [
 name = "watchit-mobile"
 version = "0.4.0"
 dependencies = [
+ "futures-util",
  "jni 0.21.1",
  "ndk-context",
  "reqwest 0.12.28",
@@ -7448,6 +7449,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
  "watchit-server",
 ]
 

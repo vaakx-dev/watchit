@@ -119,6 +119,13 @@ pub fn validate_speed(speed: f32) -> Result<f32, String> {
     Ok(speed)
 }
 
+pub fn validate_player_volume(level: f32) -> Result<f32, String> {
+    if !level.is_finite() || !(0.0..=1.0).contains(&level) {
+        return Err("Player volume must be between 0.0 and 1.0".into());
+    }
+    Ok(level)
+}
+
 pub fn validate_resize_mode(mode: &str) -> Result<&'static str, String> {
     match mode.trim() {
         "fit" => Ok("fit"),
@@ -234,6 +241,43 @@ mod platform {
             let class = load_class(env, context, CONTROLLER_CLASS)?;
             env.call_static_method(class, "setSpeed", "(F)V", &[JValue::Float(speed)])
                 .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn set_volume(level: f32) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, CONTROLLER_CLASS)?;
+            env.call_static_method(class, "setVolume", "(F)V", &[JValue::Float(level)])
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn set_muted(muted: bool) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, CONTROLLER_CLASS)?;
+            env.call_static_method(
+                class,
+                "setMuted",
+                "(Z)V",
+                &[JValue::Bool(u8::from(muted))],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn set_controls_visible(visible: bool) -> Result<(), String> {
+        with_env(|env, context| {
+            let class = load_class(env, context, CONTROLLER_CLASS)?;
+            env.call_static_method(
+                class,
+                "setControlsVisible",
+                "(Z)V",
+                &[JValue::Bool(u8::from(visible))],
+            )
+            .map_err(|err| err.to_string())?;
             Ok(())
         })
     }
@@ -360,6 +404,18 @@ mod platform {
         Err("Native Android player is only supported on Android".into())
     }
 
+    pub fn set_volume(_level: f32) -> Result<(), String> {
+        Err("Native Android player is only supported on Android".into())
+    }
+
+    pub fn set_muted(_muted: bool) -> Result<(), String> {
+        Err("Native Android player is only supported on Android".into())
+    }
+
+    pub fn set_controls_visible(_visible: bool) -> Result<(), String> {
+        Err("Native Android player is only supported on Android".into())
+    }
+
     pub fn set_resize_mode(_mode: &str) -> Result<(), String> {
         Err("Native Android player is only supported on Android".into())
     }
@@ -426,6 +482,22 @@ pub fn native_player_seek(position_ms: i64) -> Result<(), String> {
 pub fn native_player_set_speed(speed: f32) -> Result<(), String> {
     let valid = validate_speed(speed)?;
     platform::set_speed(valid)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_player_set_volume(level: f32) -> Result<(), String> {
+    let valid = validate_player_volume(level)?;
+    platform::set_volume(valid)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_player_set_muted(muted: bool) -> Result<(), String> {
+    platform::set_muted(muted)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn native_player_set_controls_visible(visible: bool) -> Result<(), String> {
+    platform::set_controls_visible(visible)
 }
 
 #[tauri::command(rename_all = "snake_case")]

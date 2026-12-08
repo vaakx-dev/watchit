@@ -1,5 +1,3 @@
-import { listen_android_back } from '../platform/android_player';
-
 type BackHandler = () => boolean;
 
 interface WatchitWindow extends Window {
@@ -51,12 +49,8 @@ function install_back_handler(): () => void {
   if (typeof window === 'undefined') return () => undefined;
   const win = window as WatchitWindow;
   win.__watchitHandleBack = handle_hardware_back;
-  const unlisten = listen_android_back(() => {
-    handle_hardware_back();
-  });
   return () => {
     if (win.__watchitHandleBack === handle_hardware_back) delete win.__watchitHandleBack;
-    unlisten();
   };
 }
 

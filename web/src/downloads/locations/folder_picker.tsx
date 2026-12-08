@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, X } from 'lucide-react';
+import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { bytes } from '../../torrents/format';
 import { FolderRows } from './folder_rows';
 import { use_folders } from './use_folders';
@@ -14,6 +15,7 @@ export function FolderPicker({ title, confirm, start, on_pick, on_close }: Props
   const shown = listing?.path ?? null;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
+  use_dialog_back(dialog);
   useEffect(() => { if (listing) set_typed(listing.path ?? ''); }, [listing]);
 
   function go(event: FormEvent) {

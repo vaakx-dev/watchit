@@ -1,8 +1,10 @@
 package app.watchit.mobile
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -17,13 +19,13 @@ object SystemBridge {
   private val mainHandler = Handler(Looper.getMainLooper())
 
   @JvmStatic
-  private external fun onBackPressed()
-
-  @JvmStatic
   private external fun onDeepLink(url: String)
 
   @JvmStatic
   private external fun onPermissionsChanged(stateJson: String)
+
+  @JvmStatic
+  private external fun onRetryStartup()
 
   @JvmStatic
   fun setOrientationLock(locked: Boolean) {
@@ -97,6 +99,44 @@ object SystemBridge {
   }
 
   @JvmStatic
+  fun isTv(context: Context): Boolean {
+    val appContext = context.applicationContext
+    if (appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
+      return true
+    }
+    val uiMode = appContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+  }
+
+  @JvmStatic
+  fun showStartupLoading() {
+    mainHandler.post {
+      MainActivity.current?.showStartupLoading()
+    }
+  }
+
+  @JvmStatic
+  fun showStartupError(message: String) {
+    mainHandler.post {
+      MainActivity.current?.showStartupError(message)
+    }
+  }
+
+  @JvmStatic
+  fun clearStartupOverlay() {
+    mainHandler.post {
+      MainActivity.current?.clearStartupOverlay()
+    }
+  }
+
+  @JvmStatic
+  fun reapplyWindowInsets() {
+    mainHandler.post {
+      MainActivity.current?.reapplyWindowInsets()
+    }
+  }
+
+  @JvmStatic
   fun permissionsJson(context: Context): String {
     val appContext = context.applicationContext
     val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -138,13 +178,6 @@ object SystemBridge {
     }
   }
 
-  fun emitBack() {
-    try {
-      onBackPressed()
-    } catch (_: UnsatisfiedLinkError) {
-    }
-  }
-
   fun emitDeepLink(url: String) {
     if (url.isBlank()) return
     try {
@@ -157,6 +190,13 @@ object SystemBridge {
     val payload = permissionsJson(context)
     try {
       onPermissionsChanged(payload)
+    } catch (_: UnsatisfiedLinkError) {
+    }
+  }
+
+  fun emitRetryStartup() {
+    try {
+      onRetryStartup()
     } catch (_: UnsatisfiedLinkError) {
     }
   }

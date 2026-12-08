@@ -9,6 +9,7 @@ import { NearEnd } from '../../ui/near_end';
 import { OfflineBar } from '../../ui/offline/offline_bar';
 import { downloaded_title_ids } from '../../ui/offline/use_online';
 import { PullToRefresh } from '../../ui/pull_to_refresh';
+import { LibraryTabs } from '../library_tabs';
 import type { LibraryPage, LibraryQuery, LibrarySort, Shelf } from '../types';
 import type { Library } from '../use_library';
 import { use_library_titles } from '../use_library_titles';
@@ -82,6 +83,7 @@ export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) 
   return <PullToRefresh on_refresh={() => { library.refresh(); retry(); }}>
     <section className="myshows page-gutter" aria-labelledby="page-title">
       <h1 className="sr-only" id="page-title">My shows</h1>
+      <LibraryTabs active="mine" />
       <ShelfPills shelf={shelf} counts={counts} />
       <OfflineBar
         downloaded_only={downloaded_only}

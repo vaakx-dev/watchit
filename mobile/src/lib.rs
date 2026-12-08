@@ -6,20 +6,41 @@ pub mod player;
 pub mod system;
 pub mod updater;
 
+use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
-use tauri::{App, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{App, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 const MAIN_WINDOW: &str = "main";
+const PAGE_BG: Color = Color(0x14, 0x14, 0x14, 255);
+
+#[cfg(target_os = "android")]
+fn notify_page_loaded() {
+    let _ = android::with_env(|env, context| {
+        let class = android::load_class(env, context, "app.watchit.mobile.SystemBridge")?;
+        env.call_static_method(class, "reapplyWindowInsets", "()V", &[])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_page_loaded() {}
 
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     android::set_app_handle(handle.clone());
-    let port = embedded::start(&handle)?;
-    network::start_monitor();
-    let url = Url::parse(&embedded::local_url(port))?;
-    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
-        .background_color(Color(0, 0, 0, 255))
+    app.manage(embedded::ManagedServer::default());
+    let blank = Url::parse("about:blank")?;
+    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(blank))
+        .background_color(PAGE_BG)
+        .on_page_load(|_window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                notify_page_loaded();
+            }
+        })
         .build()?;
+    network::start_monitor();
+    embedded::launch_async(handle);
     Ok(())
 }
 
@@ -28,14 +49,20 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             updater::check_android_update,
+            updater::download_android_update,
+            updater::cancel_android_update_download,
+            updater::launch_android_update,
             updater::install_android_update,
             player::native_player_load,
             player::native_player_play,
             player::native_player_pause,
             player::native_player_seek,
             player::native_player_set_speed,
+            player::native_player_set_volume,
+            player::native_player_set_muted,
             player::native_player_set_resize_mode,
             player::native_player_set_subtitle_style,
+            player::native_player_set_controls_visible,
             player::native_player_set_subtitle,
             player::native_player_set_audio,
             player::native_player_stop,
@@ -51,6 +78,8 @@ pub fn run() {
             system::native_get_permissions,
             system::native_request_permission,
             system::native_open_app_settings,
+            system::take_pending_deep_link,
+            system::native_is_tv,
             background::set_background_activity,
         ])
         .setup(setup)

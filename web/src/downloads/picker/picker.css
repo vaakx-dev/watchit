@@ -18,8 +18,10 @@
 .picker-foot .notify-switch-group { flex: 1 1 260px; }
 .picker-actions { display: flex; gap: var(--space-2); margin-left: auto; }
 
-@media (max-width: 640px) {
-  .picker-dialog { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; }
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .picker-dialog { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; padding-left: var(--inset-left); padding-right: var(--inset-right); }
+  .picker-head { padding-top: max(var(--space-4), var(--inset-top)); }
+  .picker-foot { padding-bottom: max(var(--space-3), var(--inset-bottom)); }
   .picker-actions { flex: 1; }
   .picker-actions .button { flex: 1; }
 }

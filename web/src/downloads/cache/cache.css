@@ -15,5 +15,5 @@
 .cache-foot { display: flex; justify-content: flex-end; }
 
 @media (max-width: 760px) {
-  .cache-dialog { width: 100%; max-width: 520px; margin: auto auto 0; padding: var(--space-4) var(--space-4) calc(18px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; }
+  .cache-dialog { width: 100%; max-width: 520px; margin: auto auto 0; padding: var(--space-4) var(--space-4) calc(12px + var(--inset-bottom)); border-radius: 12px 12px 0 0; }
 }

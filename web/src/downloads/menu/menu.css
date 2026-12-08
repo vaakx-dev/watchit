@@ -8,7 +8,7 @@
 .action-menu-item[data-danger] { color: var(--dropped); }
 .action-menu-item[data-danger] .lucide { color: var(--dropped); }
 
-.action-menu[data-layout="sheet"] { inset: auto 0 0; width: 100%; max-width: 520px; max-height: 88dvh; margin: 0 auto; padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; transition: translate .2s ease-out; }
+.action-menu[data-layout="sheet"] { inset: auto 0 0; width: 100%; max-width: 520px; max-height: 88dvh; margin: 0 auto; padding: 10px 16px calc(12px + var(--inset-bottom)); border-width: 1px 0 0; border-radius: 12px 12px 0 0; transition: translate .2s ease-out; }
 .action-menu[data-layout="sheet"]::backdrop { background: var(--scrim); }
 .action-menu[data-layout="sheet"] .action-menu-head { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .action-menu-grab { grid-column: 1 / -1; justify-self: center; width: 36px; height: 4px; margin-bottom: 2px; border-radius: 2px; background: var(--s3); }

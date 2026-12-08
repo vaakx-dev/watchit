@@ -2,19 +2,31 @@
   "identifier": "default",
   "windows": ["main"],
   "remote": {
-    "urls": ["http://*/*", "https://*/*"]
+    "urls": [
+      "http://127.0.0.1:*/*",
+      "http://*:*/*",
+      "https://*:*/*",
+      "http://*/*",
+      "https://*/*"
+    ]
   },
   "permissions": [
     "core:default",
     "allow-check-android-update",
+    "allow-download-android-update",
+    "allow-cancel-android-update-download",
+    "allow-launch-android-update",
     "allow-install-android-update",
     "allow-native-player-load",
     "allow-native-player-play",
     "allow-native-player-pause",
     "allow-native-player-seek",
     "allow-native-player-set-speed",
+    "allow-native-player-set-volume",
+    "allow-native-player-set-muted",
     "allow-native-player-set-resize-mode",
     "allow-native-player-set-subtitle-style",
+    "allow-native-player-set-controls-visible",
     "allow-native-player-set-subtitle",
     "allow-native-player-set-audio",
     "allow-native-player-stop",
@@ -30,6 +42,8 @@
     "allow-native-get-permissions",
     "allow-native-request-permission",
     "allow-native-open-app-settings",
+    "allow-take-pending-deep-link",
+    "allow-native-is-tv",
     "allow-set-background-activity"
   ]
 }

@@ -1,19 +1,41 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use watchit_server::{EmbeddedConfig, EmbeddedServer};
 
 use crate::android;
 
+const MAIN_WINDOW: &str = "main";
+const STARTUP_TIMEOUT_SECS: u64 = 15;
+
 #[cfg(target_os = "android")]
 const WEB_ASSETS_CLASS: &str = "app.watchit.mobile.WebAssets";
+
+#[cfg(target_os = "android")]
+const SYSTEM_BRIDGE_CLASS: &str = "app.watchit.mobile.SystemBridge";
+
+static STARTUP_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 pub struct ManagedServer {
     server: Mutex<Option<EmbeddedServer>>,
 }
 
+impl Default for ManagedServer {
+    fn default() -> Self {
+        Self {
+            server: Mutex::new(None),
+        }
+    }
+}
+
 impl ManagedServer {
+    pub fn set(&self, server: EmbeddedServer) {
+        *self.server.lock().unwrap() = Some(server);
+    }
+
     pub async fn stop(&self) {
         let server = self.server.lock().unwrap().take();
         if let Some(server) = server {
@@ -28,12 +50,12 @@ fn prepare_web_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
 
     let dir = app
         .path()
-        .app_cache_dir()
+        .app_data_dir()
         .map_err(|err| err.to_string())?
         .join("web");
     let target = dir
         .to_str()
-        .ok_or_else(|| "Invalid web cache directory encoding".to_string())?;
+        .ok_or_else(|| "Invalid web directory encoding".to_string())?;
     android::with_env(|env, context| {
         let class = android::load_class(env, context, WEB_ASSETS_CLASS)?;
         let dir_arg = env.new_string(target).map_err(|err| err.to_string())?;
@@ -59,30 +81,120 @@ fn prepare_web_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
     Ok(dir.exists().then_some(dir))
 }
 
+#[cfg(target_os = "android")]
+fn notify_startup_loading() {
+    let _ = android::with_env(|env, context| {
+        let class = android::load_class(env, context, SYSTEM_BRIDGE_CLASS)?;
+        env.call_static_method(class, "showStartupLoading", "()V", &[])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_startup_loading() {}
+
+#[cfg(target_os = "android")]
+fn notify_startup_error(message: &str) {
+    use jni::objects::JValue;
+
+    let _ = android::with_env(|env, context| {
+        let class = android::load_class(env, context, SYSTEM_BRIDGE_CLASS)?;
+        let arg = env.new_string(message).map_err(|err| err.to_string())?;
+        env.call_static_method(
+            class,
+            "showStartupError",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&arg)],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_startup_error(_message: &str) {}
+
+#[cfg(target_os = "android")]
+fn notify_startup_ready() {
+    let _ = android::with_env(|env, context| {
+        let class = android::load_class(env, context, SYSTEM_BRIDGE_CLASS)?;
+        env.call_static_method(class, "clearStartupOverlay", "()V", &[])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_startup_ready() {}
+
 pub fn local_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-pub fn start(app: &AppHandle) -> Result<u16, Box<dyn std::error::Error>> {
-    let data_dir = app.path().app_data_dir()?;
-    let web_dir = prepare_web_dir(app)?;
-    let server = start_at(data_dir, web_dir)?;
-    let port = server.port();
-    android::set_server_port(port);
-    app.manage(ManagedServer {
-        server: Mutex::new(Some(server)),
-    });
-    Ok(port)
-}
-
-fn start_at(data_dir: PathBuf, web_dir: Option<PathBuf>) -> Result<EmbeddedServer, Box<dyn std::error::Error>> {
-    let server = tauri::async_runtime::block_on(watchit_server::start_embedded(EmbeddedConfig {
+async fn start_server_async(app: AppHandle) -> Result<u16, String> {
+    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let app_for_extract = app.clone();
+    let web_dir = tauri::async_runtime::spawn_blocking(move || prepare_web_dir(&app_for_extract))
+        .await
+        .map_err(|err| err.to_string())??;
+    let server = watchit_server::start_embedded(EmbeddedConfig {
         data_dir,
         port: 0,
         web_dir,
         ffmpeg_dir: None,
-    }))?;
-    Ok(server)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+    let port = server.port();
+    android::set_server_port(port);
+    app.state::<ManagedServer>().set(server);
+    Ok(port)
+}
+
+fn navigate_main_window(app: &AppHandle, port: u16) -> Result<(), String> {
+    let url = Url::parse(&local_url(port)).map_err(|err| err.to_string())?;
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        return window.navigate(url).map_err(|err| err.to_string());
+    }
+    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(url))
+        .build()
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+pub fn launch_async(app: AppHandle) {
+    if STARTUP_IN_PROGRESS.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    notify_startup_loading();
+    tauri::async_runtime::spawn(async move {
+        let result = tokio::time::timeout(
+            Duration::from_secs(STARTUP_TIMEOUT_SECS),
+            start_server_async(app.clone()),
+        )
+        .await;
+        STARTUP_IN_PROGRESS.store(false, Ordering::SeqCst);
+        match result {
+            Ok(Ok(port)) => match navigate_main_window(&app, port) {
+                Ok(()) => notify_startup_ready(),
+                Err(err) => notify_startup_error(&err),
+            },
+            Ok(Err(err)) => notify_startup_error(&err),
+            Err(_) => notify_startup_error("Watchit took too long to start. Tap Retry to try again."),
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_watchit_mobile_SystemBridge_onRetryStartup(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+) {
+    if let Some(app) = android::app_handle() {
+        launch_async(app.clone());
+    }
 }
 
 pub fn on_run_event(app: &AppHandle, event: RunEvent) {

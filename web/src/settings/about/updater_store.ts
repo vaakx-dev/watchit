@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useSyncExternalStore } from 'react';
 import {
   cancel_desktop_download,
@@ -16,7 +18,6 @@ import {
 import {
   check_android_update,
   format_install_error,
-  install_android_update,
   read_android_update_channel,
   write_android_update_channel,
   type AndroidUpdateInfo,
@@ -43,6 +44,7 @@ interface UnifiedUpdateState {
 }
 
 const ANDROID_AUTO_CHECK_KEY = 'watchit.android.auto_check_updates';
+const ANDROID_PROGRESS_EVENT = 'android-update-progress';
 
 const listeners = new Set<() => void>();
 let initialized = false;
@@ -171,6 +173,11 @@ function format_error(cause: unknown): string {
   return 'Could not reach GitHub. Try again later.';
 }
 
+function is_cancel_error(cause: unknown): boolean {
+  const text = typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '';
+  return /cancel/i.test(text);
+}
+
 async function run_android_check(channel: UpdateChannel): Promise<void> {
   const request_id = ++android_request_id;
   set_state({
@@ -190,7 +197,7 @@ async function run_android_check(channel: UpdateChannel): Promise<void> {
       ...state,
       channel,
       status: 'error',
-      error: format_install_error(cause),
+      error: format_error(cause),
       progress: null,
     });
   }
@@ -208,8 +215,14 @@ function ensure_initialized() {
     });
     return;
   }
-  if (IS_ANDROID_TAURI && state.auto_check) {
-    void run_android_check(state.channel);
+  if (IS_ANDROID_TAURI) {
+    void listen<DesktopUpdateProgress>(ANDROID_PROGRESS_EVENT, event => {
+      if (state.status !== 'downloading') return;
+      set_state({ ...state, progress: event.payload });
+    });
+    if (state.auto_check) {
+      void run_android_check(state.channel);
+    }
   }
 }
 
@@ -285,20 +298,35 @@ async function download_app_update(): Promise<void> {
     return;
   }
   if (state.platform === 'android' && state.download_url) {
-    set_state({ ...state, status: 'downloading', error: null });
+    set_state({
+      ...state,
+      status: 'downloading',
+      progress: { downloaded: 0, total: null, percent: null },
+      error: null,
+    });
     try {
-      await install_android_update(state.download_url);
-      set_state({ ...state, status: 'ready', error: null });
+      await invoke<string>('download_android_update', { url: state.download_url });
+      set_state({ ...state, status: 'ready', progress: null, error: null });
     } catch (cause) {
-      set_state({ ...state, status: 'error', error: format_install_error(cause) });
+      if (is_cancel_error(cause)) {
+        set_state({ ...state, status: 'available', progress: null, error: null });
+        return;
+      }
+      set_state({ ...state, status: 'error', progress: null, error: format_install_error(cause) });
     }
   }
 }
 
 async function cancel_app_download(): Promise<void> {
-  if (state.platform !== 'desktop') return;
-  const snapshot = await cancel_desktop_download();
-  if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at));
+  if (state.platform === 'desktop') {
+    const snapshot = await cancel_desktop_download();
+    if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at));
+    return;
+  }
+  if (state.platform === 'android') {
+    await invoke<void>('cancel_android_update_download').catch(() => undefined);
+    set_state({ ...state, status: 'available', progress: null, error: null });
+  }
 }
 
 async function apply_app_update(): Promise<void> {
@@ -310,9 +338,9 @@ async function apply_app_update(): Promise<void> {
     }
     return;
   }
-  if (state.platform === 'android' && state.download_url) {
+  if (state.platform === 'android') {
     try {
-      await install_android_update(state.download_url);
+      await invoke<void>('launch_android_update');
     } catch (cause) {
       set_state({ ...state, status: 'error', error: format_install_error(cause) });
     }

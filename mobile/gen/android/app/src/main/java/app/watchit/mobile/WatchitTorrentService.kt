@@ -19,20 +19,33 @@ class WatchitTorrentService : Service() {
 
   companion object {
     private const val CHANNEL_ID = "watchit_background"
-    private const val CHANNEL_NAME = "Watchit Downloads & Streaming"
+    private const val CHANNEL_NAME = "Watchit Downloads"
     private const val NOTIFICATION_ID = 1001
     private const val ACTION_START = "app.watchit.mobile.action.START_BACKGROUND"
     private const val ACTION_STOP = "app.watchit.mobile.action.STOP_BACKGROUND"
+    private const val ACTION_PAUSE_TOGGLE = "app.watchit.mobile.action.PAUSE_TOGGLE_BACKGROUND"
     private const val EXTRA_TITLE = "title"
     private const val EXTRA_SUBTITLE = "subtitle"
-    private const val DEFAULT_TITLE = "Watchit active"
-    private const val DEFAULT_SUBTITLE = "Streaming & downloads running"
+    private const val EXTRA_PROGRESS = "progress"
+    private const val EXTRA_PAUSED = "paused"
+    private const val DEFAULT_TITLE = "Watchit Downloads"
+    private const val DEFAULT_SUBTITLE = "Downloading in background"
 
     @JvmStatic
     private external fun onStopRequested()
 
     @JvmStatic
-    fun setActivity(context: Context, active: Boolean, title: String, subtitle: String) {
+    private external fun onPauseToggleRequested()
+
+    @JvmStatic
+    fun setActivity(
+      context: Context,
+      active: Boolean,
+      title: String,
+      subtitle: String,
+      progress: Int,
+      paused: Boolean,
+    ) {
       val appContext = context.applicationContext
       if (!active) {
         appContext.stopService(Intent(appContext, WatchitTorrentService::class.java))
@@ -42,41 +55,77 @@ class WatchitTorrentService : Service() {
         action = ACTION_START
         putExtra(EXTRA_TITLE, title.ifBlank { DEFAULT_TITLE })
         putExtra(EXTRA_SUBTITLE, subtitle.ifBlank { DEFAULT_SUBTITLE })
+        putExtra(EXTRA_PROGRESS, progress)
+        putExtra(EXTRA_PAUSED, paused)
       }
       MainActivity.current?.runOnUiThread {
         MainActivity.current?.requestNotificationsIfNeeded()
       }
-      ContextCompat.startForegroundService(appContext, intent)
+      try {
+        ContextCompat.startForegroundService(appContext, intent)
+      } catch (_: IllegalStateException) {
+      }
     }
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
-      try {
-        onStopRequested()
-      } catch (_: UnsatisfiedLinkError) {
-      }
+    if (intent == null) {
       stopSelf()
+      return START_NOT_STICKY
+    }
+    if (intent.action == ACTION_STOP) {
+      NativePlayerController.stop()
+      notifyStopRequested()
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (intent.action == ACTION_PAUSE_TOGGLE) {
+      notifyPauseToggleRequested()
       return START_NOT_STICKY
     }
     ensureChannel()
     acquireWakeLock()
-    val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { DEFAULT_TITLE }
-    val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { DEFAULT_SUBTITLE }
-    val notification = buildNotification(title, subtitle)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
+    val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { DEFAULT_TITLE }
+    val subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { DEFAULT_SUBTITLE }
+    val progress = intent.getIntExtra(EXTRA_PROGRESS, -1)
+    val paused = intent.getBooleanExtra(EXTRA_PAUSED, false)
+    val notification = buildNotification(title, subtitle, progress, paused)
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+      } else {
+        startForeground(NOTIFICATION_ID, notification)
+      }
+    } catch (_: IllegalStateException) {
+      stopSelf()
     }
-    return START_STICKY
+    return START_NOT_STICKY
+  }
+
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    notifyStopRequested()
+    stopSelf()
   }
 
   override fun onDestroy() {
     releaseWakeLock()
     super.onDestroy()
+  }
+
+  private fun notifyStopRequested() {
+    try {
+      onStopRequested()
+    } catch (_: UnsatisfiedLinkError) {
+    }
+  }
+
+  private fun notifyPauseToggleRequested() {
+    try {
+      onPauseToggleRequested()
+    } catch (_: UnsatisfiedLinkError) {
+    }
   }
 
   private fun ensureChannel() {
@@ -86,7 +135,12 @@ class WatchitTorrentService : Service() {
     manager.createNotificationChannel(channel)
   }
 
-  private fun buildNotification(title: String, subtitle: String): Notification {
+  private fun buildNotification(
+    title: String,
+    subtitle: String,
+    progress: Int,
+    paused: Boolean,
+  ): Notification {
     val openIntent = Intent(this, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
@@ -94,6 +148,15 @@ class WatchitTorrentService : Service() {
       this,
       0,
       openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val pauseIntent = Intent(this, WatchitTorrentService::class.java).apply {
+      action = ACTION_PAUSE_TOGGLE
+    }
+    val pausePending = PendingIntent.getService(
+      this,
+      2,
+      pauseIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     val stopIntent = Intent(this, WatchitTorrentService::class.java).apply {
@@ -105,15 +168,21 @@ class WatchitTorrentService : Service() {
       stopIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_stat_watchit)
       .setContentTitle(title)
       .setContentText(subtitle)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setContentIntent(openPending)
+      .addAction(0, if (paused) "Resume" else "Pause", pausePending)
       .addAction(0, "Stop", stopPending)
-      .build()
+    if (progress in 0..100) {
+      builder.setProgress(100, progress, false)
+    } else if (!paused) {
+      builder.setProgress(0, 0, true)
+    }
+    return builder.build()
   }
 
   private fun acquireWakeLock() {

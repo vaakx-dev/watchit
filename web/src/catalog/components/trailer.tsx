@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { Choices } from '../../ui/choices';
 import { Film, X } from 'lucide-react';
 import type { Trailer } from '../types';
@@ -8,6 +9,7 @@ const PERMISSIONS = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
 export function TrailerAction({ title, trailers }: { title: string; trailers: readonly Trailer[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [playing, set_playing] = useState<string | null>(null);
+  use_dialog_back(dialog, playing !== null);
   const [first] = trailers;
   if (!first) return null;
 

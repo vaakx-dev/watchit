@@ -53,7 +53,7 @@ export function step_from_update_info(info: AndroidUpdateInfo): AndroidUpdateSte
 
 export function format_install_error(cause: unknown): string {
   const message = typeof cause === 'string' ? cause.trim() : cause instanceof Error ? cause.message.trim() : '';
-  if (/permission|unknown\s*(apps|sources)|install_packages|not\s*allowed|denied/i.test(message)) {
+  if (/unknown\s*(apps|sources)|request_install_packages|install_packages/i.test(message)) {
     return 'Allow "Install unknown apps" for Watchit in Android Settings, then try again.';
   }
   return message || 'Could not install the update. Try again later.';

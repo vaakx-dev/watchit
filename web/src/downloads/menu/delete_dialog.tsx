@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { error_message } from '../../catalog/client';
+import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { delete_transfer } from '../../torrents/api';
 import { remove_transfer, upsert_transfer } from '../../torrents/transfer_store';
 import type { Transfer } from '../../torrents/types';
@@ -43,6 +44,7 @@ export function DeleteDialog({ deletion, on_close }: { deletion: Deletion; on_cl
   const [error, set_error] = useState<string | null>(null);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
+  use_dialog_back(dialog);
 
   async function remove() {
     set_pending(true);

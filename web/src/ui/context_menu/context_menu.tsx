@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
 import { register_back_handler } from '../../navigation/back_handler';
+import { use_drag_dismiss } from '../sheet/use_drag_dismiss';
 import type { ContextMenuItem } from './use_context_menu';
 import './context_menu.css';
 
@@ -54,6 +55,7 @@ function clamp_menu_position(
 function ContextMenuHost() {
   const menu = useSyncExternalStore(subscribe, () => active_menu, () => null);
   const panel = useRef<HTMLDivElement>(null);
+  const drag = use_drag_dismiss(close_context_menu);
   const [coords, set_coords] = useState<{ left: number; top: number } | null>(null);
 
   useEffect(() => {
@@ -110,9 +112,9 @@ function ContextMenuHost() {
 
   return <div className="ctx-backdrop" data-mode={menu.mode} onPointerDown={event => { if (event.target === event.currentTarget) close_context_menu(); }}>
     <div ref={panel} className="ctx-panel" role="menu" aria-label={menu.title ?? 'Actions'} data-mode={menu.mode} style={style}>
-      {menu.mode === 'sheet' && <span className="ctx-handle" aria-hidden="true" />}
+      {menu.mode === 'sheet' && <div className="ctx-grab" {...drag}><span className="ctx-handle" aria-hidden="true" /></div>}
       {(menu.title || menu.mode === 'sheet') && (
-        <header className="ctx-head">
+        <header className="ctx-head" {...(menu.mode === 'sheet' ? drag : {})}>
           <div className="ctx-head-copy">
             {menu.title && <h2>{menu.title}</h2>}
             {menu.subtitle && <p>{menu.subtitle}</p>}

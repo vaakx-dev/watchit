@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Captions,
   ListVideo,
@@ -66,23 +67,26 @@ type Props = {
 
 export function ControlBar(props: Props) {
   const { state, menu, panel, subtitles, fullscreen } = props;
+  const [drag_time, set_drag_time] = useState<number | null>(null);
   const open_sources = () => { props.on_menu(null); props.on_panel(panel === 'sources' ? null : 'sources'); };
+  const show_play_pill = !props.touch || props.next_label !== null;
 
   return <div className="control-bar" data-menu={menu ?? undefined}>
-    <SeekBar time={state.time} duration={props.duration} buffered={state.buffered} segments={props.segments} on_seek={props.on_seek} on_drag={props.on_drag} />
+    <SeekBar time={state.time} duration={props.duration} buffered={state.buffered} segments={props.segments}
+      on_seek={props.on_seek} on_drag={props.on_drag} on_drag_time={set_drag_time} />
     <div className="control-row">
       <div className="control-group">
-        <div className="player-pill play-pill">
-          <PlayerButton label={state.paused ? 'Play' : state.waiting ? 'Loading' : 'Pause'} shortcut="k" on_click={props.on_toggle_play}>
+        {show_play_pill && <div className="player-pill play-pill">
+          {!props.touch && <PlayerButton label={state.paused ? 'Play' : state.waiting ? 'Loading' : 'Pause'} shortcut="k" on_click={props.on_toggle_play}>
             {state.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
-          </PlayerButton>
+          </PlayerButton>}
           {props.next_label && <PlayerButton label={props.next_label} shortcut="SHIFT+n" on_click={props.on_next}>
             <SkipForward fill="currentColor" />
             {props.next_ready && <span className="next-ready-dot" aria-hidden="true" />}
           </PlayerButton>}
-        </div>
+        </div>}
         {!props.touch && <Volume volume={state.volume} max={props.max_volume} muted={state.muted} on_volume={props.on_volume} on_mute={props.on_mute} />}
-        <TimeDisplay time={state.time} duration={props.duration} />
+        <TimeDisplay time={drag_time ?? state.time} duration={props.duration} />
         {props.sleep_badge && <button type="button" className="sleep-badge" onClick={() => props.on_menu('sleep')} title="Sleep timer">
           <Moon aria-hidden="true" />
           <span>{props.sleep_badge}</span>
@@ -119,6 +123,7 @@ export function ControlBar(props: Props) {
       sleep_mode={props.sleep_mode}
       stats_open={props.stats_open}
       source_label={props.source_label}
+      touch={props.touch}
       on_speed={props.on_speed}
       on_audio_device={props.on_audio_device}
       on_subtitle_style={props.on_subtitle_style}

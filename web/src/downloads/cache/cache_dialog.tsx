@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { error_message } from '../../catalog/client';
+import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { update_transfer } from '../../torrents/api';
 import type { Transfer } from '../../torrents/types';
 import { delete_downloads } from '../menu/delete_dialog';
@@ -12,6 +13,7 @@ export function CacheDialog({ cached, on_close }: { cached: Transfer[]; on_close
   const [error, set_error] = useState<string | null>(null);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
+  use_dialog_back(dialog);
   useEffect(() => { if (!cached.length) dialog.current?.close(); }, [cached.length]);
 
   function run(work: () => Promise<unknown>) {

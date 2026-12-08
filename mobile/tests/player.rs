@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use watchit_mobile_lib::network;
 use watchit_mobile_lib::player::{
-    build_load_payload, parse_state, validate_media_url, validate_resize_mode, validate_speed,
-    validate_subtitle_style,
+    build_load_payload, parse_state, validate_media_url, validate_player_volume,
+    validate_resize_mode, validate_speed, validate_subtitle_style,
 };
 use watchit_mobile_lib::system::{
     AndroidPermissions, PermissionStatus, StorageInfo, parse_permissions, parse_storage_info,
-    validate_brightness, validate_haptic_kind, validate_permission_name, validate_volume,
+    store_pending_deep_link, take_pending_deep_link_value, validate_brightness,
+    validate_haptic_kind, validate_permission_name, validate_volume,
 };
 
 #[test]
@@ -182,4 +183,25 @@ fn parses_player_and_network_state_snapshots() {
 
     let net = network::parse_state(r#"{"connected":true,"wifi":true,"cellular":false,"vpn":true}"#).unwrap();
     assert!(net.connected && net.wifi && net.vpn && !net.cellular);
+}
+
+#[test]
+fn buffers_latest_deep_link_and_validates_player_volume() {
+    store_pending_deep_link("   ".into());
+    assert_eq!(take_pending_deep_link_value(), None);
+
+    store_pending_deep_link("watchit://title/tt0111161".into());
+    store_pending_deep_link("watchit://downloads".into());
+    assert_eq!(
+        take_pending_deep_link_value().as_deref(),
+        Some("watchit://downloads")
+    );
+    assert_eq!(take_pending_deep_link_value(), None);
+
+    assert_eq!(validate_player_volume(0.0).unwrap(), 0.0);
+    assert_eq!(validate_player_volume(0.5).unwrap(), 0.5);
+    assert_eq!(validate_player_volume(1.0).unwrap(), 1.0);
+    assert!(validate_player_volume(-0.1).is_err());
+    assert!(validate_player_volume(1.5).is_err());
+    assert!(validate_player_volume(f32::NAN).is_err());
 }

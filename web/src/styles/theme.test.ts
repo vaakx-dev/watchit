@@ -32,10 +32,10 @@ describe('accent theme system', () => {
     reset_accent_color();
   });
 
-  it('defaults to Monochrome and normalizes valid 3-digit and 6-digit hex values', () => {
-    expect(DEFAULT_ACCENT).toBe('#f2f2f2');
-    expect(accent_color()).toBe('#f2f2f2');
-    expect(ACCENT_PRESETS[0]?.hex).toBe('#f2f2f2');
+  it('defaults to Blue and normalizes valid 3-digit and 6-digit hex values', () => {
+    expect(DEFAULT_ACCENT).toBe('#1faaff');
+    expect(accent_color()).toBe('#1faaff');
+    expect(ACCENT_PRESETS[0]?.hex).toBe('#1faaff');
     expect(normalize_hex('#ABC')).toBe('#aabbcc');
     expect(normalize_hex('  #8B5CF6  ')).toBe('#8b5cf6');
     expect(normalize_hex('not-a-color')).toBeNull();

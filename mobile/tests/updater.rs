@@ -1,6 +1,6 @@
 use watchit_mobile_lib::updater::{
-    Channel, GithubRelease, NightlyRecord, ReleaseAsset, build_update_info, is_newer_stable,
-    select_apk_asset, validate_download_url,
+    Channel, GithubRelease, NightlyRecord, ReleaseAsset, UpdateProgress, build_update_info,
+    compute_progress, is_newer_stable, select_apk_asset, validate_download_url,
 };
 
 #[test]
@@ -101,4 +101,40 @@ fn builds_stable_and_nightly_update_info() {
     let installed_nightly =
         build_update_info(&nightly_release, Channel::Nightly, "0.1.6", Some(&same_record)).unwrap();
     assert!(!installed_nightly.available);
+}
+
+#[test]
+fn computes_update_download_progress_safely() {
+    assert_eq!(
+        compute_progress(500, Some(1000)),
+        UpdateProgress {
+            downloaded: 500,
+            total: Some(1000),
+            percent: Some(50),
+        }
+    );
+    assert_eq!(
+        compute_progress(1500, Some(1000)),
+        UpdateProgress {
+            downloaded: 1500,
+            total: Some(1000),
+            percent: Some(100),
+        }
+    );
+    assert_eq!(
+        compute_progress(250, Some(0)),
+        UpdateProgress {
+            downloaded: 250,
+            total: Some(0),
+            percent: None,
+        }
+    );
+    assert_eq!(
+        compute_progress(250, None),
+        UpdateProgress {
+            downloaded: 250,
+            total: None,
+            percent: None,
+        }
+    );
 }

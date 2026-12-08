@@ -24,7 +24,6 @@ const MOVE_SLOP_PX = 10;
 function use_context_menu(build: () => ContextMenuConfig | null) {
   const timer = useRef<number | undefined>(undefined);
   const start = useRef({ x: 0, y: 0 });
-  const held = useRef(false);
   const fired = useRef(false);
 
   function cancel() {
@@ -32,18 +31,6 @@ function use_context_menu(build: () => ContextMenuConfig | null) {
       window.clearTimeout(timer.current);
       timer.current = undefined;
     }
-  }
-
-  function release() {
-    cancel();
-    if (!held.current) return;
-    held.current = false;
-    const config = build();
-    if (!config || !config.items.length) return;
-    const point = start.current;
-    window.setTimeout(() => {
-      open_context_menu({ ...config, mode: 'sheet', x: point.x, y: point.y });
-    });
   }
 
   return {
@@ -60,14 +47,18 @@ function use_context_menu(build: () => ContextMenuConfig | null) {
     },
     onPointerDown(event: PointerEvent<HTMLElement>) {
       if (event.pointerType === 'mouse') return;
+      cancel();
       fired.current = false;
-      start.current = { x: event.clientX, y: event.clientY };
+      const point = { x: event.clientX, y: event.clientY };
+      start.current = point;
       timer.current = window.setTimeout(() => {
         timer.current = undefined;
-        held.current = true;
+        const config = build();
+        if (!config || !config.items.length) return;
         fired.current = true;
         void native_haptic('long_press');
         navigator.vibrate?.(10);
+        open_context_menu({ ...config, mode: 'sheet', x: point.x, y: point.y });
       }, LONG_PRESS_MS);
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
@@ -75,8 +66,8 @@ function use_context_menu(build: () => ContextMenuConfig | null) {
         cancel();
       }
     },
-    onPointerUp: release,
-    onPointerCancel: release,
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
     onClickCapture(event: MouseEvent<HTMLElement>) {
       if (!fired.current) return;
       fired.current = false;

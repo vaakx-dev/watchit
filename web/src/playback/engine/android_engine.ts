@@ -7,10 +7,12 @@ import {
   native_player_play,
   native_player_seek,
   native_player_set_audio,
+  native_player_set_muted,
   native_player_set_resize_mode,
   native_player_set_speed,
   native_player_set_subtitle,
   native_player_set_subtitle_style,
+  native_player_set_volume,
   native_player_state,
   native_player_stop,
   type NativePlayerState,
@@ -19,6 +21,12 @@ import { native_subtitle_style } from '../player/subtitle_style';
 import { create_state_store } from './state_store';
 import { clamp_subtitle_offset } from './subtitle_offset';
 import type { Engine, Media } from './types';
+
+function optional_string_field(source: object, key: string): string | undefined {
+  if (!(key in source)) return undefined;
+  const value = Reflect.get(source, key);
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
 
 function create_android_engine(): Engine {
   const store = create_state_store();
@@ -63,9 +71,16 @@ function create_android_engine(): Engine {
         : undefined;
       const subtitle_url = chosen_sub ? absolute_media_url(chosen_sub.url) : undefined;
       if (subtitle_url) active_external_url = subtitle_url;
+      const subtitle_text = optional_string_field(media, 'subtitle_text')
+        ?? optional_string_field(media, 'episode_title');
+      const raw_artwork = optional_string_field(media, 'artwork_url')
+        ?? optional_string_field(media, 'poster_url');
+      const artwork_url = raw_artwork ? absolute_media_url(raw_artwork) : undefined;
       void native_player_load({
         url: absolute_media_url(media.url),
         title: media.title,
+        subtitle: subtitle_text,
+        artwork_url,
         subtitle_url,
         start_position_ms: media.start > 0 ? Math.round(media.start * 1000) : 0,
       }).catch(report_failure);
@@ -85,9 +100,13 @@ function create_android_engine(): Engine {
     },
     set_volume: volume => {
       const clamped = Math.min(Math.max(volume, 0), 100);
-      store.update({ volume: clamped, muted: clamped <= 0 });
+      const muted = clamped <= 0;
+      void native_player_set_volume(clamped / 100);
+      void native_player_set_muted(muted);
+      store.update({ volume: clamped, muted });
     },
     set_muted: muted => {
+      void native_player_set_muted(muted);
       store.update({ muted });
     },
     select_audio: id => {
@@ -98,7 +117,7 @@ function create_android_engine(): Engine {
     },
     select_subtitle: id => {
       active_external_url = null;
-      active_sub_track = id === null ? null : (subtitle_ids.get(id) ?? null);
+      active_sub_track = id === null ? 'off' : (subtitle_ids.get(id) ?? 'off');
       apply_subtitle_selection();
       store.update({ subtitle: id });
     },

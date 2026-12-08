@@ -1,16 +1,17 @@
+use std::sync::Mutex;
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "android")]
 const BRIDGE_CLASS: &str = "app.watchit.mobile.SystemBridge";
 
 #[cfg(target_os = "android")]
-const BACK_EVENT: &str = "watchit-back";
-
-#[cfg(target_os = "android")]
 const DEEP_LINK_EVENT: &str = "deep-link";
 
 #[cfg(target_os = "android")]
 const PERMISSIONS_EVENT: &str = "permissions-changed";
+
+static PENDING_DEEP_LINK: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StorageInfo {
@@ -72,14 +73,26 @@ pub fn parse_permissions(raw: &str) -> Result<AndroidPermissions, String> {
     serde_json::from_str(raw).map_err(|err| format!("Invalid permissions JSON: {err}"))
 }
 
+pub fn store_pending_deep_link(url: String) {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    *PENDING_DEEP_LINK.lock().unwrap() = Some(trimmed.to_string());
+}
+
+pub fn take_pending_deep_link_value() -> Option<String> {
+    PENDING_DEEP_LINK.lock().unwrap().take()
+}
+
 #[cfg(target_os = "android")]
 mod platform {
     use jni::objects::{JString, JValue};
     use tauri::Emitter;
 
     use super::{
-        AndroidPermissions, BACK_EVENT, BRIDGE_CLASS, DEEP_LINK_EVENT, PERMISSIONS_EVENT,
-        StorageInfo, parse_permissions, parse_storage_info,
+        AndroidPermissions, BRIDGE_CLASS, DEEP_LINK_EVENT, PERMISSIONS_EVENT, StorageInfo,
+        parse_permissions, parse_storage_info, store_pending_deep_link,
     };
     use crate::android::{app_handle, load_class, with_env};
 
@@ -233,14 +246,22 @@ mod platform {
         })
     }
 
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_app_watchit_mobile_SystemBridge_onBackPressed(
-        _env: jni::JNIEnv,
-        _class: jni::objects::JClass,
-    ) {
-        if let Some(app) = app_handle() {
-            let _ = app.emit(BACK_EVENT, ());
-        }
+    pub fn is_tv() -> bool {
+        with_env(|env, context| {
+            let class = load_class(env, context, BRIDGE_CLASS)?;
+            let value = env
+                .call_static_method(
+                    class,
+                    "isTv",
+                    "(Landroid/content/Context;)Z",
+                    &[JValue::Object(context)],
+                )
+                .map_err(|err| err.to_string())?
+                .z()
+                .map_err(|err| err.to_string())?;
+            Ok(value)
+        })
+        .unwrap_or(false)
     }
 
     #[unsafe(no_mangle)]
@@ -256,6 +277,7 @@ mod platform {
         if value.trim().is_empty() {
             return;
         }
+        store_pending_deep_link(value.clone());
         if let Some(app) = app_handle() {
             let _ = app.emit(DEEP_LINK_EVENT, value);
         }
@@ -334,6 +356,10 @@ mod platform {
     pub fn open_app_settings() -> Result<(), String> {
         Ok(())
     }
+
+    pub fn is_tv() -> bool {
+        false
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -388,4 +414,14 @@ pub fn native_request_permission(name: String) -> Result<(), String> {
 #[tauri::command]
 pub fn native_open_app_settings() -> Result<(), String> {
     platform::open_app_settings()
+}
+
+#[tauri::command]
+pub fn take_pending_deep_link() -> Option<String> {
+    take_pending_deep_link_value()
+}
+
+#[tauri::command]
+pub fn native_is_tv() -> bool {
+    platform::is_tv()
 }

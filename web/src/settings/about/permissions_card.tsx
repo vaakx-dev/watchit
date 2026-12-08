@@ -1,5 +1,5 @@
-import { CheckCircle2, Settings } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CheckCircle2, RotateCw, Settings } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   get_android_permissions,
   open_android_app_settings,
@@ -59,41 +59,75 @@ function PermissionControl({
   </button>;
 }
 
+function error_text(cause: unknown): string {
+  if (typeof cause === 'string' && cause.trim()) return cause.trim();
+  if (cause instanceof Error && cause.message.trim()) return cause.message.trim();
+  return 'Could not load Android permissions.';
+}
+
 function PermissionsCard() {
   const [permissions, set_permissions] = useState<AndroidPermissions | null>(null);
+  const [error, set_error] = useState<string | null>(null);
+
+  const refresh = useCallback(() => {
+    set_error(null);
+    return get_android_permissions()
+      .then(next => {
+        set_permissions(next);
+        set_error(null);
+      })
+      .catch(cause => {
+        set_error(error_text(cause));
+      });
+  }, []);
 
   useEffect(() => {
     let active = true;
-    const refresh = () => {
+    const load = () => {
+      set_error(null);
       void get_android_permissions()
         .then(next => {
-          if (active) set_permissions(next);
+          if (!active) return;
+          set_permissions(next);
+          set_error(null);
         })
-        .catch(() => undefined);
+        .catch(cause => {
+          if (active) set_error(error_text(cause));
+        });
     };
-    refresh();
+    load();
     const unsubscribe = subscribe_android_permissions(next => {
-      if (active) set_permissions(next);
+      if (!active) return;
+      set_permissions(next);
+      set_error(null);
     });
     const on_visible = () => {
-      if (document.visibilityState === 'visible') refresh();
+      if (document.visibilityState === 'visible') load();
     };
-    window.addEventListener('focus', refresh);
+    window.addEventListener('focus', load);
     document.addEventListener('visibilitychange', on_visible);
     return () => {
       active = false;
       unsubscribe();
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', load);
       document.removeEventListener('visibilitychange', on_visible);
     };
   }, []);
 
   const handle_enable = (name: AndroidPermissionName) => {
-    void request_android_permission(name).catch(() => undefined);
+    void request_android_permission(name).catch(cause => {
+      set_error(error_text(cause));
+    });
   };
 
   return <SettingGroup title="Permissions">
-    {ITEMS.map(item => (
+    {error && <SettingRow label="Could not check permissions" hint={error}>
+      <button type="button" className="button secondary small" onClick={() => void refresh()}>
+        <RotateCw />
+        Retry
+      </button>
+    </SettingRow>}
+    {!error && ITEMS.map(item => (
       <SettingRow key={item.name} label={item.label} hint={item.hint}>
         <PermissionControl
           name={item.name}

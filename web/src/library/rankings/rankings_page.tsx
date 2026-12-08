@@ -1,5 +1,6 @@
 import { CatalogStatus } from '../../catalog/components/status';
 import { rankings_href, type RankingsQuery } from '../../navigation/rankings';
+import { LibraryTabs } from '../library_tabs';
 import type { Library } from '../use_library';
 import { DuelList } from './duels/duel_list';
 import { DuelScreen } from './duels/duel_screen';
@@ -36,6 +37,7 @@ function Ranking({ query, library }: { query: RankingsQuery; library: Library })
 export function RankingsPage({ query, library }: { query: RankingsQuery; library: Library }) {
   return <section className="page page-gutter rankings-page" aria-labelledby="page-title">
     <h1 className="sr-only" id="page-title">Rankings</h1>
+    <LibraryTabs active="rankings" />
     <Ranking query={query} library={library} />
   </section>;
 }

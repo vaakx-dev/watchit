@@ -3,7 +3,7 @@
 .brand .eye-outline { color: var(--watched); }
 .brand .eye-pupil { color: var(--white); }
 
-.top-bar { flex: none; position: relative; z-index: 10; display: flex; align-items: center; gap: 10px; height: 48px; background: var(--page); border-bottom: 1px solid var(--hairline); }
+.top-bar { flex: none; position: relative; z-index: 10; display: flex; align-items: center; gap: 10px; height: 48px; padding-left: max(var(--gutter), var(--inset-left)); padding-right: max(var(--gutter), var(--inset-right)); background: var(--page); border-bottom: 1px solid var(--hairline); }
 .top-bar nav { display: flex; align-items: center; gap: 4px; margin-left: 10px; }
 .top-bar nav a { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 13.5px; font-weight: 500; line-height: 1; white-space: nowrap; transition: background-color .15s ease, color .15s ease; }
 .top-bar nav a:hover { background: var(--surface); color: var(--text); }
@@ -36,20 +36,27 @@
   .search-field kbd { display: none; }
 }
 
-@media (max-width: 760px) {
-  .top-bar { height: auto; min-height: 56px; padding-block: 6px; flex-wrap: wrap; gap: 0 var(--space-2); justify-content: space-between; border-bottom: 1px solid var(--border-subtle); }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .top-bar { height: auto; min-height: calc(56px + var(--inset-top)); padding-top: calc(6px + var(--inset-top)); padding-bottom: 6px; flex-wrap: wrap; gap: 0 var(--space-2); justify-content: space-between; border-bottom: 1px solid var(--border-subtle); }
   .top-bar nav, .top-bar .search-field-row { display: none; }
   .top-bar > .icon-button { margin-left: auto; margin-right: 0; }
   .top-bar.searching > a { display: none; }
-  .top-bar.searching .search-field-row { display: flex; flex: 1; margin: 0; padding: 10px 0 8px; }
-  .top-bar.searching .search-field { flex: 1; width: auto; height: 42px; gap: 10px; padding: 0 12px; border-radius: var(--radius-panel); }
+  .top-bar.searching .search-field-row { display: flex; flex: 1; margin: 0; padding: 6px 0; }
+  .top-bar.searching .search-field { flex: 1; width: auto; height: 44px; gap: 10px; padding: 0 12px; border-radius: var(--radius); }
   .top-bar.searching .search-field input { font-size: var(--type-body); }
-  .top-bar.searching .search-field-row[data-active] .search-cancel { display: block; }
+  .top-bar.searching .search-field-row[data-active] .search-cancel { display: block; min-height: 44px; padding: 0 6px; }
   .brand { font-size: 18px; }
-  #root:has(.tab-bar) > main { padding-bottom: calc(var(--tabs-height) + env(safe-area-inset-bottom)); }
-  .tab-bar { position: fixed; inset: auto 0 0; z-index: 10; display: grid; grid-template-columns: repeat(6, 1fr); height: calc(var(--tabs-height) + env(safe-area-inset-bottom)); padding: 7px 4px env(safe-area-inset-bottom); background: var(--s1); border-top: 1px solid var(--line); }
-  .tab-bar a { display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--t3); font-size: 10.5px; font-weight: 500; }
-  .tab-bar .lucide { width: 21px; height: 21px; }
-  .tab-bar a[aria-current] { color: var(--t1); }
-  .tab-bar a:focus-visible { outline-offset: -2px; border-radius: var(--radius-button); }
+  #root:has(.tab-bar) > main { padding-bottom: calc(var(--tabs-height) + var(--inset-bottom)); }
+  #root:has(.top-bar.searching .search-field:focus-within) .tab-bar { display: none; }
+  #root:has(.top-bar.searching .search-field:focus-within) > main { padding-bottom: var(--inset-bottom); }
+  .tab-bar { position: fixed; inset: auto 0 0; z-index: 10; display: grid; grid-template-columns: repeat(5, 1fr); min-height: calc(48px + var(--inset-bottom)); padding: 4px max(4px, var(--inset-right)) calc(4px + var(--inset-bottom)) max(4px, var(--inset-left)); background: var(--page); border-top: 1px solid var(--hairline); }
+  .tab-bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; border-radius: var(--radius); color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 1; transition: background-color .15s ease, color .15s ease, transform .1s ease; }
+  .tab-bar a:active { transform: scale(.95); }
+  .tab-bar .lucide { width: 20px; height: 20px; }
+  .tab-bar a[aria-current] { background: var(--surface); color: var(--text); font-weight: 600; }
+  .tab-bar a:focus-visible { outline-offset: -2px; border-radius: var(--radius); }
+}
+
+@media (pointer: coarse) {
+  .search-clear { min-width: 44px; min-height: 44px; margin-right: -10px; }
 }
