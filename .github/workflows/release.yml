@@ -119,9 +119,31 @@ jobs:
           cargo tauri android build --apk --target aarch64 --ci
           cp gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$RUNNER_TEMP/watchit-android.apk"
 
-      - name: Upload Android APK to release
+      - name: Generate release.json and upload Android release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.windows.outputs.tag }}"
-          gh release upload "$TAG" "$RUNNER_TEMP/watchit-android.apk" --clobber
+          VERSION="${TAG#v}"
+          PUBLISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          APK_SHA256=$(sha256sum "$RUNNER_TEMP/watchit-android.apk" | awk '{print $1}')
+          NOTES=$(gh release view "$TAG" --json body --jq '.body // ""' 2>/dev/null || true)
+          jq -n \
+            --arg tag "$TAG" \
+            --arg version "$VERSION" \
+            --arg published_at "$PUBLISHED_AT" \
+            --arg notes "$NOTES" \
+            --arg apk_sha256 "$APK_SHA256" \
+            '{
+              tag: $tag,
+              version: $version,
+              published_at: $published_at,
+              notes: $notes,
+              assets: [
+                {
+                  name: "watchit-android.apk",
+                  sha256: $apk_sha256
+                }
+              ]
+            }' > "$RUNNER_TEMP/release.json"
+          gh release upload "$TAG" "$RUNNER_TEMP/watchit-android.apk" "$RUNNER_TEMP/release.json" --clobber

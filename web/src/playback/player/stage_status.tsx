@@ -3,13 +3,9 @@ import type { Transfer } from '../../torrents/types';
 import { ReadinessNote } from '../../downloads/readiness/readiness_note';
 
 function TransferLine({ transfer }: { transfer: Transfer }) {
-  if (transfer.state === 'metadata') return <p className="meta">Fetching torrent details · {transfer.peers} {transfer.peers === 1 ? 'peer' : 'peers'}</p>;
+  if (transfer.state === 'metadata') return <p className="stage-status-meta">Fetching torrent details · {transfer.peers} {transfer.peers === 1 ? 'peer' : 'peers'}</p>;
   if (transfer.state === 'completed' || transfer.state === 'seeding') return null;
-  return <p className="meta">
-    <span>{transfer.peers} {transfer.peers === 1 ? 'peer' : 'peers'}</span>
-    <span>{speed(transfer.download_bps)}</span>
-    <span>{percent(transfer.progress)}</span>
-  </p>;
+  return <p className="stage-status-meta">{transfer.peers} {transfer.peers === 1 ? 'peer' : 'peers'} · {speed(transfer.download_bps)} · {percent(transfer.progress)}</p>;
 }
 
 type Props = { message: string | null; error: string | null; transfer: Transfer | null; switched: string | null; starting: boolean; on_sources: () => void; on_retry?: () => void };
@@ -26,7 +22,7 @@ export function StageStatus({ message, error, transfer, switched, starting, on_s
   return <div className="stage-status" role="status">
     <span className="spinner" aria-hidden="true" />
     <p>{message}</p>
-    {switched && <p className="meta">{switched}</p>}
+    {switched && <p className="stage-status-meta">{switched}</p>}
     {transfer && <TransferLine transfer={transfer} />}
     {transfer && <ReadinessNote transfer={transfer} />}
     {starting && <button type="button" className="button ghost small" onClick={on_sources}>Choose another source</button>}

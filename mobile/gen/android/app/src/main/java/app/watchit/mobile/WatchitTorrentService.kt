@@ -30,12 +30,35 @@ class WatchitTorrentService : Service() {
     private const val EXTRA_PAUSED = "paused"
     private const val DEFAULT_TITLE = "Watchit Downloads"
     private const val DEFAULT_SUBTITLE = "Downloading in background"
+    private const val PREFS_BACKGROUND = "watchit_background"
+    private const val KEY_ACTIVE = "active"
+    private const val KEY_TITLE = "title"
+    private const val KEY_SUBTITLE = "subtitle"
 
     @JvmStatic
     private external fun onStopRequested()
 
     @JvmStatic
     private external fun onPauseToggleRequested()
+
+    fun recoverIfPersisted(context: Context) {
+      val appContext = context.applicationContext
+      val prefs = appContext.getSharedPreferences(PREFS_BACKGROUND, Context.MODE_PRIVATE)
+      if (!prefs.getBoolean(KEY_ACTIVE, false)) return
+      val title = prefs.getString(KEY_TITLE, DEFAULT_TITLE).orEmpty().ifBlank { DEFAULT_TITLE }
+      val subtitle = prefs.getString(KEY_SUBTITLE, DEFAULT_SUBTITLE).orEmpty().ifBlank { DEFAULT_SUBTITLE }
+      val intent = Intent(appContext, WatchitTorrentService::class.java).apply {
+        action = ACTION_START
+        putExtra(EXTRA_TITLE, title)
+        putExtra(EXTRA_SUBTITLE, subtitle)
+        putExtra(EXTRA_PROGRESS, -1)
+        putExtra(EXTRA_PAUSED, false)
+      }
+      try {
+        ContextCompat.startForegroundService(appContext, intent)
+      } catch (_: IllegalStateException) {
+      }
+    }
 
     @JvmStatic
     fun setActivity(
@@ -47,14 +70,23 @@ class WatchitTorrentService : Service() {
       paused: Boolean,
     ) {
       val appContext = context.applicationContext
+      val prefs = appContext.getSharedPreferences(PREFS_BACKGROUND, Context.MODE_PRIVATE)
       if (!active) {
+        prefs.edit().putBoolean(KEY_ACTIVE, false).apply()
         appContext.stopService(Intent(appContext, WatchitTorrentService::class.java))
         return
       }
+      val resolvedTitle = title.ifBlank { DEFAULT_TITLE }
+      val resolvedSubtitle = subtitle.ifBlank { DEFAULT_SUBTITLE }
+      prefs.edit()
+        .putBoolean(KEY_ACTIVE, !paused)
+        .putString(KEY_TITLE, resolvedTitle)
+        .putString(KEY_SUBTITLE, resolvedSubtitle)
+        .apply()
       val intent = Intent(appContext, WatchitTorrentService::class.java).apply {
         action = ACTION_START
-        putExtra(EXTRA_TITLE, title.ifBlank { DEFAULT_TITLE })
-        putExtra(EXTRA_SUBTITLE, subtitle.ifBlank { DEFAULT_SUBTITLE })
+        putExtra(EXTRA_TITLE, resolvedTitle)
+        putExtra(EXTRA_SUBTITLE, resolvedSubtitle)
         putExtra(EXTRA_PROGRESS, progress)
         putExtra(EXTRA_PAUSED, paused)
       }

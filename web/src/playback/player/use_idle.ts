@@ -20,16 +20,27 @@ export function use_idle(locked: boolean) {
   }, []);
 
   const move = useCallback((event: PointerEvent) => {
+    if (event.pointerType === 'touch') return;
     const previous = pointer.current;
     if (previous && event.screenX === previous.x && event.screenY === previous.y) return;
     pointer.current = { x: event.screenX, y: event.screenY };
     wake();
   }, [wake]);
 
+  const enter = useCallback((event: PointerEvent) => {
+    if (event.pointerType === 'touch') return;
+    set_hovering(true);
+  }, []);
+
+  const leave = useCallback((event: PointerEvent) => {
+    if (event.pointerType === 'touch') return;
+    set_hovering(false);
+  }, []);
+
   useEffect(() => {
     wake();
     return () => window.clearTimeout(timer.current);
   }, [wake]);
 
-  return { shown: awake || locked || hovering, wake, sleep, move, hover: set_hovering };
+  return { shown: awake || locked || hovering, wake, sleep, move, enter, leave, hover: set_hovering };
 }

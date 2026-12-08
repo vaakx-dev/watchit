@@ -28,8 +28,19 @@ fn main() {
         "set_taskbar_progress",
         "maximize_button_area",
         "show_system_menu",
+        "get_update_state",
+        "set_update_channel",
+        "set_auto_check_updates",
         "check_for_updates",
+        "download_update",
+        "cancel_update_download",
         "install_update",
+        "take_pending_launch_args",
+        "copy_sensitive_text",
+        "get_diagnostics",
+        "export_problem_report",
+        "get_recovery_state",
+        "archive_recovered_session",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("cannot run tauri build");
 }

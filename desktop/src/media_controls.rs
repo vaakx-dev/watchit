@@ -36,6 +36,7 @@ pub enum PlaybackStatus {
 
 enum Command {
     Metadata(MediaMetadata),
+    ClearMetadata,
     Status(PlaybackStatus),
     Shutdown,
 }
@@ -58,6 +59,12 @@ impl MediaControls {
     pub fn set_metadata(&self, metadata: MediaMetadata) {
         if let Some(tx) = self.tx.lock().unwrap().as_ref() {
             let _ = tx.send(Command::Metadata(metadata));
+        }
+    }
+
+    pub fn clear_metadata(&self) {
+        if let Some(tx) = self.tx.lock().unwrap().as_ref() {
+            let _ = tx.send(Command::ClearMetadata);
         }
     }
 
@@ -104,6 +111,11 @@ fn run_smtc(app: AppHandle, wid: isize, rx: std::sync::mpsc::Receiver<Command>) 
                 Command::Metadata(metadata) => {
                     if let Err(error) = apply_metadata(&controls, &metadata) {
                         logging::log("smtc", format!("cannot update metadata: {error:?}"));
+                    }
+                }
+                Command::ClearMetadata => {
+                    if let Err(error) = clear_display(&controls) {
+                        logging::log("smtc", format!("cannot clear metadata: {error:?}"));
                     }
                 }
                 Command::Status(status) => {
@@ -181,5 +193,11 @@ fn apply_metadata(controls: &SystemMediaTransportControls, metadata: &MediaMetad
     {
         let _ = updater.SetThumbnail(&thumb);
     }
+    updater.Update()
+}
+
+fn clear_display(controls: &SystemMediaTransportControls) -> WinResult<()> {
+    let updater = controls.DisplayUpdater()?;
+    updater.ClearAll()?;
     updater.Update()
 }

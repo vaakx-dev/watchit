@@ -7,6 +7,7 @@ use watchit_server::{Config, Server};
 
 use crate::media_controls::MediaControls;
 use crate::player::Player;
+use crate::recovery;
 use crate::taskbar::Taskbar;
 use crate::tools;
 use crate::window_state::StateSaver;
@@ -52,6 +53,23 @@ pub fn start(app: &AppHandle) -> anyhow::Result<u16> {
     Ok(port)
 }
 
+pub async fn shutdown_services(app: &AppHandle) {
+    if let Some(saver) = app.try_state::<StateSaver>() {
+        saver.flush();
+    }
+    if let Some(controls) = app.try_state::<MediaControls>() {
+        controls.shutdown();
+    }
+    if let Some(taskbar) = app.try_state::<Taskbar>() {
+        taskbar.shutdown();
+    }
+    if let Some(player) = app.try_state::<Player>() {
+        player.shutdown();
+    }
+    app.state::<EmbeddedServer>().stop().await;
+    recovery::mark_clean_exit(app);
+}
+
 pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     let RunEvent::ExitRequested { api, .. } = event else {
         return;
@@ -63,19 +81,7 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     api.prevent_exit();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(saver) = app.try_state::<StateSaver>() {
-            saver.flush();
-        }
-        if let Some(controls) = app.try_state::<MediaControls>() {
-            controls.shutdown();
-        }
-        if let Some(taskbar) = app.try_state::<Taskbar>() {
-            taskbar.shutdown();
-        }
-        if let Some(player) = app.try_state::<Player>() {
-            player.shutdown();
-        }
-        app.state::<EmbeddedServer>().stop().await;
+        shutdown_services(&app).await;
         app.exit(0);
     });
 }

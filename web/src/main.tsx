@@ -1,10 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { native_set_system_bars_theme } from './platform/android_player';
 import { ProfileGate } from './profiles/profile_gate';
 import { listen_for_install } from './pwa/install';
 import { register_service_worker } from './pwa/register';
 import { mark_frame } from './title_bar/frame';
 import { init_accent_theme } from './styles/theme';
+import { ErrorBoundary } from './ui/error_boundary';
 import '@fontsource-variable/archivo/wdth.css';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -31,7 +33,8 @@ import './styles/loading.css';
 import './title_bar/title_bar.css';
 
 init_accent_theme();
+void native_set_system_bars_theme('dark');
 mark_frame();
 listen_for_install();
 register_service_worker();
-createRoot(document.getElementById('root')!).render(<StrictMode><ProfileGate /></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><ErrorBoundary><ProfileGate /></ErrorBoundary></StrictMode>);

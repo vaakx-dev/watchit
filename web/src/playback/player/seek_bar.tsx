@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { TimeRange } from '../engine/types';
 import type { PlaybackSegment } from '../segments/segments';
 import { clock } from './clock';
@@ -13,7 +13,10 @@ type Props = {
   on_drag_time?: (seconds: number | null) => void;
 };
 
+const SMALL_STEP_SECS = 5;
+const LARGE_STEP_SECS = 30;
 const share = (value: number, duration: number) => `${Math.min(Math.max(value / duration, 0), 1) * 100}%`;
+const clamped_tooltip_left = (value: number, duration: number) => `clamp(32px, ${share(value, duration)}, calc(100% - 32px))`;
 
 export function SeekBar({ time, duration, buffered, segments = [], on_seek, on_drag, on_drag_time }: Props) {
   const bar = useRef<HTMLDivElement>(null);
@@ -43,10 +46,26 @@ export function SeekBar({ time, duration, buffered, segments = [], on_seek, on_d
     on_drag(false);
   }
 
+  function key_down(event: KeyboardEvent<HTMLDivElement>) {
+    if (!length) return;
+    let target: number | null = null;
+    if (event.key === 'ArrowLeft') target = Math.max(0, time - SMALL_STEP_SECS);
+    else if (event.key === 'ArrowRight') target = Math.min(length, time + SMALL_STEP_SECS);
+    else if (event.key === 'PageDown') target = Math.max(0, time - LARGE_STEP_SECS);
+    else if (event.key === 'PageUp') target = Math.min(length, time + LARGE_STEP_SECS);
+    else if (event.key === 'Home') target = 0;
+    else if (event.key === 'End') target = length;
+    if (target === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    on_seek(target);
+  }
+
   const shown = drag ?? time;
   const preview = drag ?? hover;
   return <div ref={bar} className="seek-bar" role="slider" tabIndex={0} aria-label="Seek" aria-valuemin={0} aria-valuemax={Math.round(length ?? 0)}
     aria-valuenow={Math.round(shown)} aria-valuetext={`${clock(shown)} of ${clock(length ?? 0)}`} aria-disabled={!length}
+    onKeyDown={key_down}
     onPointerDown={down} onPointerUp={up} onPointerCancel={() => { set_drag(null); on_drag_time?.(null); on_drag(false); }}
     onPointerMove={event => { if (length) set_hover(at(event)); if (drag !== null) { const next = at(event); set_drag(next); on_drag_time?.(next); } }}
     onPointerLeave={() => set_hover(null)} data-dragging={drag !== null || undefined}>
@@ -58,6 +77,6 @@ export function SeekBar({ time, duration, buffered, segments = [], on_seek, on_d
       {length && <span className="seek-played" style={{ width: share(shown, length) }} />}
     </div>
     {length && <span className="seek-thumb" style={{ left: share(shown, length) }} />}
-    {length && preview !== null && <span className="seek-tooltip" style={{ left: share(preview, length) }}>{clock(preview)}</span>}
+    {length && preview !== null && <span className="seek-tooltip" style={{ left: clamped_tooltip_left(preview, length) }}>{clock(preview)}</span>}
   </div>;
 }

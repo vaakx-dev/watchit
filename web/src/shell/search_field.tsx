@@ -20,8 +20,7 @@ export function SearchField({ query }: { query: string | null }) {
   useEffect(() => {
     function focus(event: KeyboardEvent) {
       const slash = event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target);
-      const quick = (event.key === 'k' || event.key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey;
-      if (!slash && !quick) return;
+      if (!slash) return;
       event.preventDefault();
       if (input.current && input.current.offsetParent !== null) {
         input.current.focus();

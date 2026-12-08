@@ -79,7 +79,14 @@ pub fn run() {
             system::native_request_permission,
             system::native_open_app_settings,
             system::take_pending_deep_link,
+            system::native_take_pending_deep_link,
             system::native_is_tv,
+            system::native_copy_sensitive_text,
+            system::native_set_system_bars_theme,
+            system::native_set_shake_to_report,
+            system::native_get_shake_to_report,
+            system::native_trigger_report_problem,
+            system::native_get_diagnostics,
             background::set_background_activity,
         ])
         .setup(setup)

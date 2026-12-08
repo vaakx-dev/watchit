@@ -1,4 +1,4 @@
-html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch-player, html.mpv-layer .stage { background: transparent; }
+html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer main, html.mpv-layer .watch-player, html.mpv-layer .stage { background: transparent; }
 
 .watch-player { position: fixed; inset: 0; z-index: 30; display: flex; overflow: hidden; background: var(--black); color: var(--t1); }
 .stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--black); touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -8,11 +8,11 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch
 .stage-surface { position: absolute; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
 .player-unavailable { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: var(--t2); font-size: var(--type-card); text-align: center; }
 
-.stage-status { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: var(--space-3); max-width: min(440px, 90%); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--s1); color: var(--t1); font-size: var(--type-card); font-weight: 600; text-align: center; transform: translate(-50%, -50%); pointer-events: none; box-shadow: var(--shadow-panel); }
-.stage-status[role="alert"] { pointer-events: auto; background: var(--s1); border-color: color-mix(in srgb, var(--dropped) 50%, var(--s2)); }
+.stage-status { position: absolute; left: 50%; top: 50%; z-index: 2; display: grid; justify-items: center; gap: var(--space-3); max-width: min(440px, 90%); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--s1); color: var(--t1); font-size: var(--type-card); font-weight: 600; text-align: center; transform: translate(-50%, -50%); pointer-events: none; box-shadow: var(--shadow-panel); }
+.stage-status[role="alert"] { pointer-events: auto; background: var(--s1); border-color: var(--border-strong); }
 .stage-status button { pointer-events: auto; }
 .stage-status-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
-.stage-status .meta { justify-content: center; font-variant-numeric: tabular-nums; }
+.stage-status-meta { color: var(--t2); font-size: var(--type-meta); font-weight: 500; line-height: 1.4; text-wrap: balance; font-variant-numeric: tabular-nums; }
 .spinner { width: 36px; height: 36px; border: 3px solid rgb(255 255 255 / .2); border-top-color: var(--white); border-radius: 50%; animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -47,8 +47,9 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer .watch
 .embed-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .embed-footer { padding: var(--space-2) max(var(--gutter), var(--inset-right)) max(var(--space-2), var(--inset-bottom)) max(var(--gutter), var(--inset-left)); background: var(--bg); border-top: 1px solid var(--line); }
 
+.panel-scrim { position: absolute; inset: 0; z-index: 4; background: var(--scrim); }
 .watch-player[data-captioned] .panel-drawer { top: var(--bar-height); }
-.panel-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; width: min(420px, 100%); padding-top: var(--inset-top); padding-right: var(--inset-right); padding-bottom: var(--inset-bottom); background: var(--s1); border-left: 1px solid var(--border-strong); box-shadow: -16px 0 48px rgb(0 0 0 / .65); animation: drawer-in .2s var(--ease-out) both; }
+.panel-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-direction: column; width: min(420px, 100%); padding-top: var(--inset-top); padding-right: var(--inset-right); padding-bottom: var(--inset-bottom); background: var(--s1); border-left: 1px solid var(--border-strong); box-shadow: -16px 0 48px rgb(0 0 0 / .65); animation: drawer-in .15s cubic-bezier(.22, 1, .36, 1) both; }
 @keyframes drawer-in { from { opacity: 0; transform: translateX(20px); } }
 .panel-drawer-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-2) var(--space-5); border-bottom: 1px solid var(--border-subtle); }
 .panel-drawer-bar h2 { font-size: var(--type-section); font-weight: 700; }

@@ -10,6 +10,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -60,6 +61,14 @@ class MainActivity : TauriActivity() {
   private var pipReceiverRegistered = false
   private var pendingUpdateApkPath: String? = null
   private var latestInsets: WindowInsetsCompat? = null
+  private var lightSystemBars = false
+  private val shakeDetector = ShakeDetector {
+    runOnUiThread {
+      if (!isFinishing && !isDestroyed) {
+        ProblemReportFlow.showPrompt(this)
+      }
+    }
+  }
 
   private val notificationPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission()
@@ -121,13 +130,17 @@ class MainActivity : TauriActivity() {
     super.onResume()
     configureWebViewIfNeeded()
     reapplyWindowInsets()
+    syncShakeDetector()
     SystemBridge.emitPermissionsChanged(this)
   }
 
   override fun onStop() {
     super.onStop()
     if (!isChangingConfigurations) {
-      NativePlayerController.onActivityPause()
+      val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+      if (!inPip) {
+        NativePlayerController.onActivityPause()
+      }
     }
   }
 
@@ -153,10 +166,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     super.onPause()
-    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
-    if (!inPip) {
-      NativePlayerController.onActivityPause()
-    }
+    shakeDetector.stop()
   }
 
   override fun onUserLeaveHint() {
@@ -206,6 +216,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    shakeDetector.stop()
     unregisterPipReceiver()
     NetworkMonitor.stop()
     NativePlayerController.release()
@@ -244,6 +255,7 @@ class MainActivity : TauriActivity() {
   }
 
   fun showStartupError(message: String) {
+    DiagnosticsLog.append(this, "startup", message)
     val root = findViewById<FrameLayout>(android.R.id.content) ?: return
     clearStartupOverlay()
     val overlay = FrameLayout(this).apply {
@@ -265,19 +277,36 @@ class MainActivity : TauriActivity() {
     }
     val title = TextView(this).apply {
       text = "Unable to start Watchit"
-      setTextColor(Color.WHITE)
+      setTextColor(Color.parseColor("#F2F2F2"))
       textSize = 18f
       gravity = Gravity.CENTER
     }
     val detail = TextView(this).apply {
       text = message
-      setTextColor(Color.parseColor("#A3A3A3"))
+      setTextColor(Color.parseColor("#969696"))
       textSize = 14f
       gravity = Gravity.CENTER
       setPadding(0, 16, 0, 32)
     }
+    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val retryBg = GradientDrawable().apply {
+      shape = GradientDrawable.RECTANGLE
+      cornerRadius = 6f * density
+      setColor(Color.parseColor("#F2F2F2"))
+    }
     val retry = Button(this).apply {
       text = "Retry"
+      isAllCaps = false
+      textSize = 14f
+      setTextColor(PAGE_BACKGROUND)
+      background = retryBg
+      elevation = 0f
+      stateListAnimator = null
+      setPadding((20 * density).toInt(), 0, (20 * density).toInt(), 0)
+      layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        (36 * density).toInt()
+      )
       setOnClickListener {
         showStartupLoading()
         SystemBridge.emitRetryStartup()
@@ -352,9 +381,22 @@ class MainActivity : TauriActivity() {
 
   fun setVideoLayerActive(active: Boolean) {
     videoLayerActive = active
+    val root = findViewById<FrameLayout>(android.R.id.content)
     val view = playerView ?: if (active) ensurePlayerView() else null
     view?.visibility = if (active) View.VISIBLE else View.GONE
-    findWebView()?.setBackgroundColor(if (active) Color.TRANSPARENT else PAGE_BACKGROUND)
+    val webView = findWebView()
+    if (webView != null) {
+      webView.setBackgroundColor(if (active) Color.TRANSPARENT else PAGE_BACKGROUND)
+      var ancestor: android.view.ViewParent? = webView.parent
+      while (ancestor is View && ancestor !== root) {
+        ancestor.setBackgroundColor(if (active) Color.TRANSPARENT else PAGE_BACKGROUND)
+        ancestor = ancestor.getParent()
+      }
+      if (active) {
+        webView.bringToFront()
+        (webView.parent as? View)?.bringToFront()
+      }
+    }
     if (active) {
       if (!orientationLocked) {
         requestedOrientation = playbackLandscapeOrientation()
@@ -368,6 +410,25 @@ class MainActivity : TauriActivity() {
       showSystemBars()
     }
     requestInsetsUpdate()
+  }
+
+  fun setSystemBarsTheme(light: Boolean) {
+    lightSystemBars = light
+    if (!videoLayerActive) {
+      applyDarkSystemBars()
+    }
+  }
+
+  fun syncShakeDetector() {
+    if (SystemBridge.getShakeToReport(this)) {
+      shakeDetector.start(this)
+    } else {
+      shakeDetector.stop()
+    }
+  }
+
+  fun triggerProblemReport() {
+    ProblemReportFlow.captureAndOpenMarkup(this)
   }
 
   fun setKeepScreenOn(keepOn: Boolean) {
@@ -724,9 +785,10 @@ class MainActivity : TauriActivity() {
   }
 
   private fun applyDarkSystemBars() {
+    val useLightIcons = lightSystemBars && !videoLayerActive
     val controller = WindowInsetsControllerCompat(window, window.decorView)
-    controller.isAppearanceLightStatusBars = false
-    controller.isAppearanceLightNavigationBars = false
+    controller.isAppearanceLightStatusBars = useLightIcons
+    controller.isAppearanceLightNavigationBars = useLightIcons
   }
 
   private fun hideSystemBars() {
@@ -739,8 +801,7 @@ class MainActivity : TauriActivity() {
   private fun showSystemBars() {
     val controller = WindowInsetsControllerCompat(window, window.decorView)
     controller.show(WindowInsetsCompat.Type.systemBars())
-    controller.isAppearanceLightStatusBars = false
-    controller.isAppearanceLightNavigationBars = false
+    applyDarkSystemBars()
   }
 
   private fun findWebView(): WebView? {

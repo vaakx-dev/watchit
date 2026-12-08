@@ -30,13 +30,14 @@ main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; background
 .skip-link:focus { top: 15px; }
 
 .display { font-weight: 850; font-stretch: 66%; font-size: var(--type-display); line-height: .9; letter-spacing: -.01em; text-transform: uppercase; overflow-wrap: break-word; text-wrap: balance; }
-.meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); font-size: var(--type-meta); font-weight: 500; line-height: 1.4; color: var(--t2); }
-.meta > * + *::before { content: '·'; margin-right: var(--space-3); color: var(--t3); }
-.meta > .imdb + *::before { content: none; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; font-size: var(--type-meta); font-weight: 500; line-height: 1.4; color: var(--t2); }
+.meta > *:not(:last-child)::after { content: '·'; margin-inline: 8px; color: var(--t3); }
+.meta > .imdb::after { content: none; }
+.meta > .imdb { margin-right: 10px; }
 .imdb { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 600; color: var(--t1); }
 .imdb::before { content: 'IMDb'; padding: 1px 3px; border-radius: 3px; background: var(--imdb); color: var(--ink-dark); font-size: .8em; font-weight: 800; letter-spacing: -.02em; }
 
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); color: var(--text); font-size: var(--type-card); font-weight: 500; line-height: 1; white-space: nowrap; transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .1s ease; }
+.button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); color: var(--text); font-size: var(--type-card); font-weight: 500; line-height: 1; white-space: nowrap; transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .1s ease; }
 .button:active:not(:disabled) { transform: scale(.97); }
 .button:hover:not(:disabled) { background: var(--raised-hover); border-color: var(--border); }
 .button.primary { border-color: transparent; background: var(--ink); color: var(--on-ink); font-weight: 600; }
@@ -125,9 +126,21 @@ main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; background
   main { padding-left: var(--inset-left); padding-right: var(--inset-right); padding-bottom: var(--inset-bottom); }
 }
 
+.keycap { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-inner); background: var(--raised); color: var(--text); font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1; }
+
+.crash-screen { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--page); color: var(--text); }
+.crash-card { width: min(440px, 100%); display: grid; gap: 12px; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.crash-card h1 { font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.crash-message { color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.crash-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
 @media (pointer: coarse) {
-  .button { min-height: 44px; min-width: 44px; }
-  .icon-button, .icon-button.small { min-width: 44px; min-height: 44px; }
+  .button { height: 34px; }
+  .button::before { content: ''; position: absolute; inset: -5px 0; }
+  .button.small { height: 32px; }
+  .button.small::before { content: ''; position: absolute; inset: -6px 0; }
+  .icon-button, .icon-button.small { width: 34px; height: 34px; }
+  .icon-button::before, .icon-button.small::before { content: ''; position: absolute; inset: -5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

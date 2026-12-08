@@ -67,7 +67,7 @@ function use_shortcuts(actions: ShortcutActions) {
 
   useEffect(() => {
     function down(event: KeyboardEvent) {
-      if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || pressing(event.target, event.key)) return;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || pressing(event.target, event.key)) return;
       current.current.activity();
       if (dispatch_shortcut(event, current.current) === 'unhandled') return;
       event.preventDefault();

@@ -1,9 +1,11 @@
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 use tauri::webview::WebviewBuilder;
 use tauri::window::{Color, WindowBuilder};
-use tauri::{AppHandle, DragDropEvent, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, Window, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, Window, WindowEvent};
 
 use crate::file_drop::{self, DropKind};
 use crate::media_controls::MediaControls;
@@ -15,10 +17,47 @@ use crate::{fullscreen, logging, title_bar, tray};
 const MAIN: &str = "main";
 const UI: &str = "ui";
 
+pub struct LaunchArgsBuffer {
+    ready: AtomicBool,
+    pending: Mutex<Vec<String>>,
+}
+
+impl LaunchArgsBuffer {
+    pub fn new() -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            pending: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn push_if_not_ready(&self, args: &[String]) -> bool {
+        if self.ready.load(Ordering::Acquire) {
+            return false;
+        }
+        let targets = file_drop::classify_cli_args(args);
+        let mut pending = self.pending.lock().unwrap();
+        pending.extend(targets.urls);
+        pending.extend(targets.files.into_iter().map(|path| path.to_string_lossy().into_owned()));
+        true
+    }
+
+    pub fn take_all(&self) -> Vec<String> {
+        self.ready.store(true, Ordering::Release);
+        let mut pending = self.pending.lock().unwrap();
+        std::mem::take(&mut *pending)
+    }
+}
+
+#[tauri::command]
+pub fn take_pending_launch_args(buffer: State<LaunchArgsBuffer>) -> Vec<String> {
+    buffer.take_all()
+}
+
 pub fn create(app: &AppHandle, port: u16, hidden: bool) -> anyhow::Result<()> {
     let saver = StateSaver::new(app);
     let saved = saver.load();
     app.manage(saver);
+    app.manage(LaunchArgsBuffer::new());
 
     let window = WindowBuilder::new(app, MAIN)
         .title("Watchit")
@@ -62,6 +101,11 @@ pub fn show(app: &AppHandle) {
 }
 
 pub fn forward_launch_args(app: &AppHandle, args: &[String]) {
+    if let Some(buffer) = app.try_state::<LaunchArgsBuffer>()
+        && buffer.push_if_not_ready(args)
+    {
+        return;
+    }
     let targets = file_drop::classify_cli_args(args);
     for url in targets.urls {
         emit_to_ui(app, "desktop-open-url", json!({ "url": url }));

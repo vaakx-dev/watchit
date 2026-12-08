@@ -4,7 +4,7 @@ import { parse_deep_link } from './navigation/deep_link';
 import { ensure_pop_listener, restore_scroll_position, save_scroll_position } from './navigation/scroll';
 import { use_history_shortcuts } from './navigation/use_history_shortcuts';
 import { listen_deep_link, take_pending_deep_link } from './platform/android_player';
-import { listen_desktop_file_drop } from './platform/desktop_bridge';
+import { listen_desktop_file_drop, listen_desktop_open_url, take_pending_launch_args } from './platform/desktop_bridge';
 import { framed } from './title_bar/frame';
 import { TitleSkeleton } from './catalog/title/title_skeleton';
 import { Home } from './catalog/pages/home';
@@ -12,7 +12,7 @@ import { play_target } from './catalog/pages/home_progress';
 import { CatalogStatus } from './catalog/components/status';
 import { use_title } from './catalog/api';
 import { read } from './catalog/client';
-import type { TitleResult } from './catalog/types';
+import type { EpisodePage, TitleResult } from './catalog/types';
 import { ReadyNotifications } from './downloads/notify/ready_notifications';
 import type { ContinuePage } from './library/types';
 import { use_library } from './library/use_library';
@@ -23,8 +23,11 @@ import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
 import { TabBar } from './shell/tab_bar';
+import { AppBanners } from './ui/banners/app_banners';
+import { CommandPalette } from './ui/command_palette/command_palette';
 import { ContextMenuHost } from './ui/context_menu/context_menu';
 import { EmptyState } from './ui/empty_state';
+import { ShortcutsModal } from './ui/shortcuts/shortcuts_modal';
 import { ToastHost } from './ui/toast/toast_host';
 import { show_toast } from './ui/toast/toast_store';
 
@@ -70,14 +73,37 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const { resource, retry } = use_title('id' in route ? route.id : undefined);
   use_library_refresh(library, retry);
   const [last_watch, set_last_watch] = useState<TitleResult | null>(null);
+  const [palette_open, set_palette_open] = useState(false);
+  const [shortcuts_open, set_shortcuts_open] = useState(false);
   const failed = resource.status === 'error' && !resource.missing;
   const result = resource.status === 'ready' ? resource.data : undefined;
   const title = result?.title;
   const watch_ready = route.view === 'watch' && result !== undefined && result.title.kind !== 'series' ? result : null;
   if (watch_ready && watch_ready !== last_watch) set_last_watch(watch_ready);
   if (route.view !== 'watch' && last_watch !== null) set_last_watch(null);
-  const active_watch = watch_ready ?? (route.view === 'watch' && resource.status === 'loading' ? last_watch : null);
+  const watch_load_error = route.view === 'watch' && failed && resource.status === 'error' ? { message: resource.error, retry } : null;
+  const active_watch = watch_ready ?? (route.view === 'watch' && (resource.status === 'loading' || failed) ? last_watch : null);
   const watching = active_watch !== null;
+  const resolving_series = route.view === 'watch' && result !== undefined && result.title.kind === 'series';
+
+  useEffect(() => {
+    if (!resolving_series || !result) return;
+    const direct = result.progress?.next?.id ?? result.progress?.last?.id;
+    if (direct) {
+      window.location.replace(`#/watch/${encodeURIComponent(direct)}`);
+      return;
+    }
+    const controller = new AbortController();
+    void read<EpisodePage>(`/api/titles/${encodeURIComponent(result.title.id)}/episodes`, controller.signal)
+      .then(page => {
+        const first = page.items[0]?.id;
+        window.location.replace(first ? `#/watch/${encodeURIComponent(first)}` : `#/title/${encodeURIComponent(result.title.id)}`);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) window.location.replace(`#/title/${encodeURIComponent(result.title.id)}`);
+      });
+    return () => controller.abort();
+  }, [resolving_series, result]);
   use_android_background_downloads(watching);
   const name = (active_watch?.title ?? title)?.title;
   const route_key = 'id' in route ? `${route.view}/${route.id}` : route.view === 'settings' ? `settings/${route.section}` : route.view === 'downloads' ? `downloads/${route.show ?? ''}` : route.view;
@@ -109,11 +135,41 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         })
         .catch(() => { window.location.hash = '#/'; });
     };
-    const unlisten = listen_deep_link(handle_deep_link);
+    const unlisten_android = listen_deep_link(handle_deep_link);
+    const unlisten_desktop = listen_desktop_open_url(handle_deep_link);
     void take_pending_deep_link().then(url => {
       if (url) handle_deep_link(url);
     });
-    return unlisten;
+    void take_pending_launch_args().then(args => {
+      for (const arg of args) handle_deep_link(arg);
+    });
+    return () => {
+      unlisten_android();
+      unlisten_desktop();
+    };
+  }, []);
+
+  useEffect(() => {
+    const on_key = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        set_shortcuts_open(false);
+        set_palette_open(open => !open);
+        return;
+      }
+      if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const target = event.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+          return;
+        }
+        event.preventDefault();
+        set_palette_open(false);
+        set_shortcuts_open(open => !open);
+      }
+    };
+    window.addEventListener('keydown', on_key);
+    return () => window.removeEventListener('keydown', on_key);
   }, []);
 
   useEffect(() => listen_desktop_file_drop(payload => {
@@ -139,6 +195,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   return <>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); main.current?.focus(); }}>Skip to content</a>
     {!watching && <Header route={route} profile={profile} />}
+    {!watching && <AppBanners />}
     <main id="main-content" ref={main} tabIndex={-1}>
       {library.error && <div className="library-notice" role="alert"><p>Your library request failed: {library.error} Changes are not confirmed until the server saves them.</p><button className="button secondary small" disabled={library.pending || library.loading} onClick={library.retry}>Reload library</button></div>}
       <Suspense fallback={<RouteFallback view={route.view} />}>
@@ -148,9 +205,10 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         {route.view === 'mine' && <MyShows shelf={route.shelf} library={library} />}
         {route.view === 'rankings' && <RankingsPage query={route.query} library={library} />}
         {route.view === 'rate' && <QuickRatePage query={route.query} library={library} />}
-        {(route.view === 'title' || (route.view === 'watch' && title?.kind === 'series')) && result && <TitlePage key={result.title.id} result={result} library={library} />}
-        {watching && <WatchPage result={active_watch} library={library} profile_name={profile.name} initial_pc_id={route.view === 'watch' ? route.pc : undefined} />}
-        {'id' in route && !title && !watching && (route.view === 'title' && !failed
+        {route.view === 'title' && result && <TitlePage key={result.title.id} result={result} library={library} />}
+        {resolving_series && <div className="watch-fallback" role="status" aria-label="Loading episode" />}
+        {watching && <WatchPage result={active_watch} library={library} profile_name={profile.name} initial_pc_id={route.view === 'watch' ? route.pc : undefined} load_error={watch_load_error} />}
+        {'id' in route && !title && !watching && !resolving_series && (route.view === 'title' && !failed
           ? <TitleSkeleton /> : <CatalogStatus error={failed && resource.status === 'error' ? resource.error : undefined} retry={retry} />)}
         {route.view === 'downloads' && <DownloadsPage show={route.show} />}
         {route.view === 'settings' && <SettingsPage section={route.section} profile={profile} profiles={profiles} on_profiles_changed={on_profiles_changed} />}
@@ -161,6 +219,8 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     {!watching && <TabBar route={route} />}
     <ReadyNotifications />
     <ContextMenuHost />
+    <CommandPalette open={palette_open} on_close={() => set_palette_open(false)} on_open_shortcuts={() => set_shortcuts_open(true)} />
+    <ShortcutsModal open={shortcuts_open} on_close={() => set_shortcuts_open(false)} />
     <ToastHost />
   </>;
 }

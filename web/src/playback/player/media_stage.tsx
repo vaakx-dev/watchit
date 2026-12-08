@@ -32,7 +32,7 @@ import { use_progress_report } from '../progress/use_progress_report';
 import { auto_skipped_label, should_show_ending, skip_segment_label } from '../segments/segments';
 import { use_segments } from '../segments/use_segments';
 import { use_session } from '../session/use_session';
-import { source_label, type PlaySource } from '../sources/types';
+import { source_key, source_label, type PlaySource } from '../sources/types';
 import { use_file_source } from '../sources/use_file_source';
 import { use_stall_fallback } from '../sources/use_stall_fallback';
 import { external_subtitle_vtt_url, use_external_subtitles } from '../subtitles/external';
@@ -41,7 +41,7 @@ import { clock } from './clock';
 import { ControlBar } from './control_bar';
 import { ENDING_SECONDS, EndingCard } from './ending_card';
 import { is_touch_player, player_control_placement } from './layout_controls';
-import type { SettingsMenuPage } from './settings_menu';
+import { SettingsMenu, type SettingsMenuPage } from './settings_menu';
 import { ShortcutsModal } from './shortcuts_modal';
 import { use_sleep_timer } from './sleep_timer';
 import { buffering_pill_text, stage_loading_layout } from './stage_message';
@@ -457,6 +457,28 @@ export function MediaStage({ title, source, start, position, next, library, pane
     pip_supported: pip.supported,
   }), [has_episodes, pip.supported, subtitle_menu.options.length, touch, tv]);
 
+  const open_menu = useCallback((next_menu: SettingsMenuPage | null) => {
+    if (next_menu) on_panel(null);
+    set_menu(next_menu);
+  }, [on_panel]);
+
+  const open_panel = useCallback((next_panel: Panel | null) => {
+    if (next_panel) set_menu(null);
+    on_panel(next_panel);
+  }, [on_panel]);
+
+  const active_source_key = source_key(source);
+  useEffect(() => {
+    set_menu(null);
+    set_dismissed(false);
+    applied_audio.current = null;
+    applied_sub.current = null;
+  }, [title.id, active_source_key]);
+
+  useEffect(() => {
+    if (panel) set_menu(null);
+  }, [panel]);
+
   const loading = stage_loading_layout({
     has_file: file !== null || pc_session !== null,
     session,
@@ -471,13 +493,18 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const switched_note = switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`;
 
   return <div className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
-    onPointerMove={idle.move} onPointerLeave={idle.sleep} onWheel={event => engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume))}>
+    onPointerMove={idle.move} onPointerLeave={idle.sleep}
+    onWheel={event => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, [role="dialog"]')) return;
+      engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume));
+    }}>
     {!desktop && !IS_ANDROID_TAURI && <video ref={video} className="stage-video" data-resize={resize_mode} playsInline aria-label={`${title.title} video`} />}
     <div className="stage-surface" {...clicks} onPointerDown={event => { set_menu(null); clicks.onPointerDown(event); }} />
     {loading.show_status_card && <StageStatus message={loading.message} error={error} transfer={transfer}
       switched={switched_note}
-      starting={source.kind === 'torrent' && (session === null || state.time <= playback.start)}
-      on_sources={() => on_panel('sources')}
+      starting={loading.message !== null}
+      on_sources={() => open_panel('sources')}
       on_retry={source.kind === 'pc' ? undefined : () => playback.restart(state.time, playback.tracks)} />}
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
     {holding_speed && <div className="speed-hold-pill" role="status" aria-live="polite">
@@ -504,20 +531,22 @@ export function MediaStage({ title, source, start, position, next, library, pane
       <span>Tap to unlock</span>
     </button>}
     {stats_open && <StatsOverlay engine_kind={engine?.kind} state={state} session={session} transfer={transfer} on_close={() => set_stats_open(false)} />}
-    {party.state && <PartyHud state={party.state} on_open={() => on_panel(panel === 'party' ? null : 'party')} />}
+    {party.state && <PartyHud state={party.state} on_open={() => open_panel(panel === 'party' ? null : 'party')} />}
     {!locked && <div className="player-overlay" data-shown={idle.shown || undefined}>
       <div className="player-gradient top" />
       <div className="player-gradient bottom" />
-      <div className="player-top-bar" data-tauri-drag-region={captioned ? 'deep' : undefined} onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
+      <div className="player-top-bar" data-tauri-drag-region={captioned ? 'deep' : undefined} onPointerEnter={idle.enter} onPointerLeave={idle.leave}>
         <TopBar title={title}>
           <TopUtilityPill
             controls={placement.top_right}
+            sources_open={panel === 'sources'}
             party_open={panel === 'party'}
             party_active={party.state !== null}
             always_on_top={always_on_top}
             orientation_locked={orientation_locked}
             pip={pip}
-            on_toggle_party={() => on_panel(panel === 'party' ? null : 'party')}
+            on_toggle_sources={() => open_panel(panel === 'sources' ? null : 'sources')}
+            on_toggle_party={() => open_panel(panel === 'party' ? null : 'party')}
             on_toggle_always_on_top={toggle_always_on_top}
             on_toggle_orientation_lock={toggle_orientation_lock}
             on_lock_screen={() => { void native_haptic('medium'); set_menu(null); set_locked(true); reveal_unlock_hint(); }}
@@ -544,39 +573,24 @@ export function MediaStage({ title, source, start, position, next, library, pane
         </div>}
       </div>}
       {captioned && <WindowControls active={idle.shown} />}
-      <div className="player-bottom" onPointerEnter={() => idle.hover(true)} onPointerLeave={() => idle.hover(false)}>
+      <div className="player-bottom" onPointerEnter={idle.enter} onPointerLeave={idle.leave}>
         <ControlBar
           state={state}
           max_volume={max_volume}
           duration={duration}
           segments={segments}
-          audio={audio_menu}
           subtitles={subtitle_menu}
-          external_subtitles={external_menu}
-          speed={show_prefs.speed}
-          subtitle_timing={{ offset: show_prefs.subtitle_offset, earlier: show_prefs.nudge_earlier, later: show_prefs.nudge_later, reset: show_prefs.reset_subtitle_offset }}
-          subtitle_style={subtitle_style}
-          resize_mode={resize_mode}
-          sleep_mode={sleep_timer.mode}
           sleep_badge={sleep_timer.badge}
-          stats_open={stats_open}
-          source_label={source_label(source)}
           menu={menu}
           panel={panel}
           bottom_controls={placement.bottom_right}
           touch={touch}
+          show_bottom_play={!touch || ending}
           next_label={next ? `Next episode, ${episode_code(next)}${preload.ready_for_instant_play ? ' · Ready for instant play' : ''}` : null}
           next_ready={preload.ready_for_instant_play}
           fullscreen={fullscreen}
-          on_menu={set_menu}
-          on_panel={on_panel}
-          on_speed={show_prefs.set_speed}
-          on_audio_device={name => engine?.select_audio_device?.(name)}
-          on_subtitle_style={update_subtitle_style}
-          on_cycle_resize={cycle_resize}
-          on_sleep_mode={sleep_timer.set_mode}
-          on_toggle_stats={() => set_stats_open(open => !open)}
-          on_open_shortcuts={() => set_shortcuts_open(true)}
+          on_menu={open_menu}
+          on_panel={open_panel}
           on_toggle_play={toggle_play}
           on_toggle_subtitles={toggle_subtitles}
           on_next={go_next}
@@ -587,6 +601,31 @@ export function MediaStage({ title, source, start, position, next, library, pane
         />
       </div>
     </div>}
+    {menu && !locked && <SettingsMenu
+      page={menu}
+      audio={audio_menu}
+      audio_devices={state.audio_devices}
+      audio_device={state.audio_device}
+      subtitles={subtitle_menu}
+      external_subtitles={external_menu}
+      speed={show_prefs.speed}
+      subtitle_timing={{ offset: show_prefs.subtitle_offset, earlier: show_prefs.nudge_earlier, later: show_prefs.nudge_later, reset: show_prefs.reset_subtitle_offset }}
+      subtitle_style={subtitle_style}
+      resize_mode={resize_mode}
+      sleep_mode={sleep_timer.mode}
+      stats_open={stats_open}
+      source_label={source_label(source)}
+      touch={touch}
+      on_speed={show_prefs.set_speed}
+      on_audio_device={name => engine?.select_audio_device?.(name)}
+      on_subtitle_style={update_subtitle_style}
+      on_cycle_resize={cycle_resize}
+      on_sleep_mode={sleep_timer.set_mode}
+      on_toggle_stats={() => set_stats_open(open => !open)}
+      on_open_shortcuts={() => { set_menu(null); set_shortcuts_open(true); }}
+      on_page={open_menu}
+      on_sources={() => open_panel(panel === 'sources' ? null : 'sources')}
+    />}
     {undo_skip && !ending && !locked && <div className="undo-skip-pill" role="status" onPointerDown={event => event.stopPropagation()}>
       <FastForward aria-hidden="true" />
       <span>{auto_skipped_label(undo_skip.kind)}</span>

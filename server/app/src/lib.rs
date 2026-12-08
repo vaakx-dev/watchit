@@ -2,6 +2,7 @@ pub mod about;
 mod api;
 mod auth;
 mod compression;
+mod maintenance;
 mod origin;
 mod torrent_sources;
 mod torrent_titles;

@@ -1,13 +1,17 @@
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod clipboard;
+mod diagnostics;
 mod file_drop;
 mod fullscreen;
 mod logging;
 mod media_controls;
 mod notifications;
 mod player;
+mod recovery;
 mod server;
+mod storage;
 mod taskbar;
 mod title_bar;
 mod tools;
@@ -32,6 +36,7 @@ fn main() {
         .setup(|app| {
             let handle = app.handle();
             logging::init(handle);
+            recovery::init(handle);
             let port = server::start(handle)?;
             let args: Vec<String> = std::env::args().collect();
             let hidden = args.iter().any(|arg| arg == HIDDEN_ARG);
@@ -67,6 +72,12 @@ fn main() {
             updates::download_update,
             updates::cancel_update_download,
             updates::install_update,
+            window::take_pending_launch_args,
+            clipboard::copy_sensitive_text,
+            diagnostics::get_diagnostics,
+            diagnostics::export_problem_report,
+            recovery::get_recovery_state,
+            recovery::archive_recovered_session,
         ])
         .build(tauri::generate_context!())
         .expect("cannot build the Watchit app")

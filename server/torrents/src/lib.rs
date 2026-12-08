@@ -22,6 +22,7 @@ use ts_rs::{Config, ExportError, TS};
 
 pub use media::{MediaSource, TorrentFile};
 pub use service::Torrents;
+pub use settings::Settings;
 pub use titles::{TitleName, Titles};
 
 pub fn router(torrents: Torrents) -> Router {

@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ResizeMode } from '../../platform/android_player';
+import { use_drag_dismiss } from '../../ui/sheet/use_drag_dismiss';
 import { set_binge_preferences, use_binge_preferences } from '../binge/preferences';
 import { format_speed, format_subtitle_offset, PLAYBACK_SPEEDS } from '../engine/subtitle_offset';
 import type { AudioDevice } from '../engine/types';
@@ -320,13 +321,20 @@ export function SettingsMenu(props: Props) {
 
   const back = () => on_page('main');
   const close = () => on_page(null);
-  return <div ref={panel} className="settings-menu" role="menu" aria-label={TITLES[page]} onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-    {page === 'main' && <MainPage {...props} />}
-    {page === 'speed' && <SpeedPage speed={speed} on_speed={on_speed} on_back={back} on_close={close} />}
-    {page === 'sleep' && <SleepPage mode={props.sleep_mode} on_select={props.on_sleep_mode} on_back={back} on_close={close} />}
-    {page === 'audio_device' && <AudioDevicePage devices={props.audio_devices} selected={props.audio_device} on_select={props.on_audio_device} on_back={back} on_close={close} />}
-    {page === 'sub_style' && <SubtitleStylePage style={props.subtitle_style} on_update={props.on_subtitle_style} on_back={back} />}
-    {page === 'subtitles' && <TrackPage title={TITLES.subtitles} menu={subtitles} allow_off external={external_subtitles} timing={subtitle_timing} on_back={back} on_close={close} />}
-    {page === 'audio' && <TrackPage title={TITLES.audio} menu={audio} allow_off={false} on_back={back} on_close={close} />}
-  </div>;
+  const drag_dismiss = use_drag_dismiss(close);
+  return <>
+    <div className="settings-scrim" data-layout={props.touch ? 'sheet' : 'popover'} aria-hidden="true"
+      onPointerDown={event => { event.stopPropagation(); close(); }} />
+    <div ref={panel} className="settings-menu" data-layout={props.touch ? 'sheet' : 'popover'} role="menu" aria-label={TITLES[page]}
+      onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+      {props.touch && <div className="settings-sheet-handle" {...drag_dismiss}><span className="sheet-handle-bar" aria-hidden="true" /></div>}
+      {page === 'main' && <MainPage {...props} />}
+      {page === 'speed' && <SpeedPage speed={speed} on_speed={on_speed} on_back={back} on_close={close} />}
+      {page === 'sleep' && <SleepPage mode={props.sleep_mode} on_select={props.on_sleep_mode} on_back={back} on_close={close} />}
+      {page === 'audio_device' && <AudioDevicePage devices={props.audio_devices} selected={props.audio_device} on_select={props.on_audio_device} on_back={back} on_close={close} />}
+      {page === 'sub_style' && <SubtitleStylePage style={props.subtitle_style} on_update={props.on_subtitle_style} on_back={back} />}
+      {page === 'subtitles' && <TrackPage title={TITLES.subtitles} menu={subtitles} allow_off external={external_subtitles} timing={subtitle_timing} on_back={back} on_close={close} />}
+      {page === 'audio' && <TrackPage title={TITLES.audio} menu={audio} allow_off={false} on_back={back} on_close={close} />}
+    </div>
+  </>;
 }

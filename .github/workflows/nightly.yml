@@ -197,6 +197,38 @@ jobs:
               }' > artifacts/windows-nightly/latest.json
           fi
 
+      - name: Generate static release.json manifest
+        env:
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: |
+          BASE_VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
+          TIMESTAMP=$(date -u +%Y%m%d%H%M)
+          PUBLISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          VERSION="${BASE_VERSION}-nightly.${TIMESTAMP}.${SHORT_SHA}"
+          NOTES="Automated nightly build from commit ${SHORT_SHA}"
+          ASSETS_JSON="[]"
+          while IFS= read -r -d '' file; do
+            NAME=$(basename "$file")
+            if [ "$NAME" = "release.json" ] || [ "$NAME" = "latest.json" ]; then
+              continue
+            fi
+            SHA256=$(sha256sum "$file" | awk '{print $1}')
+            ASSETS_JSON=$(jq --arg name "$NAME" --arg sha256 "$SHA256" '. + [{name: $name, sha256: $sha256}]' <<< "$ASSETS_JSON")
+          done < <(find artifacts -type f -print0 | sort -z)
+          jq -n \
+            --arg tag "nightly" \
+            --arg version "$VERSION" \
+            --arg published_at "$PUBLISHED_AT" \
+            --arg notes "$NOTES" \
+            --argjson assets "$ASSETS_JSON" \
+            '{
+              tag: $tag,
+              version: $version,
+              published_at: $published_at,
+              notes: $notes,
+              assets: $assets
+            }' > artifacts/release.json
+
       - name: Move nightly tag and publish prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

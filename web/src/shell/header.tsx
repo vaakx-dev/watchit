@@ -26,7 +26,6 @@ export function Header({ route, profile }: { route: Route; profile: Profile }) {
       <a className="icon-button ghost" href="#/settings" aria-label={has_update ? 'Settings (update available)' : 'Settings'} title={has_update ? 'Settings (update available)' : 'Settings'}
         aria-current={route.view === 'settings' ? 'page' : undefined}>
         <Settings />
-        {has_update && <span className="update-dot" aria-hidden="true" />}
       </a>
       <a className="profile-link" href="#/profiles" aria-label={`Switch profile (${profile.name})`} title={`Switch profile (${profile.name})`}
         aria-current={route.view === 'profiles' ? 'page' : undefined}><ProfileAvatar profile={profile} /></a>

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { episode_code } from '../../catalog/episodes';
 import type { Title } from '../../catalog/types';
-import { IS_ANDROID_TAURI } from '../../platform/platform';
+import { listen_desktop_media_key, set_media_metadata, set_taskbar_progress } from '../../platform/desktop_bridge';
+import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 
 export interface MediaSessionInput {
   title: Title;
@@ -120,4 +121,42 @@ export function use_media_session(input: MediaSessionInput) {
       void sentinel?.release().catch(() => undefined);
     };
   }, [input.playing, input.ended]);
+
+  useEffect(() => {
+    if (!IS_DESKTOP) return;
+    const { title } = input;
+    const subtitle = title.series
+      ? `${title.series.title}${title.season !== null && title.episode !== null ? ` · ${episode_code(title)}` : ''}`
+      : (title.year ? String(title.year) : undefined);
+    const artwork = title.backdrop || title.artwork;
+    const artwork_url = artwork ? new URL(artwork, window.location.href).href : undefined;
+    void set_media_metadata({
+      title: title.title,
+      subtitle,
+      artwork_url,
+      playing: input.playing,
+      position_secs: Number.isFinite(input.time) ? input.time : undefined,
+      duration_secs: input.duration ?? undefined,
+    });
+    const ratio = input.duration && input.duration > 0 ? Math.min(Math.max(input.time / input.duration, 0), 1) : null;
+    void set_taskbar_progress(input.ended ? null : ratio, !input.playing);
+  }, [input.title, input.playing, input.ended, input.time, input.duration]);
+
+  useEffect(() => {
+    if (!IS_DESKTOP) return;
+    const unlisten = listen_desktop_media_key(key => {
+      if (key === 'play') latest.current.on_play();
+      else if (key === 'pause' || key === 'stop') latest.current.on_pause();
+      else if (key === 'toggle') {
+        if (latest.current.playing) latest.current.on_pause();
+        else latest.current.on_play();
+      } else if (key === 'next' && latest.current.has_next) {
+        latest.current.on_next();
+      }
+    });
+    return () => {
+      unlisten();
+      void set_taskbar_progress(null, false);
+    };
+  }, []);
 }

@@ -59,8 +59,10 @@ impl Playback {
         let tools = Tools::in_dir(ffmpeg_dir);
         let work_dir = context.paths.folder("playback")?;
         let sessions_dir = work_dir.join("sessions");
-        if sessions_dir.exists() {
-            std::fs::remove_dir_all(&sessions_dir)?;
+        if sessions_dir.exists()
+            && let Err(error) = std::fs::remove_dir_all(&sessions_dir)
+        {
+            tracing::warn!(%error, path = %sessions_dir.display(), "could not clear previous playback sessions");
         }
         std::fs::create_dir_all(&sessions_dir)?;
         let subtitles = Subtitles::new(tools.clone(), work_dir.join("subtitles"));

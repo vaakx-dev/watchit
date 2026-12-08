@@ -1,6 +1,6 @@
 import { IS_ANDROID_TAURI, type Platform } from '../../platform/platform';
 
-type TopControl = 'party' | 'pin' | 'pip' | 'orientation' | 'lock';
+type TopControl = 'sources' | 'party' | 'pin' | 'pip' | 'orientation' | 'lock';
 type BottomControl = 'subtitles' | 'episodes' | 'settings' | 'fullscreen';
 
 interface ControlPlacementInput {
@@ -28,12 +28,14 @@ function player_control_placement(input: ControlPlacementInput): ControlPlacemen
   const mobile = !input.tv && (input.platform === 'android_tauri' || input.touch);
   const top_right: TopControl[] = mobile
     ? [
+      'sources',
       'party',
       ...(input.platform === 'android_tauri' && input.pip_supported ? ['pip' as const] : []),
       ...(input.platform === 'android_tauri' ? ['orientation' as const] : []),
       'lock',
     ]
     : [
+      'sources',
       'party',
       ...(input.platform === 'desktop' ? ['pin' as const] : []),
       ...(input.pip_supported ? ['pip' as const] : []),
