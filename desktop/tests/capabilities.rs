@@ -61,3 +61,82 @@ fn every_tauri_command_is_declared_in_build_manifest_and_capabilities() {
         );
     }
 }
+
+fn collect_web_invoke_commands(dir: &Path, out: &mut BTreeSet<String>) {
+    let entries = fs::read_dir(dir).expect("read web/src directory");
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_web_invoke_commands(&path, out);
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if ext != "ts" && ext != "tsx" {
+            continue;
+        }
+        let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+        if name.contains(".test.") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("read web source file");
+        let mut cursor = source.as_str();
+        while let Some(pos) = cursor.find("invoke") {
+            let prev = cursor[..pos].chars().next_back();
+            let rest = &cursor[pos + "invoke".len()..];
+            cursor = rest;
+            if prev.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.') {
+                continue;
+            }
+            let mut trimmed = rest.trim_start();
+            if trimmed.starts_with('<') {
+                let Some(close) = trimmed.find('>') else {
+                    continue;
+                };
+                trimmed = trimmed[close + 1..].trim_start();
+            }
+            let Some(after_paren) = trimmed.strip_prefix('(') else {
+                continue;
+            };
+            let arg = after_paren.trim_start();
+            let quote = match arg.chars().next() {
+                Some('\'') => '\'',
+                Some('"') => '"',
+                _ => continue,
+            };
+            let after_quote = &arg[1..];
+            let Some(end_quote) = after_quote.find(quote) else {
+                continue;
+            };
+            let command = &after_quote[..end_quote];
+            if !command.is_empty() && command.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_') {
+                out.insert(command.to_string());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_web_tauri_invoke_matches_a_declared_command() {
+    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = desktop_root.parent().expect("repo root");
+    let desktop_build = fs::read_to_string(desktop_root.join("build.rs")).unwrap();
+    let mobile_build = fs::read_to_string(repo_root.join("mobile/build.rs")).unwrap();
+
+    let mut declared = extract_manifest_commands(&desktop_build);
+    declared.extend(extract_manifest_commands(&mobile_build));
+
+    let mut invoked = BTreeSet::new();
+    collect_web_invoke_commands(&repo_root.join("web/src"), &mut invoked);
+    assert!(!invoked.is_empty(), "expected at least one Tauri invoke in web/src");
+
+    let undeclared: Vec<String> = invoked
+        .into_iter()
+        .filter(|command| !declared.contains(command))
+        .collect();
+    assert!(
+        undeclared.is_empty(),
+        "web/src invokes undeclared Tauri commands: {undeclared:?}"
+    );
+}

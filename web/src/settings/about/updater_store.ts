@@ -26,6 +26,7 @@ import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 
 type UpdatePlatform = 'desktop' | 'android' | 'web';
 type UpdateStatus = DesktopUpdateStatus;
+type UpdateErrorStage = 'check' | 'download' | 'install';
 
 interface UnifiedUpdateState {
   platform: UpdatePlatform;
@@ -40,6 +41,7 @@ interface UnifiedUpdateState {
   download_url: string | null;
   progress: DesktopUpdateProgress | null;
   error: string | null;
+  error_stage: UpdateErrorStage | null;
   checked_at: number | null;
 }
 
@@ -49,6 +51,7 @@ const ANDROID_PROGRESS_EVENT = 'android-update-progress';
 const listeners = new Set<() => void>();
 let initialized = false;
 let android_request_id = 0;
+let pending_error_stage: UpdateErrorStage | null = null;
 
 function current_platform(): UpdatePlatform {
   if (IS_DESKTOP) return 'desktop';
@@ -89,6 +92,7 @@ function initial_state(): UnifiedUpdateState {
     download_url: null,
     progress: null,
     error: null,
+    error_stage: null,
     checked_at: null,
   };
 }
@@ -114,8 +118,34 @@ function tag_for_desktop(channel: UpdateChannel, version: string | null): string
   return version.startsWith('v') ? version : `v${version}`;
 }
 
-function map_desktop_state(desktop: DesktopUpdateState, previous_checked_at: number | null): UnifiedUpdateState {
+function infer_error_stage(error: string | null): UpdateErrorStage | null {
+  if (!error) return null;
+  if (/install|staged update/i.test(error)) return 'install';
+  return null;
+}
+
+function error_heading(stage: UpdateErrorStage | null): string {
+  switch (stage) {
+    case 'check':
+      return 'Update check failed';
+    case 'download':
+      return 'Update download failed';
+    case 'install':
+      return 'Update install failed';
+    default:
+      return 'Update failed';
+  }
+}
+
+function map_desktop_state(
+  desktop: DesktopUpdateState,
+  previous_checked_at: number | null,
+  stage_hint: UpdateErrorStage | null = null,
+): UnifiedUpdateState {
   const checked_now = desktop.status === 'up_to_date' || desktop.status === 'available';
+  const error_stage = desktop.status === 'error'
+    ? (stage_hint ?? infer_error_stage(desktop.error))
+    : null;
   return {
     platform: 'desktop',
     current_version: desktop.current_version,
@@ -129,6 +159,7 @@ function map_desktop_state(desktop: DesktopUpdateState, previous_checked_at: num
     download_url: null,
     progress: desktop.progress,
     error: desktop.error,
+    error_stage,
     checked_at: checked_now ? Date.now() : previous_checked_at,
   };
 }
@@ -148,6 +179,7 @@ function map_android_info(info: AndroidUpdateInfo, auto_check: boolean, checked_
     download_url: info.download_url,
     progress: null,
     error: null,
+    error_stage: null,
     checked_at,
   };
 }
@@ -185,6 +217,7 @@ async function run_android_check(channel: UpdateChannel): Promise<void> {
     channel,
     status: 'checking',
     error: null,
+    error_stage: null,
     progress: null,
   });
   try {
@@ -198,6 +231,7 @@ async function run_android_check(channel: UpdateChannel): Promise<void> {
       channel,
       status: 'error',
       error: format_error(cause),
+      error_stage: 'check',
       progress: null,
     });
   }
@@ -208,10 +242,14 @@ function ensure_initialized() {
   initialized = true;
   if (IS_DESKTOP) {
     void get_desktop_update_state().then(snapshot => {
-      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at));
+      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, pending_error_stage));
     });
     void listen_desktop_update_state(snapshot => {
-      set_state(map_desktop_state(snapshot, state.checked_at));
+      const stage_hint = snapshot.status === 'error' ? pending_error_stage : null;
+      if (snapshot.status !== 'checking' && snapshot.status !== 'downloading') {
+        pending_error_stage = null;
+      }
+      set_state(map_desktop_state(snapshot, state.checked_at, stage_hint));
     });
     return;
   }
@@ -248,11 +286,14 @@ function use_has_update(): boolean {
 
 async function check_for_app_updates(): Promise<void> {
   if (state.platform === 'desktop') {
+    pending_error_stage = 'check';
     try {
       const snapshot = await check_desktop_updates();
-      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at));
+      pending_error_stage = null;
+      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, 'check'));
     } catch (cause) {
-      set_state({ ...state, status: 'error', error: format_error(cause), progress: null });
+      pending_error_stage = null;
+      set_state({ ...state, status: 'error', error: format_error(cause), error_stage: 'check', progress: null });
     }
     return;
   }
@@ -289,11 +330,14 @@ async function toggle_auto_check(enabled: boolean): Promise<void> {
 
 async function download_app_update(): Promise<void> {
   if (state.platform === 'desktop') {
+    pending_error_stage = 'download';
     try {
       const snapshot = await download_desktop_update();
-      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at));
+      pending_error_stage = null;
+      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, 'download'));
     } catch (cause) {
-      set_state({ ...state, status: 'error', error: format_error(cause), progress: null });
+      pending_error_stage = null;
+      set_state({ ...state, status: 'error', error: format_error(cause), error_stage: 'download', progress: null });
     }
     return;
   }
@@ -303,38 +347,43 @@ async function download_app_update(): Promise<void> {
       status: 'downloading',
       progress: { downloaded: 0, total: null, percent: null },
       error: null,
+      error_stage: null,
     });
     try {
       await invoke<string>('download_android_update', { url: state.download_url });
-      set_state({ ...state, status: 'ready', progress: null, error: null });
+      set_state({ ...state, status: 'ready', progress: null, error: null, error_stage: null });
     } catch (cause) {
       if (is_cancel_error(cause)) {
-        set_state({ ...state, status: 'available', progress: null, error: null });
+        set_state({ ...state, status: 'available', progress: null, error: null, error_stage: null });
         return;
       }
-      set_state({ ...state, status: 'error', progress: null, error: format_install_error(cause) });
+      set_state({ ...state, status: 'error', progress: null, error: format_install_error(cause), error_stage: 'download' });
     }
   }
 }
 
 async function cancel_app_download(): Promise<void> {
   if (state.platform === 'desktop') {
+    pending_error_stage = null;
     const snapshot = await cancel_desktop_download();
     if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at));
     return;
   }
   if (state.platform === 'android') {
     await invoke<void>('cancel_android_update_download').catch(() => undefined);
-    set_state({ ...state, status: 'available', progress: null, error: null });
+    set_state({ ...state, status: 'available', progress: null, error: null, error_stage: null });
   }
 }
 
 async function apply_app_update(): Promise<void> {
   if (state.platform === 'desktop') {
+    pending_error_stage = 'install';
     try {
       await install_desktop_update();
+      pending_error_stage = null;
     } catch (cause) {
-      set_state({ ...state, status: 'error', error: format_error(cause) });
+      pending_error_stage = null;
+      set_state({ ...state, status: 'error', error: format_error(cause), error_stage: 'install' });
     }
     return;
   }
@@ -342,9 +391,22 @@ async function apply_app_update(): Promise<void> {
     try {
       await invoke<void>('launch_android_update');
     } catch (cause) {
-      set_state({ ...state, status: 'error', error: format_install_error(cause) });
+      set_state({ ...state, status: 'error', error: format_install_error(cause), error_stage: 'install' });
     }
   }
+}
+
+async function retry_failed_update(): Promise<void> {
+  const has_target = Boolean(state.available_version || state.download_url);
+  if (state.error_stage === 'download' && has_target) {
+    await download_app_update();
+    return;
+  }
+  if (state.error_stage === 'install' && has_target) {
+    await apply_app_update();
+    return;
+  }
+  await check_for_app_updates();
 }
 
 function dismiss_ready_update(): void {
@@ -358,18 +420,21 @@ export {
   check_for_app_updates,
   dismiss_ready_update,
   download_app_update,
+  error_heading,
   format_bytes,
   has_pending_update,
   map_android_info,
   map_desktop_state,
   parse_release_notes,
   read_android_auto_check,
+  retry_failed_update,
   select_update_channel,
   toggle_auto_check,
   use_has_update,
   use_update_state,
   write_android_auto_check,
   type UnifiedUpdateState,
+  type UpdateErrorStage,
   type UpdatePlatform,
   type UpdateStatus,
 };

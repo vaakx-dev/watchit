@@ -10,8 +10,10 @@ import {
   check_for_app_updates,
   dismiss_ready_update,
   download_app_update,
+  error_heading,
   format_bytes,
   parse_release_notes,
+  retry_failed_update,
   select_update_channel,
   toggle_auto_check,
   use_update_state,
@@ -155,11 +157,11 @@ function ErrorBanner({ state }: { state: UnifiedUpdateState }) {
       <div className="update-current-status">
         <AlertCircle className="update-error-icon" />
         <div>
-          <strong className="android-update-version">Update check failed</strong>
+          <strong className="android-update-version">{error_heading(state.error_stage)}</strong>
           <p className="setting-hint">{state.error ?? 'Could not reach GitHub. Try again later.'}</p>
         </div>
       </div>
-      <button type="button" className="button secondary small" onClick={() => void check_for_app_updates()}>
+      <button type="button" className="button secondary small" onClick={() => void retry_failed_update()}>
         <RefreshCw />
         Try again
       </button>

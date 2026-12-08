@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesktopUpdateState } from '../../desktop/updater';
 import type { AndroidUpdateInfo } from '../../platform/android_updates';
 import {
+  error_heading,
   format_bytes,
   has_pending_update,
   map_android_info,
@@ -113,5 +114,30 @@ describe('unified updater store helpers', () => {
 
     write_android_auto_check(true, store);
     expect(read_android_auto_check(store)).toBe(true);
+  });
+
+  it('tracks error stage and picks matching error headings', () => {
+    const download_err = map_desktop_state(
+      desktop_snapshot({ status: 'error', error: 'connection reset' }),
+      null,
+      'download',
+    );
+    expect(download_err.error_stage).toBe('download');
+    expect(error_heading(download_err.error_stage)).toBe('Update download failed');
+
+    const persisted_install_err = map_desktop_state(
+      desktop_snapshot({ status: 'error', error: 'Update installation failed: access denied' }),
+      null,
+    );
+    expect(persisted_install_err.error_stage).toBe('install');
+    expect(error_heading(persisted_install_err.error_stage)).toBe('Update install failed');
+
+    const unknown_err = map_desktop_state(
+      desktop_snapshot({ status: 'error', error: 'unexpected failure' }),
+      null,
+    );
+    expect(unknown_err.error_stage).toBeNull();
+    expect(error_heading(unknown_err.error_stage)).toBe('Update failed');
+    expect(error_heading('check')).toBe('Update check failed');
   });
 });
