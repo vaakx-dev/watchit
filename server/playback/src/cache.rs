@@ -36,6 +36,18 @@ where
         }
     }
 
+    pub fn get_cached(&self, key: &K) -> Option<V> {
+        let mut state = self.lock();
+        let tick = state.clock.wrapping_add(1);
+        let value = state.entries.get_mut(key).and_then(|entry| {
+            let value = entry.cell.get().cloned()?;
+            entry.last_used = tick;
+            Some(value)
+        })?;
+        state.clock = tick;
+        Some(value)
+    }
+
     pub async fn get_or_try_init<F, Fut>(&self, key: &K, init: F) -> AppResult<V>
     where
         F: FnOnce() -> Fut,
@@ -182,25 +194,35 @@ mod tests {
     async fn deduplicates_concurrent_lookups_for_same_key() {
         let cache = Arc::new(BoundedCache::<u32, u32>::new(4));
         let loads = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
         let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..8 {
             let cache = cache.clone();
             let loads = loads.clone();
+            let started = started.clone();
+            let release = release.clone();
             tasks.spawn(async move {
                 cache
                     .get_or_try_init(&42, || async move {
                         loads.fetch_add(1, Ordering::SeqCst);
-                        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                        started.notify_one();
+                        release.notified().await;
                         Ok(420)
                     })
                     .await
                     .unwrap()
             });
         }
+        started.notified().await;
+        tokio::task::yield_now().await;
+        release.notify_waiters();
         while let Some(result) = tasks.join_next().await {
             assert_eq!(result.unwrap(), 420);
         }
         assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(cache.get_cached(&42), Some(420));
+        assert_eq!(cache.get_cached(&99), None);
     }
 
     #[tokio::test]

@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use tokio::sync::watch;
@@ -113,7 +114,13 @@ impl Torrents {
             .unwrap_or_else(|| Settings::defaults(default_download_dir));
         let alternative = context.db.run_blocking(|conn| bandwidth::load(conn))?;
         std::fs::create_dir_all(settings.download_dir())?;
-        let search = Search::new(reqwest::Client::new(), Arc::clone(&titles));
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let search = Search::new(http, Arc::clone(&titles));
         let (ready, startup) = watch::channel(Startup::Starting);
         let launching = Launch {
             context: context.clone(),

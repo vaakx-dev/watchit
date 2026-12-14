@@ -78,39 +78,57 @@ fn quarantine_corrupt(path: &Path) {
 }
 
 #[cfg(test)]
+pub(crate) struct TempDir(pub PathBuf);
+
+#[cfg(test)]
+impl TempDir {
+    pub(crate) fn new(label: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("watchit-test-{label}-{pid}-{seq}"));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use serde::{Deserialize, Serialize};
 
-    use super::{backup_path, corrupt_path, read_json, write_json};
+    use super::{TempDir, backup_path, corrupt_path, read_json, write_json};
 
     #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
     struct Sample {
         count: u32,
     }
 
-    fn temp_path_in(name: &str) -> std::path::PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("watchit-storage-{name}-{nanos}")).join("state.json")
-    }
-
     #[test]
     fn writes_atomically_and_keeps_backup() {
-        let path = temp_path_in("atomic");
+        let dir = TempDir::new("storage-atomic");
+        let path = dir.0.join("state.json");
         write_json(&path, &Sample { count: 1 }).unwrap();
         write_json(&path, &Sample { count: 2 }).unwrap();
 
         assert_eq!(read_json::<Sample>(&path), Some(Sample { count: 2 }));
         assert!(backup_path(&path).exists());
-
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn quarantines_corrupt_file_and_recovers_from_backup() {
-        let path = temp_path_in("corrupt");
+        let dir = TempDir::new("storage-corrupt");
+        let path = dir.0.join("state.json");
         write_json(&path, &Sample { count: 7 }).unwrap();
         write_json(&path, &Sample { count: 8 }).unwrap();
         fs::write(&path, "{not valid json").unwrap();
@@ -118,7 +136,5 @@ mod tests {
         let loaded: Option<Sample> = read_json(&path);
         assert_eq!(loaded, Some(Sample { count: 7 }));
         assert!(corrupt_path(&path).exists());
-
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

@@ -13,8 +13,9 @@ use crate::segments::{TitleKey, parse_title_id};
 use crate::webvtt;
 
 const OPENSUBTITLES_BASE: &str = "https://opensubtitles-v3.strem.io/subtitles";
-const LIST_TIMEOUT: Duration = Duration::from_secs(4);
-const FETCH_TIMEOUT: Duration = Duration::from_secs(6);
+const LIST_TIMEOUT: Duration = Duration::from_secs(3);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const LIST_CACHE_CAPACITY: usize = 256;
 const VTT_CACHE_CAPACITY: usize = 64;
 const HIT_TTL: Duration = Duration::from_secs(30 * 60);
@@ -94,6 +95,7 @@ impl OpenSubtitles {
             }
         });
         let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
             .redirect(policy)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());

@@ -25,12 +25,15 @@ pub fn bitfield_file(session_folder: &Path, info_hash: &str) -> PathBuf {
 
 const STREAM_WORKER_THREADS: usize = 64;
 const DHT_DUMP_INTERVAL: Duration = Duration::from_secs(60);
-const FALLBACK_TRACKERS: [&str; 5] = [
+const FALLBACK_TRACKERS: [&str; 8] = [
     "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.stealth.si:80/announce",
     "udp://tracker.torrent.eu.org:451/announce",
     "udp://open.demonii.com:1337/announce",
     "udp://explodie.org:6969/announce",
+    "udp://tracker.openbittorrent.com:6969/announce",
+    "udp://tracker.bittor.pw:1337/announce",
+    "https://tracker.tamersunion.org:443/announce",
 ];
 
 pub async fn start(folder: &Path, listen_port: Option<u16>, download_dir: &Path, limits: LimitsConfig) -> anyhow::Result<Arc<Session>> {

@@ -8,7 +8,9 @@ use super::media::{AudioStream, Chapter, DolbyVision, Media, SubtitleKind, Subti
 use crate::ffmpeg::Tools;
 use crate::source::SourceInput;
 
-const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+const URL_PROBE_SIZE: &str = "2000000";
+const URL_ANALYZE_DURATION: &str = "2000000";
 const TEXT_SUBTITLES: [&str; 7] = ["subrip", "ass", "ssa", "webvtt", "mov_text", "text", "microdvd"];
 const IMAGE_SUBTITLES: [&str; 4] = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
 
@@ -64,11 +66,46 @@ struct SideData {
     dv_bl_signal_compatibility_id: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+enum ProbeDepth {
+    Fast,
+    Full,
+}
+
 pub async fn probe(tools: &Tools, input: &SourceInput) -> AppResult<Media> {
+    if matches!(input, SourceInput::Url(_)) {
+        let fast = run_probe(tools, input, ProbeDepth::Fast).await?;
+        if fast.video.is_some() {
+            return Ok(fast);
+        }
+    }
+    run_probe(tools, input, ProbeDepth::Full).await
+}
+
+fn probe_args(input: &SourceInput, depth: ProbeDepth) -> Vec<String> {
+    let mut args = vec!["-v".to_owned(), "error".to_owned()];
+    if matches!(depth, ProbeDepth::Fast) {
+        args.extend([
+            "-probesize".to_owned(),
+            URL_PROBE_SIZE.to_owned(),
+            "-analyzeduration".to_owned(),
+            URL_ANALYZE_DURATION.to_owned(),
+        ]);
+    }
+    args.extend([
+        "-show_format".to_owned(),
+        "-show_streams".to_owned(),
+        "-show_chapters".to_owned(),
+        "-of".to_owned(),
+        "json".to_owned(),
+        input.ffmpeg_input(),
+    ]);
+    args
+}
+
+async fn run_probe(tools: &Tools, input: &SourceInput, depth: ProbeDepth) -> AppResult<Media> {
     let mut command = tools.ffprobe();
-    command
-        .args(["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json"])
-        .arg(input.ffmpeg_input());
+    command.args(probe_args(input, depth));
     let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
         .await
         .map_err(|_| AppError::new(axum::http::StatusCode::GATEWAY_TIMEOUT, "Timed out reading the video."))?

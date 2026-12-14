@@ -16,6 +16,8 @@ const KEYFRAME_SEEK_MARGIN: f64 = 0.04;
 const TIMELINE_OFFSET: f64 = 1.0;
 const FRAGMENTED_MP4: &str =
     "movflags=+frag_keyframe+empty_moov+default_base_moof+delay_moov+frag_discont+skip_trailer:use_editlist=0:avoid_negative_ts=disabled";
+const URL_PROBE_SIZE: &str = "2000000";
+const URL_ANALYZE_DURATION: &str = "2000000";
 
 #[derive(Clone, Debug)]
 enum Video {
@@ -111,6 +113,9 @@ impl Recipe {
         }
         if let Some(next) = self.segments.get(end) {
             args.extend(strings(&["-t", &seconds(next.start - seek)]));
+        }
+        if matches!(self.input, SourceInput::Url(_)) {
+            args.extend(strings(&["-probesize", URL_PROBE_SIZE, "-analyzeduration", URL_ANALYZE_DURATION]));
         }
         args.extend(strings(&["-i", &self.input.ffmpeg_input()]));
         args.extend(self.video_args());

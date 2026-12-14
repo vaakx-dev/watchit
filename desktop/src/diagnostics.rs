@@ -233,7 +233,8 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::storage::TempDir;
 
     use super::{export_report_to, redact};
 
@@ -249,18 +250,14 @@ mod tests {
 
     #[test]
     fn exports_zip_and_prunes_stale_reports() {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("watchit-diag-{nanos}"));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("diag");
         for index in 0..7 {
-            fs::write(dir.join(format!("watchit-report-{index}.zip")), b"old").unwrap();
+            fs::write(dir.0.join(format!("watchit-report-{index}.zip")), b"old").unwrap();
         }
-        let zip_path = export_report_to(&dir, "diag", "video stalled", true, "log line").unwrap();
+        let zip_path = export_report_to(&dir.0, "diag", "video stalled", true, "log line").unwrap();
         let bytes = fs::read(&zip_path).unwrap();
         assert_eq!(&bytes[..4], b"PK\x03\x04");
-        let count = fs::read_dir(&dir).unwrap().count();
+        let count = fs::read_dir(&dir.0).unwrap().count();
         assert!(count <= 5);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

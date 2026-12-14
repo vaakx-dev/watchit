@@ -26,6 +26,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -46,6 +47,12 @@ object NativePlayerController {
   private const val TICK_MS = 250L
   private const val MIN_PIP_RATIO = 0.42f
   private const val MAX_PIP_RATIO = 2.38f
+  private const val CONNECT_TIMEOUT_MS = 8_000
+  private const val READ_TIMEOUT_MS = 15_000
+  private const val MIN_BUFFER_MS = 15_000
+  private const val MAX_BUFFER_MS = 50_000
+  private const val START_BUFFER_MS = 1_000
+  private const val REBUFFER_MS = 2_000
 
   private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -54,6 +61,7 @@ object NativePlayerController {
   private var mediaSession: MediaSession? = null
   private var httpFactory: DefaultHttpDataSource.Factory? = null
   private var mediaSourceFactory: DefaultMediaSourceFactory? = null
+  private var currentHeaders: Map<String, String> = emptyMap()
   private var active = false
   private var lastError: String? = null
   private var lastErrorWasNetwork = false
@@ -168,9 +176,15 @@ object NativePlayerController {
       cachedSubtitleTracks = JSONArray()
       active = true
 
-      recreatePlayer(appContext, headers)
+      ensurePlayer(appContext, headers)
       val exo = player ?: return@post
       applyAudioOutput(exo)
+      exo.setPlaybackSpeed(1.0f)
+      exo.trackSelectionParameters = exo.trackSelectionParameters
+        .buildUpon()
+        .clearOverrides()
+        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        .build()
       val source = buildMediaSource(url, title, subtitle, artworkUrl, subtitleUrl)
       exo.setMediaSource(source, startPositionMs)
       exo.prepare()
@@ -494,15 +508,23 @@ object NativePlayerController {
     return RemoteAction(Icon.createWithResource(context, iconRes), label, label, pending)
   }
 
-  private fun recreatePlayer(context: Context, headers: Map<String, String>) {
+  private fun ensurePlayer(context: Context, headers: Map<String, String>) {
+    if (player != null && currentHeaders == headers) {
+      return
+    }
     releasePlayerInternal()
     val factory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
+      .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
+      .setReadTimeoutMs(READ_TIMEOUT_MS)
     if (headers.isNotEmpty()) {
       factory.setDefaultRequestProperties(headers)
     }
     val renderersFactory = DefaultRenderersFactory(context)
       .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+    val loadControl = DefaultLoadControl.Builder()
+      .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, START_BUFFER_MS, REBUFFER_MS)
+      .build()
     val subtitleFactory = OffsetSubtitleParserFactory { subtitleOffsetMs }
     val sourceFactory = DefaultMediaSourceFactory(factory)
       .setSubtitleParserFactory(subtitleFactory)
@@ -511,6 +533,7 @@ object NativePlayerController {
       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
       .build()
     val exo = ExoPlayer.Builder(context, renderersFactory)
+      .setLoadControl(loadControl)
       .setMediaSourceFactory(sourceFactory)
       .setAudioAttributes(audioAttributes, true)
       .setHandleAudioBecomingNoisy(true)
@@ -518,6 +541,7 @@ object NativePlayerController {
     exo.addListener(listener)
     httpFactory = factory
     mediaSourceFactory = sourceFactory
+    currentHeaders = headers
     player = exo
     mediaSession = MediaSession.Builder(context, exo).build()
   }
@@ -530,6 +554,7 @@ object NativePlayerController {
     player = null
     httpFactory = null
     mediaSourceFactory = null
+    currentHeaders = emptyMap()
   }
 
   private fun applyMergedSubtitle(exo: ExoPlayer, subtitleUrl: String) {

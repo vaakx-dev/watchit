@@ -115,18 +115,16 @@ pub fn log(target: &str, message: impl AsRef<str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{RotatingLog, backup_path};
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_log_path(name: &str) -> std::path::PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("watchit-log-test-{name}-{nanos}")).join("watchit-desktop.log")
-    }
+    use crate::storage::TempDir;
+
+    use super::{RotatingLog, backup_path};
 
     #[test]
     fn rotates_when_exceeding_max_bytes() {
-        let path = temp_log_path("rotate");
+        let dir = TempDir::new("log-rotate");
+        let path = dir.0.join("watchit-desktop.log");
         let backup = backup_path(&path);
         let mut log = RotatingLog::new(path.clone(), 40);
 
@@ -138,13 +136,12 @@ mod tests {
         let current = fs::read_to_string(&path).unwrap();
         assert!(rotated.contains("first-entry-1234567890"));
         assert!(current.contains("second-entry-1234567890"));
-
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn overwrites_previous_backup_on_second_rotation() {
-        let path = temp_log_path("overwrite");
+        let dir = TempDir::new("log-overwrite");
+        let path = dir.0.join("watchit-desktop.log");
         let backup = backup_path(&path);
         let mut log = RotatingLog::new(path.clone(), 20);
 
@@ -156,7 +153,5 @@ mod tests {
         let current = fs::read_to_string(&path).unwrap();
         assert_eq!(rotated.trim(), "bbbbbbbbbbbbbbb");
         assert_eq!(current.trim(), "ccccccccccccccc");
-
-        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

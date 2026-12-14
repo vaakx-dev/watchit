@@ -136,60 +136,48 @@ pub fn archive_recovered_session(recovery: State<Recovery>) -> Result<String, St
 mod tests {
     use std::fs;
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::storage::TempDir;
 
     use super::{Recovery, SENTINEL_FILE};
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("watchit-recovery-{name}-{nanos}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn clean_exit_prevents_recovery_on_next_launch() {
-        let dir = temp_dir("clean");
-        let first = Recovery::initialize_in(dir.clone(), 1000);
+        let dir = TempDir::new("recovery-clean");
+        let first = Recovery::initialize_in(dir.0.clone(), 1000);
         assert!(!first.state().recovered);
-        assert!(dir.join(SENTINEL_FILE).exists());
+        assert!(dir.0.join(SENTINEL_FILE).exists());
         first.clear_sentinel();
 
-        let second = Recovery::initialize_in(dir.clone(), 1010);
+        let second = Recovery::initialize_in(dir.0.clone(), 1010);
         assert!(!second.state().recovered);
         assert!(!second.state().crash_loop);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn detects_unclean_exit_and_crash_loop_within_15s() {
-        let dir = temp_dir("crash");
-        let _first = Recovery::initialize_in(dir.clone(), 1000);
+        let dir = TempDir::new("recovery-crash");
+        let _first = Recovery::initialize_in(dir.0.clone(), 1000);
 
-        let second = Recovery::initialize_in(dir.clone(), 1010);
+        let second = Recovery::initialize_in(dir.0.clone(), 1010);
         let state = second.state();
         assert!(state.recovered);
         assert!(state.crash_loop);
         assert_eq!(state.timestamp.as_deref(), Some("1000"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn archives_state_without_deleting_evidence() {
-        let dir = temp_dir("archive");
-        fs::write(dir.join("window-state.json"), "{\"width\":1280}").unwrap();
-        let _first = Recovery::initialize_in(dir.clone(), 2000);
-        let second = Recovery::initialize_in(dir.clone(), 2100);
+        let dir = TempDir::new("recovery-archive");
+        fs::write(dir.0.join("window-state.json"), "{\"width\":1280}").unwrap();
+        let _first = Recovery::initialize_in(dir.0.clone(), 2000);
+        let second = Recovery::initialize_in(dir.0.clone(), 2100);
         assert!(second.state().recovered);
         assert!(!second.state().crash_loop);
 
         let archived = PathBuf::from(second.archive_session(2105).unwrap());
         assert!(archived.join("window-state.json").exists());
-        assert!(!dir.join("window-state.json").exists());
+        assert!(!dir.0.join("window-state.json").exists());
         assert!(!second.state().recovered);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

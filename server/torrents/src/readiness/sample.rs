@@ -46,12 +46,15 @@ impl Transfers {
         let session = Arc::clone(&self.session);
         let measured = tokio::task::spawn_blocking(move || jobs.into_iter().map(|job| (have_ahead(&session, &job), job)).collect::<Vec<_>>()).await;
         let Ok(measured) = measured else { return };
-        let mut results = Vec::with_capacity(measured.len());
-        for (have_ahead, job) in measured {
-            let runtime = match job.cached_runtime {
+        let runtimes = futures::future::join_all(measured.iter().map(|(_, job)| async {
+            match job.cached_runtime {
                 Some(minutes) => Some(minutes),
                 None => self.titles.runtime_minutes(&job.target.title_id).await,
-            };
+            }
+        }))
+        .await;
+        let mut results = Vec::with_capacity(measured.len());
+        for ((have_ahead, job), runtime) in measured.into_iter().zip(runtimes) {
             let title_id = job.target.title_id.clone();
             let readiness = estimate(&Inputs {
                 size_bytes: job.target.size_bytes,

@@ -13,7 +13,7 @@ use super::mime::content_type;
 use super::range::{Requested, requested};
 use crate::service::Torrents;
 
-const CHUNK: usize = 64 * 1024;
+const CHUNK: usize = 256 * 1024;
 
 fn header_value(text: String) -> AppResult<HeaderValue> {
     HeaderValue::from_str(&text).map_err(AppError::internal)

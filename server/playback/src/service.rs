@@ -37,6 +37,26 @@ const DISCARD_RETRY_DELAYS: [Duration; 6] = [
     Duration::from_secs(2),
 ];
 
+struct NewSession {
+    id: String,
+    request: CreateSession,
+    input: SourceInput,
+    media: Arc<Media>,
+    mode: Mode,
+    job: Option<Job>,
+    external: Vec<ExternalSubtitle>,
+}
+
+struct HlsStart<'a> {
+    id: &'a str,
+    source: &'a SourceRef,
+    input: &'a SourceInput,
+    media: &'a Media,
+    decision: &'a crate::decide::Decision,
+    encoders: Encoders,
+    start_seconds: Option<f64>,
+}
+
 pub struct Playback {
     tools: Tools,
     background: Background,
@@ -45,7 +65,7 @@ pub struct Playback {
     tokens: StreamTokens,
     http: reqwest::Client,
     encoders: Arc<OnceCell<Encoders>>,
-    media: BoundedCache<SourceRef, Arc<Media>>,
+    media: Arc<BoundedCache<SourceRef, Arc<Media>>>,
     keyframes: BoundedCache<SourceRef, Option<Vec<f64>>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     subtitles: Subtitles,
@@ -67,7 +87,11 @@ impl Playback {
         std::fs::create_dir_all(&sessions_dir)?;
         let subtitles = Subtitles::new(tools.clone(), work_dir.join("subtitles"));
         subtitles.cleanup_startup();
-        let http = reqwest::Client::new();
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         let playback = Arc::new(Self {
             subtitles,
             segments: SkipSegments::new(http.clone()),
@@ -79,7 +103,7 @@ impl Playback {
             tokens: context.tokens.clone(),
             http,
             encoders: Arc::new(OnceCell::new()),
-            media: BoundedCache::new(MEDIA_CACHE_CAPACITY),
+            media: Arc::new(BoundedCache::new(MEDIA_CACHE_CAPACITY)),
             keyframes: BoundedCache::new(KEYFRAME_CACHE_CAPACITY),
             sessions: Mutex::default(),
             sweep_count: AtomicU32::new(0),
@@ -95,46 +119,58 @@ impl Playback {
     }
 
     pub async fn create(&self, viewer: &Viewer, request: CreateSession) -> AppResult<PlaybackSession> {
+        if !self.tools.available() || request.client.player == Player::Mpv {
+            return self.create_direct_session(viewer, request).await;
+        }
+        self.create_probed_session(viewer, request).await
+    }
+
+    async fn create_direct_session(&self, viewer: &Viewer, request: CreateSession) -> AppResult<PlaybackSession> {
         let source = request.source.clone();
-        if !self.tools.available() {
-            let (input, external) = tokio::join!(
-                self.sources.resolve(viewer, &source),
-                self.external_subtitles(viewer, &source),
-            );
-            let input = input?;
-            let id = uuid::Uuid::new_v4().simple().to_string();
-            let token = self.tokens.mint(viewer.profile, &session_prefix(&id));
-            let direct_url = self.tokens.url(viewer.profile, &raw_path(&source));
-            let parts = SessionParts {
-                id: id.clone(),
-                title_id: request.title_id,
-                owner: viewer.profile,
-                source,
+        let (input, external) = tokio::join!(
+            self.sources.resolve(viewer, &source),
+            self.external_subtitles(viewer, &source),
+        );
+        let input = input?;
+        let media = match self.media.get_cached(&source) {
+            Some(cached) => cached,
+            None => {
+                if self.tools.available() && matches!(input, SourceInput::File(_)) {
+                    let media_cache = Arc::clone(&self.media);
+                    let tools = self.tools.clone();
+                    let source_key = source.clone();
+                    let input_clone = input.clone();
+                    self.background.spawn(async move {
+                        let _ = media_cache
+                            .get_or_try_init(&source_key, || async { probe(&tools, &input_clone).await.map(Arc::new) })
+                            .await;
+                    });
+                }
+                Arc::new(Media::direct_fallback())
+            }
+        };
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        tracing::info!(session = %id, title = %request.title_id, mode = ?Mode::Direct, "playback session");
+        Ok(self.register_session(
+            viewer,
+            NewSession {
+                id,
+                request,
                 input,
-                media: Arc::new(Media::direct_fallback()),
+                media,
                 mode: Mode::Direct,
                 job: None,
-                token,
-                direct_url,
-                converts_subtitles: false,
                 external,
-            };
-            let session = Session::new(parts);
-            let response = session.response.clone();
-            self.lock_sessions().insert(id, Arc::new(session));
-            return Ok(response);
-        }
-        let needs_encoders = request.client.player != Player::Mpv;
+            },
+        ))
+    }
+
+    async fn create_probed_session(&self, viewer: &Viewer, request: CreateSession) -> AppResult<PlaybackSession> {
+        let source = request.source.clone();
         let (resolved, external, encoders) = tokio::join!(
             self.resolve_and_probe(viewer, &source),
             self.external_subtitles(viewer, &source),
-            async {
-                if needs_encoders {
-                    *self.encoders.get_or_init(|| detect(&self.tools)).await
-                } else {
-                    Encoders::default()
-                }
-            },
+            async { *self.encoders.get_or_init(|| detect(&self.tools)).await },
         );
         let (input, media) = resolved?;
         let decision = decide(&media, &request, encoders)?;
@@ -142,30 +178,68 @@ impl Playback {
         tracing::info!(session = %id, title = %request.title_id, mode = ?decision.mode, reasons = ?decision.reasons, "playback session");
         let job = match decision.mode {
             Mode::Direct => None,
-            _ => {
-                let copies_video = matches!(decision.video, Some(VideoPlan::Copy));
-                let keyframes = if copies_video {
-                    self.keyframes
-                        .get_or_try_init(&source, || async { Ok(keyframes(&self.http, &input, &media).await) })
-                        .await?
-                } else {
-                    None
-                };
-                let recipe = Recipe::new(input.clone(), &media, &decision, keyframes, encoders)?;
-                let first = segment_at(&recipe.segments, request.start_seconds.unwrap_or(0.0));
-                let session_dir = self.sessions_dir.join(&id);
-                match Job::start(recipe, self.tools.clone(), self.background.clone(), session_dir.clone(), first) {
-                    Ok(job) => Some(job),
-                    Err(error) => {
-                        let _ = tokio::fs::remove_dir_all(&session_dir).await;
-                        return Err(error);
-                    }
-                }
-            }
+            _ => Some(
+                self.start_hls_job(HlsStart {
+                    id: &id,
+                    source: &source,
+                    input: &input,
+                    media: &media,
+                    decision: &decision,
+                    encoders,
+                    start_seconds: request.start_seconds,
+                })
+                .await?,
+            ),
         };
+        Ok(self.register_session(
+            viewer,
+            NewSession {
+                id,
+                request,
+                input,
+                media,
+                mode: decision.mode,
+                job,
+                external,
+            },
+        ))
+    }
+
+    async fn start_hls_job(&self, start: HlsStart<'_>) -> AppResult<Job> {
+        let copies_video = matches!(start.decision.video, Some(VideoPlan::Copy));
+        let keyframes = if copies_video {
+            self.keyframes
+                .get_or_try_init(start.source, || async { Ok(keyframes(&self.http, start.input, start.media).await) })
+                .await?
+        } else {
+            None
+        };
+        let recipe = Recipe::new(start.input.clone(), start.media, start.decision, keyframes, start.encoders)?;
+        let first = segment_at(&recipe.segments, start.start_seconds.unwrap_or(0.0));
+        let session_dir = self.sessions_dir.join(start.id);
+        match Job::start(recipe, self.tools.clone(), self.background.clone(), session_dir.clone(), first) {
+            Ok(job) => Ok(job),
+            Err(error) => {
+                let _ = tokio::fs::remove_dir_all(&session_dir).await;
+                Err(error)
+            }
+        }
+    }
+
+    fn register_session(&self, viewer: &Viewer, new_session: NewSession) -> PlaybackSession {
+        let NewSession {
+            id,
+            request,
+            input,
+            media,
+            mode,
+            job,
+            external,
+        } = new_session;
+        let converts_subtitles = self.tools.available() && request.client.player == Player::Browser;
+        let source = request.source;
         let token = self.tokens.mint(viewer.profile, &session_prefix(&id));
         let direct_url = self.tokens.url(viewer.profile, &raw_path(&source));
-        let converts_subtitles = request.client.player == Player::Browser;
         let parts = SessionParts {
             id: id.clone(),
             title_id: request.title_id,
@@ -173,7 +247,7 @@ impl Playback {
             source,
             input,
             media,
-            mode: decision.mode,
+            mode,
             job,
             token,
             direct_url,
@@ -183,7 +257,7 @@ impl Playback {
         let session = Session::new(parts);
         let response = session.response.clone();
         self.lock_sessions().insert(id, Arc::new(session));
-        Ok(response)
+        response
     }
 
     async fn resolve_and_probe(&self, viewer: &Viewer, source: &SourceRef) -> AppResult<(SourceInput, Arc<Media>)> {
@@ -236,25 +310,37 @@ impl Playback {
         let Ok(files) = self.sources.files(&source.info_hash).await else {
             return Vec::new();
         };
-        let mut found = Vec::new();
+        let viewer = *viewer;
+        let mut tasks = tokio::task::JoinSet::new();
         for (offset, candidate) in external::matching(&files, source.file_index).into_iter().enumerate() {
+            let sources = Arc::clone(&self.sources);
             let subtitle_source = SourceRef {
                 info_hash: source.info_hash.clone(),
                 file_index: candidate.file_index,
             };
-            let Ok(input) = self.sources.resolve(viewer, &subtitle_source).await else {
-                continue;
-            };
-            found.push(ExternalSubtitle {
-                index: external::FIRST_INDEX + offset as u32,
-                source: subtitle_source,
-                input,
-                language: candidate.language,
-                title: candidate.title,
-                codec: candidate.codec,
+            tasks.spawn(async move {
+                let input = sources.resolve(&viewer, &subtitle_source).await.ok()?;
+                Some((
+                    offset,
+                    ExternalSubtitle {
+                        index: external::FIRST_INDEX + offset as u32,
+                        source: subtitle_source,
+                        input,
+                        language: candidate.language,
+                        title: candidate.title,
+                        codec: candidate.codec,
+                    },
+                ))
             });
         }
-        found
+        let mut resolved = Vec::new();
+        while let Some(result) = tasks.join_next().await {
+            if let Ok(Some(item)) = result {
+                resolved.push(item);
+            }
+        }
+        resolved.sort_by_key(|(offset, _)| *offset);
+        resolved.into_iter().map(|(_, subtitle)| subtitle).collect()
     }
 
     pub async fn subtitle(&self, id: &str, stream: u32) -> AppResult<PathBuf> {
@@ -284,7 +370,7 @@ impl Playback {
                         .filter(|session| session.title_id == title_id)
                         .min_by_key(|session| session.idle_for())
                 })
-                .map(|session| session.media.clone())
+                .map(|session| self.media.get_cached(&session.source).unwrap_or_else(|| session.media.clone()))
         };
         let (chapters, duration) = match media.as_deref() {
             Some(media) => (media.chapters.as_slice(), media.duration),

@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Deserialize;
+use tokio::sync::OnceCell;
 use watchit_core::{AppError, AppResult};
 
 use super::describe::SourceHealth;
@@ -14,8 +16,9 @@ use crate::title_id::TitleId;
 use crate::transfers::valid_info_hash;
 
 const ADDON: &str = "https://torrentio.strem.fun";
-const TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(10);
 const CACHE_TTL: Duration = Duration::from_secs(300);
+const STALE_TTL: Duration = Duration::from_secs(1800);
 const CACHE_MAX_ENTRIES: usize = 256;
 
 #[derive(Clone)]
@@ -24,11 +27,15 @@ struct CacheEntry {
     candidates: Vec<Candidate>,
 }
 
+type InFlight = Arc<OnceCell<Vec<Candidate>>>;
+
 #[derive(Clone)]
 pub struct Cache {
     ttl: Duration,
+    stale_ttl: Duration,
     max_entries: usize,
     entries: Arc<Mutex<HashMap<String, CacheEntry>>>,
+    inflight: Arc<Mutex<HashMap<String, InFlight>>>,
 }
 
 impl Default for Cache {
@@ -41,24 +48,39 @@ impl Cache {
     pub fn new(ttl: Duration, max_entries: usize) -> Self {
         Self {
             ttl,
+            stale_ttl: STALE_TTL.max(ttl),
             max_entries: max_entries.max(1),
             entries: Arc::default(),
+            inflight: Arc::default(),
         }
     }
 
     pub fn get_at(&self, key: &str, now: Instant) -> Option<Vec<Candidate>> {
         let mut entries = self.entries.lock().expect("torrentio cache lock");
         let entry = entries.get(key)?;
-        if now.saturating_duration_since(entry.inserted_at) >= self.ttl {
-            entries.remove(key);
-            return None;
+        let age = now.saturating_duration_since(entry.inserted_at);
+        if age < self.ttl {
+            return Some(entry.candidates.clone());
         }
-        Some(entry.candidates.clone())
+        if age >= self.stale_ttl {
+            entries.remove(key);
+        }
+        None
+    }
+
+    pub fn get_stale_at(&self, key: &str, now: Instant) -> Option<Vec<Candidate>> {
+        let mut entries = self.entries.lock().expect("torrentio cache lock");
+        let entry = entries.get(key)?;
+        if now.saturating_duration_since(entry.inserted_at) < self.stale_ttl {
+            return Some(entry.candidates.clone());
+        }
+        entries.remove(key);
+        None
     }
 
     pub fn put_at(&self, key: String, candidates: Vec<Candidate>, now: Instant) {
         let mut entries = self.entries.lock().expect("torrentio cache lock");
-        entries.retain(|_, entry| now.saturating_duration_since(entry.inserted_at) < self.ttl);
+        entries.retain(|_, entry| now.saturating_duration_since(entry.inserted_at) < self.stale_ttl);
         if !entries.contains_key(&key) && entries.len() >= self.max_entries
             && let Some(oldest) = entries
                 .iter()
@@ -74,6 +96,37 @@ impl Cache {
                 candidates,
             },
         );
+    }
+
+    async fn get_or_fetch<F, Fut>(&self, key: &str, fetch: F) -> AppResult<Vec<Candidate>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = AppResult<Vec<Candidate>>>,
+    {
+        if let Some(cached) = self.get_at(key, Instant::now()) {
+            return Ok(cached);
+        }
+        let cell = {
+            let mut inflight = self.inflight.lock().expect("torrentio inflight lock");
+            inflight.entry(key.to_owned()).or_insert_with(|| Arc::new(OnceCell::new())).clone()
+        };
+        let result = cell
+            .get_or_try_init(|| async {
+                let candidates = fetch().await?;
+                self.put_at(key.to_owned(), candidates.clone(), Instant::now());
+                Ok(candidates)
+            })
+            .await
+            .cloned();
+        let mut inflight = self.inflight.lock().expect("torrentio inflight lock");
+        if inflight.get(key).is_some_and(|known| Arc::ptr_eq(known, &cell)) {
+            inflight.remove(key);
+        }
+        drop(inflight);
+        match result {
+            Ok(candidates) => Ok(candidates),
+            Err(error) => self.get_stale_at(key, Instant::now()).ok_or(error),
+        }
     }
 }
 
@@ -108,27 +161,26 @@ static SITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⚙\u{FE0F}?\s*(.+?
 
 pub async fn streams(http: &reqwest::Client, cache: &Cache, title: &TitleId) -> AppResult<Vec<Candidate>> {
     let key = title.to_string();
-    if let Some(cached) = cache.get_at(&key, Instant::now()) {
-        return Ok(cached);
-    }
-    let kind = if title.is_episode() { "series" } else { "movie" };
-    let url = format!("{ADDON}/stream/{kind}/{key}.json");
-    let response = http
-        .get(url)
-        .timeout(TIMEOUT)
-        .send()
+    cache
+        .get_or_fetch(&key, || async {
+            let kind = if title.is_episode() { "series" } else { "movie" };
+            let url = format!("{ADDON}/stream/{kind}/{key}.json");
+            let response = http
+                .get(url)
+                .timeout(TIMEOUT)
+                .send()
+                .await
+                .map_err(|_| unavailable("Torrent search is unavailable."))?;
+            if !response.status().is_success() {
+                return Err(unavailable(&format!("Torrent search failed with HTTP {}.", response.status().as_u16())));
+            }
+            let body: Response = response
+                .json()
+                .await
+                .map_err(|_| unavailable("Torrent search returned an unreadable response."))?;
+            Ok(body.streams.into_iter().filter_map(|stream| candidate(stream, title)).collect())
+        })
         .await
-        .map_err(|_| unavailable("Torrent search is unavailable."))?;
-    if !response.status().is_success() {
-        return Err(unavailable(&format!("Torrent search failed with HTTP {}.", response.status().as_u16())));
-    }
-    let body: Response = response
-        .json()
-        .await
-        .map_err(|_| unavailable("Torrent search returned an unreadable response."))?;
-    let candidates: Vec<Candidate> = body.streams.into_iter().filter_map(|stream| candidate(stream, title)).collect();
-    cache.put_at(key, candidates.clone(), Instant::now());
-    Ok(candidates)
 }
 
 fn unavailable(message: &str) -> AppError {
@@ -294,5 +346,52 @@ mod tests {
         assert!(cache.get_at("tt0000002", start + Duration::from_secs(35)).is_none());
         assert!(cache.get_at("tt0000001", start + Duration::from_secs(35)).is_some());
         assert!(cache.get_at("tt0000003", start + Duration::from_secs(35)).is_some());
+    }
+
+    #[tokio::test]
+    async fn coalesces_concurrent_fetches_and_falls_back_to_stale_on_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::sync::Notify;
+
+        let cache = Cache::new(Duration::from_secs(60), 4);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let cache = cache.clone();
+            let calls = Arc::clone(&calls);
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            set.spawn(async move {
+                cache
+                    .get_or_fetch("tt1234567", || async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        started.notify_one();
+                        release.notified().await;
+                        Ok(vec![sample_candidate("a")])
+                    })
+                    .await
+                    .unwrap()
+                    .len()
+            });
+        }
+        started.notified().await;
+        tokio::task::yield_now().await;
+        release.notify_waiters();
+        while let Some(result) = set.join_next().await {
+            assert_eq!(result.unwrap(), 1);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let expired = Cache::new(Duration::ZERO, 4);
+        expired.put_at("tt1234567".to_owned(), vec![sample_candidate("stale")], Instant::now());
+        let fallback = expired
+            .get_or_fetch("tt1234567", || async { Err(unavailable("timeout")) })
+            .await
+            .unwrap();
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].result.info_hash, "stale");
     }
 }

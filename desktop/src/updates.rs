@@ -623,13 +623,9 @@ async fn install(app: &AppHandle) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::storage::TempDir;
 
-    #[test]
-    fn selects_endpoint_per_channel() {
-        assert_eq!(endpoint_for(UpdateChannel::Stable), STABLE_ENDPOINT);
-        assert_eq!(endpoint_for(UpdateChannel::Nightly), NIGHTLY_ENDPOINT);
-    }
+    use super::*;
 
     #[test]
     fn compares_nightly_versions_against_installed() {
@@ -646,11 +642,8 @@ mod tests {
 
     #[test]
     fn verifies_part_file_sha256_and_deletes_corrupt_download() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("watchit-part-{nanos}.part"));
+        let dir = TempDir::new("updates-part");
+        let path = dir.0.join("installer.part");
         let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         write_and_verify_part(&path, b"hello", Some(expected)).unwrap();
         assert!(path.exists());

@@ -13,7 +13,7 @@ use crate::engine::{Handle, MetadataFile};
 use crate::release::episode;
 use crate::title_id::TitleId;
 
-const METADATA_WAIT: Duration = Duration::from_secs(90);
+const METADATA_WAIT: Duration = Duration::from_secs(35);
 
 pub trait MediaReader: AsyncRead + AsyncSeek + Send + Unpin {}
 
@@ -106,9 +106,7 @@ impl Transfers {
         Ok((file.path.clone(), file.size_bytes))
     }
 
-    pub fn select_file(&self, info_hash: &str, index: usize) -> AppResult<(MetadataFile, bool)> {
-        let mut entries = self.entries();
-        let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+    fn ensure_selected_file(entry: &mut super::Entry, index: usize) -> AppResult<(MetadataFile, bool)> {
         let file = entry
             .available
             .iter()
@@ -125,37 +123,33 @@ impl Transfers {
             entry.files = pick::resolve(&[pick], &entry.available, &entry.record.name, &entry.files);
         }
         entry.record.last_used_at = now();
-        entry.focus = Some(index);
-        if entry.prebuffer_file == Some(index) {
-            entry.prebuffer_file = None;
-        }
-        drop(entries);
+        Ok((file, changed))
+    }
+
+    pub fn select_file(&self, info_hash: &str, index: usize) -> AppResult<(MetadataFile, bool)> {
+        let (file, changed) = {
+            let mut entries = self.entries();
+            let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+            let (file, changed) = Self::ensure_selected_file(entry, index)?;
+            entry.focus = Some(index);
+            if entry.prebuffer_file == Some(index) {
+                entry.prebuffer_file = None;
+            }
+            (file, changed)
+        };
         self.prebuffers.claim(info_hash, index);
         self.wake();
         Ok((file, changed))
     }
 
     pub fn select_prebuffer_file(&self, info_hash: &str, index: usize) -> AppResult<bool> {
-        let mut entries = self.entries();
-        let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
-        let file = entry
-            .available
-            .iter()
-            .find(|file| file.index == index)
-            .cloned()
-            .ok_or_else(|| AppError::not_found("File not found in torrent."))?;
-        let changed = !entry.files.iter().any(|known| known.index == index);
-        if changed {
-            let title_id = selected_title_id(&entry.record.title_id, &file.path, &entry.record.name);
-            let pick = Pick {
-                title_id,
-                choice: Choice::Files { indexes: vec![index] },
-            };
-            entry.files = pick::resolve(&[pick], &entry.available, &entry.record.name, &entry.files);
-        }
-        entry.record.last_used_at = now();
-        entry.prebuffer_file = Some(index);
-        drop(entries);
+        let changed = {
+            let mut entries = self.entries();
+            let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+            let (_, changed) = Self::ensure_selected_file(entry, index)?;
+            entry.prebuffer_file = Some(index);
+            changed
+        };
         self.wake();
         Ok(changed)
     }

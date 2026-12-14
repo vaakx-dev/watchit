@@ -22,6 +22,13 @@ const OPTIONS: &[(&str, &str)] = &[
     ("input-default-bindings", "no"),
     ("input-vo-keyboard", "no"),
     ("osc", "no"),
+    ("cache", "yes"),
+    ("cache-pause-initial", "no"),
+    ("demuxer-readahead-secs", "20"),
+    ("demuxer-lavf-probesize", "2000000"),
+    ("demuxer-lavf-analyzeduration", "2"),
+    ("network-timeout", "15"),
+    ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2"),
 ];
 
 pub fn screenshot_directory() -> PathBuf {

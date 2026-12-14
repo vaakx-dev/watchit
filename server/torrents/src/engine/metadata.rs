@@ -30,12 +30,12 @@ pub struct AddRequest {
     pub trackers: Vec<String>,
 }
 
-pub async fn parse_torrent_bytes(session: &Arc<Session>, raw: Bytes) -> anyhow::Result<(String, Metadata)> {
+async fn list_torrent(session: &Arc<Session>, source: AddTorrent<'_>, fallback_name: Option<&str>) -> anyhow::Result<(String, Metadata)> {
     let options = AddTorrentOptions {
         list_only: true,
         ..Default::default()
     };
-    let response = session.add_torrent(AddTorrent::from_bytes(raw), Some(options)).await?;
+    let response = session.add_torrent(source, Some(options)).await?;
     let AddTorrentResponse::ListOnly(listed) = response else {
         anyhow::bail!("torrent metadata was not listed");
     };
@@ -55,7 +55,7 @@ pub async fn parse_torrent_bytes(session: &Arc<Session>, raw: Bytes) -> anyhow::
         .info
         .name()
         .map(|name| name.into_owned())
-        .unwrap_or_else(|| info_hash.clone());
+        .unwrap_or_else(|| fallback_name.unwrap_or(&info_hash).to_owned());
     Ok((
         info_hash,
         Metadata {
@@ -67,35 +67,13 @@ pub async fn parse_torrent_bytes(session: &Arc<Session>, raw: Bytes) -> anyhow::
     ))
 }
 
+pub async fn parse_torrent_bytes(session: &Arc<Session>, raw: Bytes) -> anyhow::Result<(String, Metadata)> {
+    list_torrent(session, AddTorrent::from_bytes(raw), None).await
+}
+
 pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &[String]) -> anyhow::Result<Metadata> {
-    let options = AddTorrentOptions {
-        list_only: true,
-        ..Default::default()
-    };
-    let response = session
-        .add_torrent(AddTorrent::from_url(magnet(info_hash, trackers)), Some(options))
-        .await?;
-    let AddTorrentResponse::ListOnly(listed) = response else {
-        anyhow::bail!("torrent metadata was not listed");
-    };
-    let files = listed
-        .info
-        .iter_file_details()
-        .enumerate()
-        .filter(|(_, details)| !details.attrs().padding)
-        .map(|(index, details)| MetadataFile {
-            index,
-            path: details.filename.to_vec().join("/"),
-            size_bytes: details.len,
-        })
-        .collect();
-    let name = listed.info.name().map(|name| name.into_owned()).unwrap_or_else(|| info_hash.to_owned());
-    Ok(Metadata {
-        name,
-        files,
-        torrent_bytes: listed.torrent_bytes,
-        seen_peers: listed.seen_peers,
-    })
+    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, trackers)), Some(info_hash)).await?;
+    Ok(metadata)
 }
 
 impl Metadata {

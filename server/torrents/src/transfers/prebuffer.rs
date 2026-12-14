@@ -16,10 +16,10 @@ use crate::readiness::Verdict;
 use crate::search::{Candidate, LocalHints, quality_label};
 use crate::title_id::TitleId;
 
-const PREBUFFER_READY_BYTES: u64 = 32 * 1024 * 1024;
-const PREBUFFER_READY_RATIO: f64 = 0.15;
+const PREBUFFER_READY_BYTES: u64 = 16 * 1024 * 1024;
+const PREBUFFER_READY_RATIO: f64 = 0.10;
 const MAX_PREBUFFER_ATTEMPTS: usize = 3;
-const PREBUFFER_RESOLVE_TIMEOUT: Duration = Duration::from_secs(20);
+const PREBUFFER_RESOLVE_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -231,65 +231,72 @@ impl Transfers {
 
     pub fn prebuffer_status(&self, raw_title_id: &str) -> AppResult<PrebufferStatus> {
         let title_id = TitleId::parse(raw_title_id)?.to_string();
-        let snapshot = {
-            let active = self.prebuffers.active.lock().expect("prebuffers lock");
-            active
-                .get(&title_id)
-                .map(|item| (item.info_hash.clone(), item.file_index, item.source.clone(), item.error.clone()))
-        };
-        if let Some((info_hash, file_index, source, error)) = snapshot {
-            if let Some(error) = error {
-                return Ok(PrebufferStatus {
-                    title_id,
-                    state: PrebufferState::Failed,
-                    progress: 0.0,
-                    buffered_bytes: 0,
-                    total_bytes: 0,
-                    ready_for_instant_play: false,
-                    source,
-                    error: Some(error),
-                });
-            }
-            let Some(hash) = info_hash else {
-                return Ok(PrebufferStatus {
-                    title_id,
-                    state: PrebufferState::Searching,
-                    progress: 0.0,
-                    buffered_bytes: 0,
-                    total_bytes: 0,
-                    ready_for_instant_play: false,
-                    source,
-                    error: None,
-                });
-            };
-            let entries = self.entries();
-            if let Some(entry) = entries.get(&hash) {
-                return Ok(status_from_entry(&title_id, entry, file_index, source));
-            }
-            return Ok(idle_status(&title_id));
+        if let Some(status) = self.active_prebuffer_status(&title_id) {
+            return Ok(status);
         }
+        Ok(self.ready_local_prebuffer_status(&title_id).unwrap_or_else(|| idle_status(&title_id)))
+    }
 
+    fn active_prebuffer_status(&self, title_id: &str) -> Option<PrebufferStatus> {
+        let (info_hash, file_index, source, error) = {
+            let active = self.prebuffers.active.lock().expect("prebuffers lock");
+            let item = active.get(title_id)?;
+            (item.info_hash.clone(), item.file_index, item.source.clone(), item.error.clone())
+        };
+        if let Some(error) = error {
+            return Some(PrebufferStatus {
+                title_id: title_id.to_owned(),
+                state: PrebufferState::Failed,
+                progress: 0.0,
+                buffered_bytes: 0,
+                total_bytes: 0,
+                ready_for_instant_play: false,
+                source,
+                error: Some(error),
+            });
+        }
+        let Some(hash) = info_hash else {
+            return Some(PrebufferStatus {
+                title_id: title_id.to_owned(),
+                state: PrebufferState::Searching,
+                progress: 0.0,
+                buffered_bytes: 0,
+                total_bytes: 0,
+                ready_for_instant_play: false,
+                source,
+                error: None,
+            });
+        };
+        let entries = self.entries();
+        Some(match entries.get(&hash) {
+            Some(entry) => status_from_entry(title_id, entry, file_index, source),
+            None => idle_status(title_id),
+        })
+    }
+
+    fn ready_local_prebuffer_status(&self, title_id: &str) -> Option<PrebufferStatus> {
         let entries = self.entries();
         for entry in entries.values() {
-            if let Some(file) = entry.files.iter().find(|file| file.title_id.as_deref() == Some(title_id.as_str())) {
-                let source = PrebufferSource {
-                    info_hash: entry.record.info_hash.clone(),
-                    file_index: Some(file.index),
-                    quality_label: Some(
-                        crate::search::quality_label(crate::release::video::resolution(&format!("{} {}", entry.record.name, file.name)))
-                            .to_owned(),
-                    ),
-                    size_bytes: Some(file.size_bytes),
-                    same_season_pack: entry.available.len() > 1,
-                    name: file.name.clone(),
-                };
-                let status = status_from_entry(&title_id, entry, Some(file.index), Some(source));
-                if status.ready_for_instant_play {
-                    return Ok(status);
-                }
+            let Some(file) = entry.files.iter().find(|file| file.title_id.as_deref() == Some(title_id)) else {
+                continue;
+            };
+            let source = PrebufferSource {
+                info_hash: entry.record.info_hash.clone(),
+                file_index: Some(file.index),
+                quality_label: Some(
+                    crate::search::quality_label(crate::release::video::resolution(&format!("{} {}", entry.record.name, file.name)))
+                        .to_owned(),
+                ),
+                size_bytes: Some(file.size_bytes),
+                same_season_pack: entry.available.len() > 1,
+                name: file.name.clone(),
+            };
+            let status = status_from_entry(title_id, entry, Some(file.index), Some(source));
+            if status.ready_for_instant_play {
+                return Some(status);
             }
         }
-        Ok(idle_status(&title_id))
+        None
     }
 
     pub async fn start_prebuffer(self: &Arc<Self>, raw_title_id: &str, quality: Quality) -> AppResult<PrebufferStatus> {
@@ -356,33 +363,9 @@ impl Transfers {
 
     async fn run_prebuffer(self: &Arc<Self>, title: TitleId, quality: Quality) -> AppResult<()> {
         let title_id = title.to_string();
-        let locals = library::local_files(self, &title_id);
-        if let Some(local) = locals.first() {
-            let changed = self.select_prebuffer_file(&local.info_hash, local.file_index)?;
-            if changed {
-                let _ = self.persist(&local.info_hash).await;
-            }
-            let source = PrebufferSource {
-                info_hash: local.info_hash.clone(),
-                file_index: Some(local.file_index),
-                quality_label: Some(local.quality_label.clone()),
-                size_bytes: Some(local.size_bytes),
-                same_season_pack: true,
-                name: local.name.clone(),
-            };
-            let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-            if let Some(item) = active.get_mut(&title_id) {
-                item.info_hash = Some(local.info_hash.clone());
-                item.file_index = Some(local.file_index);
-                item.created_transfer = false;
-                item.source = Some(source);
-                item.task = None;
-            }
-            drop(active);
-            self.wake();
-            return Ok(());
+        if let Some(local) = library::local_files(self, &title_id).into_iter().next() {
+            return self.attach_local_prebuffer(&title_id, local).await;
         }
-
         let hints = self.local_hints(&title);
         let found = self.search.ranked_with_hints(&title, &quality, &hints).await?;
         let attempts: Vec<Candidate> = select_candidates(
@@ -396,75 +379,106 @@ impl Transfers {
         if attempts.is_empty() {
             return Err(AppError::not_found("No streamable source found for next episode."));
         }
-
         let mut last_error = AppError::not_found("No streamable source found for next episode.");
         for candidate in attempts {
-            let hash = candidate.result.info_hash.clone();
-            let already_exists = self.entries().contains_key(&hash);
-            let pick = Pick::files_or(&title_id, candidate.result.file_index.map(|idx| vec![idx]), Choice::Main);
-            if let Err(error) = self.add(&hash, pick, Kind::Stream, false).await {
-                self.search.mark_failed(&hash);
-                last_error = error;
-                continue;
-            }
-            if let Some(entry) = self.entries().get_mut(&hash) {
-                entry.record.last_used_at = now();
-                if let Some(idx) = candidate.result.file_index {
-                    entry.prebuffer_file = Some(idx);
-                }
-            }
-            let source = PrebufferSource {
-                info_hash: hash.clone(),
-                file_index: candidate.result.file_index,
-                quality_label: Some(quality_label(candidate.result.resolution).to_owned()),
-                size_bytes: candidate.result.size_bytes,
-                same_season_pack: hints.active_pack_hashes.contains(&hash),
-                name: candidate.result.name.clone(),
-            };
-            {
-                let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-                if let Some(item) = active.get_mut(&title_id) {
-                    item.info_hash = Some(hash.clone());
-                    item.file_index = candidate.result.file_index;
-                    item.created_transfer = !already_exists;
-                    item.source = Some(source);
-                }
-            }
-            self.wake();
-
-            match self.wait_for_metadata(&hash, PREBUFFER_RESOLVE_TIMEOUT).await {
-                Ok(_) => {
-                    let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-                    if let Some(item) = active.get_mut(&title_id) {
-                        item.task = None;
-                    }
-                    self.wake();
-                    return Ok(());
-                }
-                Err(error) => {
-                    self.search.mark_failed(&hash);
-                    last_error = error;
-                    {
-                        let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-                        if let Some(item) = active.get_mut(&title_id) {
-                            item.info_hash = None;
-                            item.file_index = None;
-                            item.created_transfer = false;
-                            item.source = None;
-                        }
-                    }
-                    if let Some(entry) = self.entries().get_mut(&hash)
-                        && entry.prebuffer_file == candidate.result.file_index
-                    {
-                        entry.prebuffer_file = None;
-                    }
-                    if !already_exists {
-                        let _ = self.evict(&hash, &HashSet::new()).await;
-                    }
-                }
+            match self.try_prebuffer_candidate(&title_id, &candidate, &hints).await {
+                Ok(()) => return Ok(()),
+                Err(error) => last_error = error,
             }
         }
         Err(last_error)
+    }
+
+    async fn attach_local_prebuffer(&self, title_id: &str, local: library::LocalFile) -> AppResult<()> {
+        if self.select_prebuffer_file(&local.info_hash, local.file_index)? {
+            let _ = self.persist(&local.info_hash).await;
+        }
+        let source = PrebufferSource {
+            info_hash: local.info_hash.clone(),
+            file_index: Some(local.file_index),
+            quality_label: Some(local.quality_label),
+            size_bytes: Some(local.size_bytes),
+            same_season_pack: true,
+            name: local.name,
+        };
+        let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
+        if let Some(item) = active.get_mut(title_id) {
+            item.info_hash = Some(local.info_hash);
+            item.file_index = Some(local.file_index);
+            item.created_transfer = false;
+            item.source = Some(source);
+            item.task = None;
+        }
+        drop(active);
+        self.wake();
+        Ok(())
+    }
+
+    async fn try_prebuffer_candidate(
+        self: &Arc<Self>,
+        title_id: &str,
+        candidate: &Candidate,
+        hints: &LocalHints,
+    ) -> AppResult<()> {
+        let hash = candidate.result.info_hash.clone();
+        let already_exists = self.entries().contains_key(&hash);
+        let pick = Pick::files_or(title_id, candidate.result.file_index.map(|idx| vec![idx]), Choice::Main);
+        if let Err(error) = self.add(&hash, pick, Kind::Stream, false).await {
+            self.search.mark_failed(&hash);
+            return Err(error);
+        }
+        if let Some(entry) = self.entries().get_mut(&hash) {
+            entry.record.last_used_at = now();
+            if let Some(idx) = candidate.result.file_index {
+                entry.prebuffer_file = Some(idx);
+            }
+        }
+        let source = PrebufferSource {
+            info_hash: hash.clone(),
+            file_index: candidate.result.file_index,
+            quality_label: Some(quality_label(candidate.result.resolution).to_owned()),
+            size_bytes: candidate.result.size_bytes,
+            same_season_pack: hints.active_pack_hashes.contains(&hash),
+            name: candidate.result.name.clone(),
+        };
+        if let Some(item) = self.prebuffers.active.lock().expect("prebuffers lock").get_mut(title_id) {
+            item.info_hash = Some(hash.clone());
+            item.file_index = candidate.result.file_index;
+            item.created_transfer = !already_exists;
+            item.source = Some(source);
+        }
+        self.wake();
+        match self.wait_for_metadata(&hash, PREBUFFER_RESOLVE_TIMEOUT).await {
+            Ok(_) => {
+                if let Some(item) = self.prebuffers.active.lock().expect("prebuffers lock").get_mut(title_id) {
+                    item.task = None;
+                }
+                self.wake();
+                Ok(())
+            }
+            Err(error) => {
+                self.rollback_failed_candidate(title_id, &hash, candidate.result.file_index, already_exists).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn rollback_failed_candidate(&self, title_id: &str, hash: &str, file_index: Option<usize>, already_exists: bool) {
+        self.search.mark_failed(hash);
+        if let Some(item) = self.prebuffers.active.lock().expect("prebuffers lock").get_mut(title_id) {
+            item.info_hash = None;
+            item.file_index = None;
+            item.created_transfer = false;
+            item.source = None;
+        }
+        if let Some(entry) = self.entries().get_mut(hash)
+            && entry.prebuffer_file == file_index
+        {
+            entry.prebuffer_file = None;
+        }
+        if !already_exists {
+            let _ = self.evict(hash, &HashSet::new()).await;
+        }
     }
 
     pub async fn cancel_prebuffer(&self, raw_title_id: &str) -> AppResult<()> {
