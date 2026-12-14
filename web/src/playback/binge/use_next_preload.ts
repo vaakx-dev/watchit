@@ -16,13 +16,12 @@ interface Params {
 
 interface State {
   next_id: string | null;
-  requested: boolean;
   prebuffer: PrebufferStatus | null;
   failed: boolean;
 }
 
 function empty_state(next_id: string | null): State {
-  return { next_id, requested: false, prebuffer: null, failed: false };
+  return { next_id, prebuffer: null, failed: false };
 }
 
 export function use_next_preload({ next_id, time, duration, ready, paused }: Params): PreloadStatus {
@@ -35,21 +34,19 @@ export function use_next_preload({ next_id, time, duration, ready, paused }: Par
   const trigger = should_trigger_preload({ enabled: pre_download_next, next_id, time, duration, ready, paused });
 
   useEffect(() => {
-    if (!next_id || !trigger || state.requested) return;
-    let active = true;
+    if (!next_id || !trigger || started_id.current === next_id) return;
     started_id.current = next_id;
-    set_raw({ next_id, requested: true, prebuffer: null, failed: false });
+    set_raw({ next_id, prebuffer: null, failed: false });
     void start_prebuffer(next_id)
       .then(prebuffer => {
-        if (!active) return;
-        set_raw({ next_id, requested: true, prebuffer, failed: prebuffer.state === 'failed' });
+        if (started_id.current !== next_id) return;
+        set_raw({ next_id, prebuffer, failed: prebuffer.state === 'failed' });
       })
       .catch(() => {
-        if (!active) return;
-        set_raw({ next_id, requested: true, prebuffer: null, failed: true });
+        if (started_id.current !== next_id) return;
+        set_raw({ next_id, prebuffer: null, failed: true });
       });
-    return () => { active = false; };
-  }, [next_id, trigger, state.requested]);
+  }, [next_id, trigger]);
 
   const polling = Boolean(
     next_id && state.prebuffer && !state.prebuffer.ready_for_instant_play
@@ -63,7 +60,7 @@ export function use_next_preload({ next_id, time, duration, ready, paused }: Par
       void read_prebuffer(next_id, controller.signal)
         .then(prebuffer => {
           if (controller.signal.aborted) return;
-          set_raw({ next_id, requested: true, prebuffer, failed: prebuffer.state === 'failed' });
+          set_raw({ next_id, prebuffer, failed: prebuffer.state === 'failed' });
         })
         .catch(() => {
           if (controller.signal.aborted) return;

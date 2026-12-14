@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { request } from '../../catalog/client';
 
 export interface ExternalSubtitle {
@@ -25,17 +25,19 @@ export function use_external_subtitles(title_id: string, enabled: boolean) {
     loading: false,
   });
   const [selected_id, set_selected_id] = useState<string | null>(null);
+  const loaded_title = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
-    if (state.title_id === title_id) return;
+    if (!enabled || loaded_title.current === title_id) return;
     const controller = new AbortController();
     set_state({ title_id, items: [], loading: true });
     void fetch_external_subtitles(title_id, controller.signal).then(items => {
-      if (!controller.signal.aborted) set_state({ title_id, items, loading: false });
+      if (controller.signal.aborted) return;
+      loaded_title.current = title_id;
+      set_state({ title_id, items, loading: false });
     });
     return () => controller.abort();
-  }, [title_id, enabled, state.title_id]);
+  }, [title_id, enabled]);
 
   return {
     items: state.title_id === title_id ? state.items : [],
