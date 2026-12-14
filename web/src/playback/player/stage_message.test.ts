@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Transfer } from '../../torrents/types';
 import { INITIAL_STATE } from '../engine/types';
 import type { PlaybackSession } from '../session/types';
-import { buffering_pill_text, stage_loading_layout } from './stage_message';
+import { buffering_pill_text, stage_loading_layout, stage_locks_hud } from './stage_message';
 
 const SESSION = { id: 'session-1' } as PlaybackSession;
 
@@ -235,5 +235,86 @@ describe('buffering pill text', () => {
       transfer: null,
       switched: null,
     })).toBe('Loading…');
+  });
+});
+
+describe('stage_locks_hud', () => {
+  it('locks the HUD during desktop loading, buffering, and errors, while keeping steady playback and touch mid-playback buffering toggleable', () => {
+    expect(stage_locks_hud({
+      has_file: false,
+      session: null,
+      state: INITIAL_STATE,
+      touch: false,
+      ending: false,
+      error: null,
+      source_kind: 'torrent',
+      start: 0,
+    })).toBe(true);
+
+    expect(stage_locks_hud({
+      has_file: true,
+      session: null,
+      state: INITIAL_STATE,
+      touch: false,
+      ending: false,
+      error: null,
+      source_kind: 'local',
+      start: 0,
+    })).toBe(true);
+
+    expect(stage_locks_hud({
+      has_file: true,
+      session: SESSION,
+      state: { ...INITIAL_STATE, waiting: true, time: 90 },
+      touch: false,
+      ending: false,
+      error: null,
+      source_kind: 'torrent',
+      start: 0,
+    })).toBe(true);
+
+    expect(stage_locks_hud({
+      has_file: true,
+      session: SESSION,
+      state: { ...INITIAL_STATE, waiting: false, time: 90 },
+      touch: false,
+      ending: false,
+      error: null,
+      source_kind: 'torrent',
+      start: 0,
+    })).toBe(false);
+
+    expect(stage_locks_hud({
+      has_file: true,
+      session: SESSION,
+      state: { ...INITIAL_STATE, waiting: false, time: 90 },
+      touch: true,
+      ending: false,
+      error: 'Playback failed',
+      source_kind: 'torrent',
+      start: 0,
+    })).toBe(true);
+
+    expect(stage_locks_hud({
+      has_file: true,
+      session: null,
+      state: INITIAL_STATE,
+      touch: true,
+      ending: false,
+      error: null,
+      source_kind: 'torrent',
+      start: 0,
+    })).toBe(true);
+
+    expect(stage_locks_hud({
+      has_file: true,
+      session: SESSION,
+      state: { ...INITIAL_STATE, waiting: true, time: 245 },
+      touch: true,
+      ending: false,
+      error: null,
+      source_kind: 'torrent',
+      start: 120,
+    })).toBe(false);
   });
 });

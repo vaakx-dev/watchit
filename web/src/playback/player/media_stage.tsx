@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
 import { FastForward, LockOpen, Pause, Play, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
 import { episode_code } from '../../catalog/episodes';
 import type { EpisodeEntry, Title } from '../../catalog/types';
@@ -20,6 +20,7 @@ import { set_always_on_top } from '../../platform/desktop_bridge';
 import { IS_ANDROID_TAURI, IS_DESKTOP, PLATFORM } from '../../platform/platform';
 import { pc_media_stream_url } from '../../sync/api';
 import { framed } from '../../title_bar/frame';
+import type { SnapPointer } from '../../title_bar/use_snap_button';
 import { WindowControls } from '../../title_bar/window_controls';
 import { use_next_preload } from '../binge/use_next_preload';
 import { desktop } from '../engine/mpv_bridge';
@@ -44,12 +45,12 @@ import { is_touch_player, player_control_placement } from './layout_controls';
 import { SettingsMenu, type SettingsMenuPage } from './settings_menu';
 import { ShortcutsModal } from './shortcuts_modal';
 import { use_sleep_timer } from './sleep_timer';
-import { buffering_pill_text, stage_loading_layout } from './stage_message';
+import { buffering_pill_text, stage_loading_layout, stage_locks_hud } from './stage_message';
 import { StageStatus } from './stage_status';
 import { StatsOverlay } from './stats_overlay';
 import { subtitle_css_vars, use_subtitle_style } from './subtitle_style';
 import { back_href, TopBar, TopUtilityPill } from './top_bar';
-import { use_idle } from './use_idle';
+import { pointer_enters_rect, use_idle } from './use_idle';
 import { use_media_session } from './use_media_session';
 import { use_pip } from './use_pip';
 import { next_speed_step, use_shortcuts } from './use_shortcuts';
@@ -138,10 +139,63 @@ export function MediaStage({ title, source, start, position, next, library, pane
   };
   const { segments, skip, undo_skip, undo_auto_skip } = use_segments(title.id, session?.id ?? null, state.time, seek);
   const external_subtitles = use_external_subtitles(title.id, menu === 'subtitles');
-  const ending = should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
-  const idle = use_idle(!locked && (state.paused || menu !== null || panel !== null || dragging || ending));
+  const has_file = file !== null || pc_session !== null;
   const error = source_error ?? playback.error ?? state.error;
+  const touch = useMemo(() => is_touch_player(tv), [tv]);
+  const ending = should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
+  const loading_hud = stage_locks_hud({
+    has_file,
+    session,
+    state,
+    touch,
+    ending,
+    error,
+    source_kind: source.kind,
+    start: playback.start,
+  });
+  const idle = use_idle(!locked && (state.paused || menu !== null || panel !== null || dragging || ending || loading_hud || shortcuts_open));
   const captioned = framed && !fullscreen.active;
+  const maximize_button = useRef<HTMLButtonElement>(null);
+  const captioned_ref = useRef(captioned);
+  captioned_ref.current = captioned;
+  const snap_hovered = useRef(false);
+  const top_bar_hover = useMemo(() => idle.region('top-bar'), [idle.region]);
+  const bottom_bar_hover = useMemo(() => idle.region('bottom-bar'), [idle.region]);
+  const window_controls_hover = useMemo(() => idle.region('window-controls'), [idle.region]);
+
+  const sync_snap_pointer = useCallback((pointer: SnapPointer) => {
+    if (pointer === 'hover' || pointer === 'press') {
+      snap_hovered.current = true;
+      idle.enter_region('snap-button');
+      return;
+    }
+    if (!snap_hovered.current) return;
+    snap_hovered.current = false;
+    idle.leave_region('snap-button');
+    if (captioned_ref.current) idle.leave_stage();
+  }, [idle.enter_region, idle.leave_region, idle.leave_stage]);
+
+  const leave_stage = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return;
+    if (captioned && maximize_button.current) {
+      const rect = maximize_button.current.getBoundingClientRect();
+      if (pointer_enters_rect({ x: event.clientX, y: event.clientY }, rect)) return;
+    }
+    idle.leave_stage();
+  }, [captioned, idle.leave_stage]);
+
+  useEffect(() => {
+    if (!locked) return;
+    snap_hovered.current = false;
+    idle.clear_regions();
+  }, [locked, idle.clear_regions]);
+
+  useEffect(() => {
+    if (captioned) return;
+    snap_hovered.current = false;
+    idle.leave_region('window-controls');
+    idle.leave_region('snap-button');
+  }, [captioned, idle.leave_region]);
   const go_next = () => { if (next) window.location.hash = `#/watch/${next.id}`; };
   const preload = use_next_preload({
     next_id: next?.id ?? null,
@@ -447,7 +501,6 @@ export function MediaStage({ title, source, start, position, next, library, pane
   });
 
   const stage_vars = useMemo(() => subtitle_css_vars(subtitle_style) as CSSProperties, [subtitle_style]);
-  const touch = useMemo(() => is_touch_player(tv), [tv]);
   const placement = useMemo(() => player_control_placement({
     platform: PLATFORM,
     touch,
@@ -480,7 +533,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
   }, [panel]);
 
   const loading = stage_loading_layout({
-    has_file: file !== null || pc_session !== null,
+    has_file,
     session,
     state,
     touch,
@@ -493,7 +546,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const switched_note = switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`;
 
   return <div className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
-    onPointerMove={idle.move} onPointerLeave={idle.sleep}
+    onPointerMove={idle.move} onPointerLeave={leave_stage}
     onWheel={event => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, [role="dialog"]')) return;
@@ -535,7 +588,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     {!locked && <div className="player-overlay" data-shown={idle.shown || undefined}>
       <div className="player-gradient top" />
       <div className="player-gradient bottom" />
-      <div className="player-top-bar" data-tauri-drag-region={captioned ? 'deep' : undefined} onPointerEnter={idle.enter} onPointerLeave={idle.leave}>
+      <div className="player-top-bar" data-tauri-drag-region={captioned ? 'deep' : undefined} {...top_bar_hover}>
         <TopBar title={title}>
           <TopUtilityPill
             controls={placement.top_right}
@@ -572,8 +625,14 @@ export function MediaStage({ title, source, start, position, next, library, pane
           <span className="stage-buffering-text">{buffering_pill_text({ message: loading.message, transfer, switched: switched_note })}</span>
         </div>}
       </div>}
-      {captioned && <WindowControls active={idle.shown} />}
-      <div className="player-bottom" onPointerEnter={idle.enter} onPointerLeave={idle.leave}>
+      {captioned && <WindowControls
+        active={idle.shown}
+        maximize_ref={maximize_button}
+        on_pointer_enter={window_controls_hover.onPointerEnter}
+        on_pointer_leave={window_controls_hover.onPointerLeave}
+        on_snap_pointer={sync_snap_pointer}
+      />}
+      <div className="player-bottom" {...bottom_bar_hover}>
         <ControlBar
           state={state}
           max_volume={max_volume}

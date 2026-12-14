@@ -44,6 +44,15 @@ function initial_load({ has_file, session, source_kind, state, start }: Pick<Sta
   return source_kind === 'torrent' && state.time <= start;
 }
 
+type StageHudInput = Omit<StageLoadingInput, 'hud_shown'>;
+
+function stage_locks_hud(input: StageHudInput) {
+  if (input.error) return true;
+  const message = stage_message(input);
+  if (!message) return false;
+  return !input.touch || input.ending || initial_load(input);
+}
+
 function stage_loading_layout(input: StageLoadingInput): StageLoadingLayout {
   if (input.error) {
     return { message: null, show_status_card: true, show_center_controls: false, inline_buffering: false };
@@ -78,5 +87,5 @@ function buffering_pill_text({ message, transfer, switched }: BufferingPillInput
   return message;
 }
 
-export { buffering_pill_text, stage_loading_layout, stage_message };
-export type { StageLoadingInput, StageLoadingLayout };
+export { buffering_pill_text, stage_loading_layout, stage_locks_hud, stage_message };
+export type { StageHudInput, StageLoadingInput, StageLoadingLayout };
