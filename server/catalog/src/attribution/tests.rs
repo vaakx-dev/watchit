@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use super::{MAX_PENDING_IDS, Pending};
 use crate::attribution::files::prune;
@@ -36,22 +36,24 @@ fn prune_bounds_json_files_and_keeps_non_json_untouched() {
     let readme = dir.join("README.md");
     std::fs::write(&readme, b"keep").unwrap();
 
-    for index in 0..15 {
+    for index in 0..15u64 {
         let path = dir.join(format!("item-{index:02}.json"));
-        std::fs::write(&path, b"{}").unwrap();
-        std::thread::sleep(Duration::from_millis(5));
+        let file = std::fs::File::create(&path).unwrap();
+        std::io::Write::write_all(&mut &file, b"{}").unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000 + index * 10))
+            .unwrap();
     }
 
     let removed = prune(&dir, 10).unwrap();
     assert_eq!(removed, 6);
     assert!(readme.exists());
 
-    let remaining = std::fs::read_dir(&dir)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        .count();
-    assert_eq!(remaining, 9);
+    for index in 0..6 {
+        assert!(!dir.join(format!("item-{index:02}.json")).exists());
+    }
+    for index in 6..15 {
+        assert!(dir.join(format!("item-{index:02}.json")).exists());
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

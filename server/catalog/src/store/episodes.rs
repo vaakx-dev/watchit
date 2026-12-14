@@ -65,9 +65,22 @@ pub(crate) fn neighbour(conn: &Connection, at: &Position, later: bool) -> AppRes
         .optional()?)
 }
 
+pub(crate) fn neighbour_id(conn: &Connection, at: &Position) -> AppResult<Option<String>> {
+    let sql = format!("SELECT titles.id {EPISODES} AND {NUMBERED} AND ({RANK}) > (?2, ?3, ?4) ORDER BY {RANK} LIMIT 1");
+    Ok(conn
+        .prepare_cached(&sql)?
+        .query_row(params![at.series_id, at.season, at.episode, at.id], |row| row.get(0))
+        .optional()?)
+}
+
 pub(crate) fn first(conn: &Connection, series_id: &str) -> AppResult<Option<EntryRow>> {
     let sql = format!("SELECT {ENTRY_COLUMNS} {EPISODES} AND {NUMBERED} ORDER BY titles.season = 0, {RANK} LIMIT 1");
     Ok(conn.prepare_cached(&sql)?.query_row([series_id], EntryRow::read).optional()?)
+}
+
+pub(crate) fn first_id(conn: &Connection, series_id: &str) -> AppResult<Option<String>> {
+    let sql = format!("SELECT titles.id {EPISODES} AND {NUMBERED} ORDER BY titles.season = 0, {RANK} LIMIT 1");
+    Ok(conn.prepare_cached(&sql)?.query_row([series_id], |row| row.get(0)).optional()?)
 }
 
 pub(crate) fn season_ids(conn: &Connection, series_id: &str, season: i64) -> AppResult<Vec<String>> {
@@ -89,6 +102,25 @@ pub(crate) fn season_ids_up_to(conn: &Connection, series_id: &str, season: i64, 
 pub(crate) fn season_episode_count(conn: &Connection, series_id: &str, season: i64) -> AppResult<i64> {
     let sql = format!("SELECT COUNT(*) {EPISODES} AND titles.season = ?2");
     Ok(conn.prepare_cached(&sql)?.query_row(params![series_id, season], |row| row.get(0))?)
+}
+
+pub(crate) fn season_episode_counts(conn: &Connection, series_seasons: &[(String, i64)]) -> AppResult<HashMap<(String, i64), i64>> {
+    if series_seasons.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let series_ids: Vec<&str> = series_seasons.iter().map(|(id, _)| id.as_str()).collect();
+    let list = serde_json::to_string(&series_ids).unwrap_or_default();
+    let sql = "SELECT titles.series_id, titles.season, COUNT(*) FROM titles
+         WHERE titles.kind = 'episode' AND titles.series_id IN (SELECT value FROM json_each(?1)) AND titles.season IS NOT NULL
+         GROUP BY titles.series_id, titles.season";
+    let mut statement = conn.prepare_cached(sql)?;
+    let rows = statement.query_map([list], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)))?;
+    let mut counts = HashMap::with_capacity(series_seasons.len());
+    for row in rows {
+        let (series_id, season, count) = row?;
+        counts.insert((series_id, season), count);
+    }
+    Ok(counts)
 }
 
 pub(crate) fn season_counts(conn: &Connection, series_ids: &[String]) -> AppResult<HashMap<String, i64>> {

@@ -66,8 +66,8 @@ fn minimal_torrent_bytes() -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn start_embedded_binds_loopback_and_serves_ping() {
-    let dir = temp_dir("ping");
+async fn embedded_server_serves_ping_and_qol_endpoints() {
+    let dir = temp_dir("qol");
     let server = start_embedded(EmbeddedConfig {
         data_dir: dir.clone(),
         port: 0,
@@ -80,26 +80,10 @@ async fn start_embedded_binds_loopback_and_serves_ping() {
     assert!(server.port > 0);
     assert!(server.addr.ip().is_loopback());
 
-    let (status, body) = http_request(server.addr, "GET", "/api/pairing/ping", None, None, &[]).await;
-    assert_eq!(status, 200);
-    assert!(body.contains("\"device_id\""));
-    assert!(body.contains("\"device_name\""));
-
-    server.shutdown().await;
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[tokio::test]
-async fn qol_endpoints_dismiss_restore_watched_up_to_magnet_and_pause_all() {
-    let dir = temp_dir("qol");
-    let server = start_embedded(EmbeddedConfig {
-        data_dir: dir.clone(),
-        port: 0,
-        web_dir: None,
-        ffmpeg_dir: None,
-    })
-    .await
-    .unwrap();
+    let (status, ping_body) = http_request(server.addr, "GET", "/api/pairing/ping", None, None, &[]).await;
+    assert_eq!(status, 200, "ping failed: {ping_body}");
+    assert!(ping_body.contains("\"device_id\""));
+    assert!(ping_body.contains("\"device_name\""));
 
     let (status, pause_body) = http_request(server.addr, "POST", "/api/transfers/pause-all", None, None, &[]).await;
     assert_eq!(status, 200, "loopback pause-all failed: {pause_body}");
@@ -193,6 +177,22 @@ async fn qol_endpoints_dismiss_restore_watched_up_to_magnet_and_pause_all() {
     )
     .await;
     assert_eq!(status, 200, "patch watching failed: {patch_body}");
+
+    let (status, continue_body) = http_request(
+        server.addr,
+        "GET",
+        "/api/library/continue",
+        None,
+        Some(&session),
+        &[],
+    )
+    .await;
+    assert_eq!(status, 200, "continue watching failed: {continue_body}");
+    assert!(continue_body.contains("\"id\":\"tt9900001\""));
+    assert!(continue_body.contains("\"tt9900001:1:3\""));
+    assert!(continue_body.contains("\"seasons\":1"));
+    assert!(continue_body.contains("\"season_episodes\":4"));
+    assert!(continue_body.contains("\"position_seconds\":600"));
 
     let (status, dismiss_body) = http_request(
         server.addr,

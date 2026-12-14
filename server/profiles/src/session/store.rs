@@ -2,7 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use watchit_core::AppResult;
+use watchit_core::{AppResult, Viewer};
 
 use crate::clock::now_ms;
 
@@ -32,20 +32,28 @@ pub fn create(conn: &Connection, profile: i64) -> AppResult<String> {
     Ok(token)
 }
 
-pub fn profile(conn: &Connection, token: &str) -> AppResult<Option<i64>> {
+pub fn viewer(conn: &Connection, token: &str) -> AppResult<Option<Viewer>> {
     let hash = token_hash(token);
-    let mut query = conn.prepare_cached("SELECT profile_id, last_used_at FROM sessions WHERE token_hash = ?")?;
-    let Some((profile, last_used_at)) = query
-        .query_row([&hash], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+    let mut query = conn.prepare_cached(
+        "SELECT s.profile_id, p.is_admin, s.last_used_at
+         FROM sessions s
+         JOIN profiles p ON p.id = s.profile_id
+         WHERE s.token_hash = ?",
+    )?;
+    let Some((profile, admin, last_used_at)) = query
+        .query_row([&hash], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?, row.get::<_, i64>(2)?))
+        })
         .optional()?
     else {
         return Ok(None);
     };
     let now = now_ms();
     if now - last_used_at > TOUCH_INTERVAL_MS {
-        conn.execute("UPDATE sessions SET last_used_at = ? WHERE token_hash = ?", params![now, hash])?;
+        conn.prepare_cached("UPDATE sessions SET last_used_at = ? WHERE token_hash = ?")?
+            .execute(params![now, hash])?;
     }
-    Ok(Some(profile))
+    Ok(Some(Viewer { profile, admin }))
 }
 
 pub fn delete(conn: &Connection, token: &str) -> AppResult<()> {

@@ -16,7 +16,7 @@ use watchit_core::{AppError, AppResult, Context, Db};
 use crate::clock::{iso, now_ms};
 use crate::model::Title;
 use crate::store::titles::{stored, view};
-use files::{MAX_IMAGE_FILES, MAX_TITLE_FILES, prepare, prune, read_json, write_json};
+use files::{MAX_IMAGE_FILES, MAX_TITLE_FILES, ensure_dirs, housekeep, prune, read_json, write_json};
 use records::{ImageRecord, local_images, title_record};
 
 const MAX_PENDING_IDS: usize = 16_384;
@@ -69,7 +69,7 @@ struct Archive {
 impl Attribution {
     pub fn open(context: &Context, artwork: &Artwork) -> AppResult<Self> {
         let folder = context.paths.folder("attribution").map_err(AppError::internal)?;
-        prepare(&folder).map_err(AppError::internal)?;
+        ensure_dirs(&folder).map_err(AppError::internal)?;
         let pending = Arc::new(Mutex::new(Pending::default()));
         let wake = Arc::new(Notify::new());
         let archive = Archive {
@@ -93,6 +93,17 @@ impl Attribution {
 impl Archive {
     async fn run(self, mut fetched: broadcast::Receiver<Fetched>, stopping: impl Future<Output = ()>) {
         let mut stopping = std::pin::pin!(stopping);
+        let init_folder = self.folder.clone();
+        tokio::select! {
+            result = tokio::task::spawn_blocking(move || housekeep(&init_folder)) => {
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => tracing::warn!(%error, "attribution startup housekeeping failed"),
+                    Err(error) => tracing::warn!(%error, "attribution startup housekeeping stopped"),
+                }
+            }
+            () = &mut stopping => return,
+        }
         let mut stop = false;
         let mut fetched_open = true;
         let mut writes = 0usize;

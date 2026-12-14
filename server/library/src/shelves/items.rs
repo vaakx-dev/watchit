@@ -2,38 +2,17 @@ use std::collections::HashMap;
 
 use rusqlite::Connection;
 use watchit_artwork::ArtworkStatus;
-use watchit_catalog::{Catalog, MediaKind, SeriesProgress};
+use watchit_catalog::{Catalog, MediaKind};
 use watchit_core::AppResult;
 
 use super::types::LibraryItem;
-use crate::progress::series_progress;
+use crate::progress::series_progress_batch;
 use crate::titles::LibraryRow;
 
 struct Length {
     minutes: Option<u32>,
     seasons: Option<i64>,
     season_episodes: Option<i64>,
-}
-
-fn series_length(
-    conn: &Connection,
-    catalog: &Catalog,
-    series_id: &str,
-    seasons: i64,
-    progress: Option<&SeriesProgress>,
-) -> AppResult<Length> {
-    if seasons == 0 {
-        catalog.episodes_pending(conn, series_id)?;
-    }
-    let season_episodes = match progress.and_then(|progress| progress.next.as_ref()).and_then(|next| next.season) {
-        Some(season) => Some(catalog.season_episode_count(conn, series_id, season)?),
-        None => None,
-    };
-    Ok(Length {
-        minutes: None,
-        seasons: (seasons > 0).then_some(seasons),
-        season_episodes,
-    })
 }
 
 pub fn build_items(conn: &Connection, catalog: &Catalog, profile: i64, rows: &[LibraryRow]) -> AppResult<(Vec<LibraryItem>, ArtworkStatus)> {
@@ -52,19 +31,43 @@ pub fn build_items(conn: &Connection, catalog: &Catalog, profile: i64, rows: &[L
         .collect();
     let runtimes = catalog.runtime_minutes_batch(conn, &non_series_ids)?;
     let seasons_by_series = catalog.season_counts(conn, &series_ids)?;
+    let mut progress_by_series = series_progress_batch(conn, catalog, profile, &series_ids)?;
+    let season_pairs: Vec<(String, i64)> = series_ids
+        .iter()
+        .filter_map(|series_id| {
+            let season = progress_by_series
+                .get(series_id)
+                .and_then(|progress| progress.next.as_ref())
+                .and_then(|next| next.season)?;
+            Some((series_id.clone(), season))
+        })
+        .collect();
+    let season_episode_counts = catalog.season_episode_counts(conn, &season_pairs)?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(title) = by_id.remove(&row.id) else { continue };
         let progress = (row.kind == MediaKind::Series)
-            .then(|| series_progress(conn, catalog, profile, &row.id))
-            .transpose()?;
+            .then(|| progress_by_series.remove(&row.id))
+            .flatten();
         let Length {
             minutes,
             seasons,
             season_episodes,
         } = if row.kind == MediaKind::Series {
             let seasons = seasons_by_series.get(&row.id).copied().unwrap_or(0);
-            series_length(conn, catalog, &row.id, seasons, progress.as_ref())?
+            if seasons == 0 {
+                catalog.episodes_pending(conn, &row.id)?;
+            }
+            let season_episodes = progress
+                .as_ref()
+                .and_then(|progress| progress.next.as_ref())
+                .and_then(|next| next.season)
+                .map(|season| season_episode_counts.get(&(row.id.clone(), season)).copied().unwrap_or(0));
+            Length {
+                minutes: None,
+                seasons: (seasons > 0).then_some(seasons),
+                season_episodes,
+            }
         } else {
             Length {
                 minutes: runtimes.get(&row.id).copied(),

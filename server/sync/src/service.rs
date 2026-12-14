@@ -74,6 +74,7 @@ pub struct SyncService {
     runtime: Arc<Mutex<SyncRuntime>>,
     downloads: Arc<Mutex<HashMap<String, PcDownloadProgress>>>,
     download_cancels: Arc<Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
+    download_updates: tokio::sync::watch::Sender<u64>,
     notify: Arc<Notify>,
     background: Background,
 }
@@ -81,10 +82,10 @@ pub struct SyncService {
 fn clean_urls(urls: Vec<String>) -> Vec<String> {
     let mut cleaned = Vec::new();
     for raw in urls {
-        if let Some(url) = normalize_base_url(&raw) {
-            if !cleaned.contains(&url) {
-                cleaned.push(url);
-            }
+        if let Some(url) = normalize_base_url(&raw)
+            && !cleaned.contains(&url)
+        {
+            cleaned.push(url);
         }
     }
     cleaned
@@ -158,6 +159,7 @@ impl SyncService {
             runtime: Arc::new(Mutex::new(SyncRuntime::default())),
             downloads: Arc::new(Mutex::new(HashMap::new())),
             download_cancels: Arc::new(Mutex::new(HashMap::new())),
+            download_updates: tokio::sync::watch::channel(0).0,
             notify: Arc::new(Notify::new()),
             background: context.background.clone(),
         };
@@ -251,21 +253,16 @@ impl SyncService {
         let incoming = request.changes;
         self.db
             .run(move |conn| {
-                state::apply_changes(conn, &incoming)?;
-                let (server_ts, changes) = state::export_changes(conn, since_ts)?;
+                let (server_ts, changes) = state::exchange_changes(conn, &incoming, since_ts)?;
                 Ok(ExchangeResponse { server_ts, changes })
             })
             .await
     }
 
     pub async fn pair(&self, request: PairRequest) -> AppResult<SyncStatus> {
-        let mut peer = build_peer_from_request(request)?;
+        let peer = build_peer_from_request(request)?;
         let probe = transport::probe_peer(&self.http, &peer).await;
-        peer.active_transport = probe.transport;
-        peer.active_url = probe.active_url.clone();
-        let saved = peer.clone();
-        self.db.run(move |conn| store::save_peer(conn, &saved)).await?;
-        self.sync_now().await
+        self.sync_peer(peer, Some(probe)).await
     }
 
     pub async fn unpair(&self) -> AppResult<()> {
@@ -328,16 +325,23 @@ impl SyncService {
     }
 
     pub async fn sync_now(&self) -> AppResult<SyncStatus> {
-        let Some(mut peer) = self.db.run(|conn| store::load_peer(conn)).await? else {
+        let Some(peer) = self.db.run(|conn| store::load_peer(conn)).await? else {
             return self.status().await;
         };
+        self.sync_peer(peer, None).await
+    }
+
+    async fn sync_peer(&self, mut peer: SyncPeer, preprobed: Option<transport::ProbeOutcome>) -> AppResult<SyncStatus> {
         {
             let mut runtime = self.runtime.lock().unwrap();
             runtime.syncing = true;
             runtime.last_error = None;
         }
 
-        let probe = transport::probe_peer(&self.http, &peer).await;
+        let probe = match preprobed {
+            Some(probe) => probe,
+            None => transport::probe_peer(&self.http, &peer).await,
+        };
         peer.active_transport = probe.transport;
         peer.active_url = probe.active_url.clone();
 
@@ -411,12 +415,11 @@ impl SyncService {
         if let Some(payload) = self.fetch_pc_media(&active_url, &peer.token).await {
             return Ok(payload);
         }
-        if let Some((updated, retry_url)) = self.probe_and_save_peer(peer).await? {
-            if retry_url != active_url {
-                if let Some(payload) = self.fetch_pc_media(&retry_url, &updated.token).await {
-                    return Ok(payload);
-                }
-            }
+        if let Some((updated, retry_url)) = self.probe_and_save_peer(peer).await?
+            && retry_url != active_url
+            && let Some(payload) = self.fetch_pc_media(&retry_url, &updated.token).await
+        {
+            return Ok(payload);
         }
         Ok(PcMediaResponse {
             available: false,
@@ -472,10 +475,10 @@ impl SyncService {
             header::CONTENT_RANGE,
             header::ACCEPT_RANGES,
         ] {
-            if let Some(value) = upstream.headers().get(&name) {
-                if let Ok(cloned) = HeaderValue::from_bytes(value.as_bytes()) {
-                    out.insert(name, cloned);
-                }
+            if let Some(value) = upstream.headers().get(&name)
+                && let Ok(cloned) = HeaderValue::from_bytes(value.as_bytes())
+            {
+                out.insert(name, cloned);
             }
         }
         if method == Method::HEAD {
@@ -490,8 +493,10 @@ impl SyncService {
             .resolve_active_peer()
             .await?
             .ok_or_else(|| AppError::bad_gateway("Paired PC is currently offline."))?;
-        let listing = self.proxy_pc_media().await?;
-        let item: Option<PcMediaItem> = listing.items.into_iter().find(|entry| entry.id == id);
+        let item: Option<PcMediaItem> = self
+            .fetch_pc_media(&active_url, &peer.token)
+            .await
+            .and_then(|listing| listing.items.into_iter().find(|entry| entry.id == id));
         let file_name = item
             .as_ref()
             .map(|entry| entry.file_name.clone())
@@ -516,6 +521,7 @@ impl SyncService {
         let http = self.http.clone();
         let downloads = Arc::clone(&self.downloads);
         let download_cancels = Arc::clone(&self.download_cancels);
+        let download_updates = self.download_updates.clone();
         let offline_dir = self.offline_dir.clone();
         let token = peer.token.clone();
         let media_id = id.clone();
@@ -532,6 +538,7 @@ impl SyncService {
                 if *cancel_rx.borrow() {
                     entry.state = DownloadState::Paused;
                     download_cancels.lock().unwrap().remove(&media_id);
+                    download_updates.send_modify(|rev| *rev = rev.wrapping_add(1));
                     return;
                 }
                 entry.state = DownloadState::Downloading;
@@ -549,10 +556,10 @@ impl SyncService {
                     return Err(format!("PC returned HTTP {}", response.status()));
                 }
                 let content_len = response.content_length().unwrap_or(total_bytes);
-                if let Some(entry) = downloads.lock().unwrap().get_mut(&media_id) {
-                    if content_len > 0 {
-                        entry.total_bytes = content_len;
-                    }
+                if content_len > 0
+                    && let Some(entry) = downloads.lock().unwrap().get_mut(&media_id)
+                {
+                    entry.total_bytes = content_len;
                 }
                 let mut file = File::create(&temp_path)
                     .await
@@ -597,35 +604,46 @@ impl SyncService {
             .await;
 
             download_cancels.lock().unwrap().remove(&media_id);
-            let mut guard = downloads.lock().unwrap();
-            if let Some(entry) = guard.get_mut(&media_id) {
-                if paused {
-                    entry.state = DownloadState::Paused;
-                    entry.error = None;
-                    let _ = std::fs::remove_file(&temp_path);
-                    return;
-                }
-                match result {
-                    Ok((downloaded, path)) => {
-                        entry.state = DownloadState::Completed;
-                        entry.downloaded_bytes = downloaded;
-                        if entry.total_bytes == 0 {
-                            entry.total_bytes = downloaded;
-                        }
-                        entry.progress = 1.0;
-                        entry.local_path = Some(path.to_string_lossy().into_owned());
+            let remove_temp = {
+                let mut guard = downloads.lock().unwrap();
+                match guard.get_mut(&media_id) {
+                    Some(entry) if paused => {
+                        entry.state = DownloadState::Paused;
                         entry.error = None;
+                        true
                     }
-                    Err(error) => {
-                        entry.state = DownloadState::Failed;
-                        entry.error = Some(error);
-                        let _ = std::fs::remove_file(&temp_path);
-                    }
+                    Some(entry) => match result {
+                        Ok((downloaded, path)) => {
+                            entry.state = DownloadState::Completed;
+                            entry.downloaded_bytes = downloaded;
+                            if entry.total_bytes == 0 {
+                                entry.total_bytes = downloaded;
+                            }
+                            entry.progress = 1.0;
+                            entry.local_path = Some(path.to_string_lossy().into_owned());
+                            entry.error = None;
+                            false
+                        }
+                        Err(error) => {
+                            entry.state = DownloadState::Failed;
+                            entry.error = Some(error);
+                            true
+                        }
+                    },
+                    None => paused || result.is_err(),
                 }
+            };
+            if remove_temp {
+                let _ = tokio::fs::remove_file(&temp_path).await;
             }
+            download_updates.send_modify(|rev| *rev = rev.wrapping_add(1));
         });
 
         Ok(initial)
+    }
+
+    pub fn subscribe_downloads(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.download_updates.subscribe()
     }
 
     pub fn pause_all_downloads(&self) -> usize {

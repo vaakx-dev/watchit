@@ -24,10 +24,14 @@ pub(crate) const MAX_IMAGE_FILES: usize = 10_000;
 
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn prepare(folder: &Path) -> io::Result<()> {
+pub(crate) fn ensure_dirs(folder: &Path) -> io::Result<()> {
     for name in ["titles", "images", "manual"] {
         std::fs::create_dir_all(folder.join(name))?;
     }
+    Ok(())
+}
+
+pub(crate) fn housekeep(folder: &Path) -> io::Result<()> {
     for name in ["", "titles", "images"] {
         for entry in std::fs::read_dir(folder.join(name))? {
             let path = entry?.path();

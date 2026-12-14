@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use rusqlite::OptionalExtension;
 use watchit_catalog::Catalog;
 use watchit_core::Db;
 use watchit_torrents::{TitleName, Titles};
@@ -34,12 +35,22 @@ impl Titles for CatalogTitles {
     }
 
     async fn name(&self, title_id: &str) -> Option<TitleName> {
-        let catalog = self.catalog.clone();
-        let ids = vec![title_id.to_owned()];
-        let (entries, _) = self.db.run(move |conn| catalog.entries(conn, &ids)).await.ok()?;
-        entries.into_iter().next().map(|entry| TitleName {
-            title: entry.title,
-            year: entry.year,
-        })
+        let id = title_id.to_owned();
+        self.db
+            .run(move |conn| {
+                let row = conn
+                    .prepare_cached("SELECT title, year FROM titles WHERE id = ?1")?
+                    .query_row([id], |row| {
+                        Ok(TitleName {
+                            title: row.get(0)?,
+                            year: row.get(1)?,
+                        })
+                    })
+                    .optional()?;
+                Ok(row)
+            })
+            .await
+            .ok()
+            .flatten()
     }
 }

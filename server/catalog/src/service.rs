@@ -108,6 +108,21 @@ impl Catalog {
         Ok(row.map(|row| row.episode(&images)))
     }
 
+    pub fn next_episode_id(&self, conn: &Connection, series_id: &str, after: Option<(i64, i64, &str)>) -> AppResult<Option<String>> {
+        match after {
+            Some((season, episode, id)) => {
+                let at = episodes::Position {
+                    series_id: series_id.to_owned(),
+                    season,
+                    episode,
+                    id: id.to_owned(),
+                };
+                episodes::neighbour_id(conn, &at)
+            }
+            None => episodes::first_id(conn, series_id),
+        }
+    }
+
     pub fn runtime_minutes(&self, conn: &Connection, id: &str) -> AppResult<Option<u32>> {
         record::runtime_minutes(conn, id)
     }
@@ -126,6 +141,10 @@ impl Catalog {
 
     pub fn season_episode_count(&self, conn: &Connection, series_id: &str, season: i64) -> AppResult<i64> {
         episodes::season_episode_count(conn, series_id, season)
+    }
+
+    pub fn season_episode_counts(&self, conn: &Connection, series_seasons: &[(String, i64)]) -> AppResult<HashMap<(String, i64), i64>> {
+        episodes::season_episode_counts(conn, series_seasons)
     }
 
     pub fn season_counts(&self, conn: &Connection, series_ids: &[String]) -> AppResult<HashMap<String, i64>> {

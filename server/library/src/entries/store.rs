@@ -50,6 +50,15 @@ struct Marks {
 }
 
 impl Marks {
+    fn is_empty(&self) -> bool {
+        self.rating.is_none()
+            && self.status.is_none()
+            && !self.favorite
+            && !self.recommended
+            && !self.saved
+            && self.opened_at.is_none()
+    }
+
     fn patched(mut self, patch: &PersonalPatch) -> Self {
         if let Some(rating) = patch.rating {
             self.rating = rating;
@@ -129,18 +138,32 @@ pub fn drop_empty(conn: &Connection, profile: i64) -> AppResult<()> {
     Ok(())
 }
 
+pub fn drop_empty_entry(conn: &Connection, profile: i64, id: &str) -> AppResult<()> {
+    conn.prepare_cached(
+        "DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2 AND rating IS NULL AND status IS NULL AND favorite = 0
+           AND recommended = 0 AND saved = 0 AND opened_at IS NULL",
+    )?
+    .execute(params![profile, id])?;
+    Ok(())
+}
+
 pub fn apply(conn: &mut Connection, profile: i64, id: &str, title: &TitleRef, patch: &PersonalPatch) -> AppResult<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = load(&tx, profile, id)?.unwrap_or_default();
     let next = previous.clone().patched(patch);
-    let series_id = if title.kind == MediaKind::Episode {
-        title.series_id.as_deref()
+    if next.is_empty() {
+        tx.prepare_cached("DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2")?
+            .execute(params![profile, id])?;
     } else {
-        None
-    };
-    store(&tx, profile, id, series_id, &next)?;
-    if next.status != previous.status {
-        stamp_status(&tx, profile, id, next.status)?;
+        let series_id = if title.kind == MediaKind::Episode {
+            title.series_id.as_deref()
+        } else {
+            None
+        };
+        store(&tx, profile, id, series_id, &next)?;
+        if next.status != previous.status {
+            stamp_status(&tx, profile, id, next.status)?;
+        }
     }
     if title.kind != MediaKind::Episode && next.rating != previous.rating {
         rankings::rating_changed(&tx, profile, id, previous.rating, next.rating)?;
@@ -148,7 +171,6 @@ pub fn apply(conn: &mut Connection, profile: i64, id: &str, title: &TitleRef, pa
     if patch.status.is_some_and(Status::clears_progress) {
         progress::forget(&tx, profile, id)?;
     }
-    drop_empty(&tx, profile)?;
     tx.commit()?;
     Ok(())
 }

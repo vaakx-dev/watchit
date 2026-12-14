@@ -57,18 +57,41 @@ pub(crate) struct Cache {
     pub fetched: broadcast::Sender<Fetched>,
 }
 
-fn file_size(path: &PathBuf) -> Option<i64> {
-    std::fs::metadata(path).ok().filter(|meta| meta.is_file()).map(|meta| meta.len() as i64)
+async fn file_size(path: &PathBuf) -> Option<i64> {
+    tokio::fs::metadata(path)
+        .await
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.len() as i64)
 }
 
-pub(crate) fn clean_temp_files(folder: &std::path::Path) {
+fn is_active_temp(path: &std::path::Path, active_pid: u32) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(stem) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    let mut parts = stem.rsplit('.');
+    let _suffix = parts.next();
+    parts.next().and_then(|pid| pid.parse::<u32>().ok()) == Some(active_pid)
+}
+
+pub(crate) fn clean_temp_files_except_pid(folder: &std::path::Path, active_pid: Option<u32>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "tmp") {
+        if path.extension().is_some_and(|extension| extension == "tmp")
+            && !active_pid.is_some_and(|pid| is_active_temp(&path, pid))
+        {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn clean_temp_files(folder: &std::path::Path) {
+    clean_temp_files_except_pid(folder, None);
 }
 
 impl Cache {
@@ -153,10 +176,10 @@ impl Cache {
         let settings = self.settings();
         let lifetime = settings.lifetime_ms(key.jitter());
         let path = self.path(key);
-        let resident = record.fetched_at.is_some() && record.bytes > 0 && file_size(&path) == Some(record.bytes);
+        let resident = record.fetched_at.is_some() && record.bytes > 0 && file_size(&path).await == Some(record.bytes);
         let age = record.fetched_at.map(|fetched_at| now_ms() - fetched_at);
         if resident && age.is_some_and(|age| (0..lifetime).contains(&age)) {
-            return Ok(self.serve(&record, background.load(Ordering::Relaxed), false, None).await);
+            return Ok(self.serve(&record, background.load(Ordering::Relaxed), false, None));
         }
         if !resident && record.fetched_at.is_some() {
             self.forget(vec![(record.key.clone(), record.bytes)]).await?;
@@ -165,21 +188,24 @@ impl Cache {
             Ok(cached) => Ok(cached),
             Err(failure) => {
                 let within = age.is_some_and(|age| age >= 0 && age <= lifetime + settings.stale_ms());
-                if resident && settings.max_stale_days > 0.0 && within && file_size(&path) == Some(record.bytes) {
-                    return Ok(self.serve(&record, background.load(Ordering::Relaxed), true, Some(failure)).await);
+                if resident && settings.max_stale_days > 0.0 && within && file_size(&path).await == Some(record.bytes) {
+                    return Ok(self.serve(&record, background.load(Ordering::Relaxed), true, Some(failure)));
                 }
                 Err(failure)
             }
         }
     }
 
-    async fn serve(&self, record: &ImageRecord, background: bool, stale: bool, error: Option<ImageFailure>) -> Cached {
+    fn serve(&self, record: &ImageRecord, background: bool, stale: bool, error: Option<ImageFailure>) -> Cached {
         let now = now_ms();
         if !background && now - record.accessed_at >= HOUR_MS {
+            let db = self.db.clone();
             let key = record.key.clone();
-            if let Err(error) = self.db.run(move |conn| records::touch(conn, &key, now)).await {
-                tracing::warn!(%error, "image access time not saved");
-            }
+            tokio::spawn(async move {
+                if let Err(error) = db.run(move |conn| records::touch(conn, &key, now)).await {
+                    tracing::warn!(%error, "image access time not saved");
+                }
+            });
         }
         let fetched_at = record.fetched_at.unwrap_or(0);
         Cached {

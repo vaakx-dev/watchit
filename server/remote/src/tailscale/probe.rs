@@ -53,7 +53,7 @@ fn describe(status: Status) -> TailscaleStatus {
 }
 
 pub async fn probe(listen: SocketAddr) -> TailscaleStatus {
-    let Some(program) = cli::find() else {
+    let Some(program) = tokio::task::spawn_blocking(cli::find).await.ok().flatten() else {
         return TailscaleStatus::new(TailscaleState::Missing);
     };
     let status = cli::run(&program, &["status", "--json"])

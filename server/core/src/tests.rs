@@ -69,6 +69,7 @@ fn stream_tokens_enforce_prefix_boundary_and_reject_tampering() {
 async fn singleflight_coalesces_concurrent_calls_and_runs_again_after_completion() {
     let flights = Arc::new(Singleflight::<String, usize>::new());
     let calls = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(Notify::new());
     let started = Arc::new(Notify::new());
 
@@ -76,9 +77,11 @@ async fn singleflight_coalesces_concurrent_calls_and_runs_again_after_completion
     for _ in 0..8 {
         let flights = flights.clone();
         let calls = calls.clone();
+        let entered = entered.clone();
         let gate = gate.clone();
         let started = started.clone();
         handles.push(tokio::spawn(async move {
+            entered.fetch_add(1, Ordering::SeqCst);
             flights
                 .run("same-key".to_owned(), || async move {
                     let count = calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -91,6 +94,9 @@ async fn singleflight_coalesces_concurrent_calls_and_runs_again_after_completion
     }
 
     started.notified().await;
+    while entered.load(Ordering::SeqCst) < 8 {
+        tokio::task::yield_now().await;
+    }
     tokio::task::yield_now().await;
     gate.notify_waiters();
 
@@ -112,6 +118,7 @@ async fn singleflight_coalesces_concurrent_calls_and_runs_again_after_completion
 async fn singleflight_recovers_when_leader_is_cancelled() {
     let flights = Arc::new(Singleflight::<&'static str, &'static str>::new());
     let entered = Arc::new(Notify::new());
+    let follower_entered = Arc::new(AtomicUsize::new(0));
     let block = Arc::new(Notify::new());
 
     let leader = tokio::spawn({
@@ -133,9 +140,16 @@ async fn singleflight_recovers_when_leader_is_cancelled() {
 
     let follower = tokio::spawn({
         let flights = flights.clone();
-        async move { flights.run("k", || async { "follower" }).await }
+        let follower_entered = follower_entered.clone();
+        async move {
+            follower_entered.fetch_add(1, Ordering::SeqCst);
+            flights.run("k", || async { "follower" }).await
+        }
     });
 
+    while follower_entered.load(Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
     tokio::task::yield_now().await;
     leader.abort();
     let _ = leader.await;

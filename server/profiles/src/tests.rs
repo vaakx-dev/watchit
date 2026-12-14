@@ -154,18 +154,18 @@ fn sessions_are_isolated_per_profile_and_revocation_keeps_current() {
     let alice_other = session::create(&conn, alice.id).unwrap();
     let bob_token = session::create(&conn, bob.id).unwrap();
 
-    assert_eq!(session::profile(&conn, &alice_keep).unwrap(), Some(alice.id));
-    assert_eq!(session::profile(&conn, &alice_other).unwrap(), Some(alice.id));
-    assert_eq!(session::profile(&conn, &bob_token).unwrap(), Some(bob.id));
+    assert_eq!(session::viewer(&conn, &alice_keep).unwrap().map(|v| (v.profile, v.admin)), Some((alice.id, true)));
+    assert_eq!(session::viewer(&conn, &alice_other).unwrap().map(|v| (v.profile, v.admin)), Some((alice.id, true)));
+    assert_eq!(session::viewer(&conn, &bob_token).unwrap().map(|v| (v.profile, v.admin)), Some((bob.id, false)));
 
     session::revoke(&conn, alice.id, Some(&alice_keep)).unwrap();
-    assert_eq!(session::profile(&conn, &alice_keep).unwrap(), Some(alice.id));
-    assert_eq!(session::profile(&conn, &alice_other).unwrap(), None);
-    assert_eq!(session::profile(&conn, &bob_token).unwrap(), Some(bob.id));
+    assert_eq!(session::viewer(&conn, &alice_keep).unwrap().map(|v| v.profile), Some(alice.id));
+    assert!(session::viewer(&conn, &alice_other).unwrap().is_none());
+    assert_eq!(session::viewer(&conn, &bob_token).unwrap().map(|v| v.profile), Some(bob.id));
 
     profile::delete(&mut conn, bob.id, "Bob").unwrap();
-    assert_eq!(session::profile(&conn, &bob_token).unwrap(), None);
-    assert_eq!(session::profile(&conn, &alice_keep).unwrap(), Some(alice.id));
+    assert!(session::viewer(&conn, &bob_token).unwrap().is_none());
+    assert_eq!(session::viewer(&conn, &alice_keep).unwrap().map(|v| v.profile), Some(alice.id));
 }
 
 #[test]

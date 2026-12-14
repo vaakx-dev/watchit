@@ -32,12 +32,7 @@ impl Profiles {
     }
 
     pub async fn session_viewer(&self, token: String) -> AppResult<Option<Viewer>> {
-        self.db
-            .run(move |conn| match session::profile(conn, &token)? {
-                Some(id) => profile::viewer(conn, id),
-                None => Ok(None),
-            })
-            .await
+        self.db.run(move |conn| session::viewer(conn, &token)).await
     }
 
     pub async fn viewer(&self, profile: i64) -> AppResult<Option<Viewer>> {

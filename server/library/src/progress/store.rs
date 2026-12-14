@@ -1,4 +1,6 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use watchit_core::AppResult;
 
 use crate::clock::now_iso;
@@ -26,6 +28,34 @@ pub fn get(conn: &Connection, profile: i64, id: &str) -> AppResult<Option<SavedP
         })
         .optional()?;
     Ok(found)
+}
+
+pub fn get_many(conn: &Connection, profile: i64, ids: &[String]) -> AppResult<HashMap<String, SavedPosition>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let marks = vec!["?"; ids.len()].join(", ");
+    let sql = format!(
+        "SELECT id, position_seconds, duration_seconds FROM watch_progress WHERE profile_id = ? AND id IN ({marks})"
+    );
+    let parameters = std::iter::once(rusqlite::types::Value::Integer(profile))
+        .chain(ids.iter().map(|id| rusqlite::types::Value::Text(id.clone())));
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map(params_from_iter(parameters), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            SavedPosition {
+                position_seconds: row.get(1)?,
+                duration_seconds: row.get(2)?,
+            },
+        ))
+    })?;
+    let mut positions = HashMap::with_capacity(ids.len());
+    for row in rows {
+        let (id, position) = row?;
+        positions.insert(id, position);
+    }
+    Ok(positions)
 }
 
 pub fn put(conn: &Connection, profile: i64, id: &str, position: f64, duration: f64) -> AppResult<()> {

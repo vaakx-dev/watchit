@@ -486,14 +486,17 @@ async fn lan_first_tailscale_fallback_and_offline_degradation() {
     let (lan_dir, lan_ctx, _lan_svc, lan_addr) = spawn_peer_server("probe-lan").await;
     let (ts_dir, ts_ctx, _ts_svc, ts_addr) = spawn_peer_server("probe-ts").await;
 
-    let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let dead_port = closed_listener.local_addr().unwrap().port();
-    drop(closed_listener);
+    let dead_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead_listener.local_addr().unwrap();
+    let dead_app = axum::Router::new().fallback(|| async { StatusCode::SERVICE_UNAVAILABLE });
+    let dead_server = tokio::spawn(async move {
+        let _ = axum::serve(dead_listener, dead_app).await;
+    });
 
     let client = reqwest::Client::new();
     let lan_url = format!("http://{lan_addr}");
     let ts_url = format!("http://{ts_addr}");
-    let dead_url = format!("http://127.0.0.1:{dead_port}");
+    let dead_url = format!("http://{dead_addr}");
 
     let both_reachable = SyncPeer {
         peer_id: "pc-1".to_owned(),
@@ -530,6 +533,7 @@ async fn lan_first_tailscale_fallback_and_offline_degradation() {
     assert_eq!(outcome.transport, Transport::Offline);
     assert!(outcome.active_url.is_none());
 
+    dead_server.abort();
     lan_ctx.background.stop();
     ts_ctx.background.stop();
     let _ = std::fs::remove_dir_all(lan_dir);
@@ -538,7 +542,7 @@ async fn lan_first_tailscale_fallback_and_offline_degradation() {
 
 #[tokio::test]
 async fn pc_media_listing_range_streaming_and_client_download() {
-    let (pc_dir, pc_ctx, pc_svc, pc_addr) = spawn_peer_server("media-pc").await;
+    let (pc_dir, pc_ctx, _pc_svc, pc_addr) = spawn_peer_server("media-pc").await;
     let (client_dir, client_ctx, client_svc, _client_addr) = spawn_peer_server("media-client").await;
 
     let download_dir = pc_dir.join("downloads");
@@ -549,7 +553,7 @@ async fn pc_media_listing_range_streaming_and_client_download() {
 
     let info_hash = "0123456789abcdef0123456789abcdef01234567";
     let download_dir_str = download_dir.to_string_lossy().into_owned();
-    pc_ctx
+    let pc_device = pc_ctx
         .db
         .run_blocking(move |conn| {
             conn.execute(
@@ -562,12 +566,10 @@ async fn pc_media_listing_range_streaming_and_client_download() {
                  VALUES (?1, 0, 'sample.mkv', ?2, 'tt1234567:1:2')",
                 rusqlite::params![info_hash, content.len() as i64],
             )?;
-            Ok(())
+            store::ensure_device(conn)
         })
         .unwrap();
 
-    let pc_info = pc_svc.pairing_info().await.unwrap();
-    let pc_payload = PairingPayload::decode(&pc_info.pairing_code).unwrap();
     let pc_url = format!("http://{pc_addr}");
     let media_id = format!("{info_hash}:0");
 
@@ -577,7 +579,7 @@ async fn pc_media_listing_range_streaming_and_client_download() {
 
     let list_resp = http
         .get(format!("{pc_url}/api/sync/media"))
-        .header(header::AUTHORIZATION, format!("Bearer {}", pc_payload.token))
+        .header(header::AUTHORIZATION, format!("Bearer {}", pc_device.pairing_token))
         .send()
         .await
         .unwrap();
@@ -594,7 +596,7 @@ async fn pc_media_listing_range_streaming_and_client_download() {
 
     let range_resp = http
         .get(format!("{pc_url}/api/sync/media/{media_id}/file"))
-        .header(header::AUTHORIZATION, format!("Bearer {}", pc_payload.token))
+        .header(header::AUTHORIZATION, format!("Bearer {}", pc_device.pairing_token))
         .header(header::RANGE, "bytes=4-11")
         .send()
         .await
@@ -610,9 +612,9 @@ async fn pc_media_listing_range_streaming_and_client_download() {
     let status = client_svc
         .pair(PairRequest {
             pairing_code: None,
-            peer_id: Some(pc_info.device_id),
-            name: Some(pc_info.device_name),
-            token: Some(pc_payload.token),
+            peer_id: Some(pc_device.device_id),
+            name: Some(pc_device.device_name),
+            token: Some(pc_device.pairing_token),
             lan_urls: Some(vec![pc_url]),
             tailscale_url: None,
             prefer_pc_on_lan: Some(true),
@@ -635,18 +637,21 @@ async fn pc_media_listing_range_streaming_and_client_download() {
         .unwrap();
     assert_eq!(streamed.status(), StatusCode::PARTIAL_CONTENT);
 
+    let mut changes = client_svc.subscribe_downloads();
     client_svc.start_pc_media_download(media_id.clone()).await.unwrap();
-    let mut completed_path = None;
-    for _ in 0..40 {
-        let downloads = client_svc.list_pc_media_downloads().downloads;
-        if let Some(entry) = downloads.into_iter().find(|item| item.id == media_id) {
-            if entry.state == DownloadState::Completed {
-                completed_path = entry.local_path;
-                break;
+    let completed_path = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let downloads = client_svc.list_pc_media_downloads().downloads;
+            if let Some(entry) = downloads.into_iter().find(|item| item.id == media_id)
+                && entry.state == DownloadState::Completed
+            {
+                return entry.local_path;
             }
+            changes.changed().await.unwrap();
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    })
+    .await
+    .expect("PC media download timed out");
     let saved_path = completed_path.expect("PC media download did not complete");
     let saved_bytes = std::fs::read(&saved_path).unwrap();
     assert_eq!(saved_bytes.as_slice(), content);

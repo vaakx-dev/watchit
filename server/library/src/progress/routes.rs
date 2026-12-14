@@ -110,7 +110,7 @@ pub fn dismiss_continue_watching(conn: &mut Connection, profile: i64, id: &str) 
             .execute(params![profile, id])?;
         tx.prepare_cached("DELETE FROM library_status_times WHERE profile_id = ?1 AND id = ?2")?
             .execute(params![profile, id])?;
-        entries::drop_empty(&tx, profile)?;
+        entries::drop_empty_entry(&tx, profile, id)?;
     }
     let entry = entries::entry(&tx, profile, id)?;
     tx.commit()?;

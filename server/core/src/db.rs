@@ -19,7 +19,11 @@ impl Db {
                 "PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000;",
             )
         });
-        let pool = Pool::builder().max_size(16).build(manager).map_err(AppError::internal)?;
+        let pool = Pool::builder()
+            .max_size(16)
+            .min_idle(Some(2))
+            .build(manager)
+            .map_err(AppError::internal)?;
         Ok(Self { pool })
     }
 

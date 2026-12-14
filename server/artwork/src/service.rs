@@ -7,7 +7,7 @@ use tokio::sync::broadcast;
 use ts_rs::TS;
 use watchit_core::{AppError, AppResult, Background, Context};
 
-use crate::cache::{Cache, Cached, Fetched, clean_temp_files};
+use crate::cache::{Cache, Cached, Fetched, clean_temp_files_except_pid};
 use crate::clock::now_ms;
 use crate::key::ImageKey;
 use crate::prefetch::Prefetch;
@@ -64,7 +64,13 @@ impl Artwork {
     pub fn open(context: &Context) -> AppResult<Self> {
         let db = context.db.clone();
         let folder = context.paths.folder("images").map_err(AppError::internal)?;
-        clean_temp_files(&folder);
+        let cleanup_folder = folder.clone();
+        context.background.spawn(async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                clean_temp_files_except_pid(&cleanup_folder, Some(std::process::id()));
+            })
+            .await;
+        });
         let (settings, (_, used)) = db.run_blocking(|conn| {
             records::create(conn)?;
             Ok((ImageSettings::load(conn)?, records::usage(conn)?))

@@ -116,10 +116,10 @@ fn resolve_file_path(
     download_dir: &str,
     file_name: &str,
 ) -> Option<PathBuf> {
-    if let Some(linked) = links.get(&(info_hash.to_ascii_lowercase(), file_index)) {
-        if linked.is_file() {
-            return Some(linked.clone());
-        }
+    if let Some(linked) = links.get(&(info_hash.to_ascii_lowercase(), file_index))
+        && linked.is_file()
+    {
+        return Some(linked.clone());
     }
     let direct = Path::new(download_dir).join(file_name);
     if direct.is_file() {
@@ -128,13 +128,25 @@ fn resolve_file_path(
     None
 }
 
-fn title_name_map(conn: &Connection) -> AppResult<HashMap<String, String>> {
+fn lookup_library_link(conn: &Connection, info_hash: &str, file_index: i64) -> AppResult<Option<PathBuf>> {
+    if !table_exists(conn, "library_links")? {
+        return Ok(None);
+    }
+    let path: Option<String> = conn
+        .prepare_cached("SELECT path FROM library_links WHERE lower(info_hash) = ?1 AND file_index = ?2 LIMIT 1")?
+        .query_row(params![info_hash, file_index], |row| row.get(0))
+        .optional()?;
+    Ok(path.map(PathBuf::from))
+}
+
+fn title_name_map_for(conn: &Connection, ids: &[String]) -> AppResult<HashMap<String, String>> {
     let mut names = HashMap::new();
-    if !table_exists(conn, "titles")? {
+    if ids.is_empty() || !table_exists(conn, "titles")? {
         return Ok(names);
     }
-    let mut statement = conn.prepare("SELECT id, title FROM titles")?;
-    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    let list = serde_json::to_string(ids).unwrap_or_default();
+    let mut statement = conn.prepare_cached("SELECT id, title FROM titles WHERE id IN (SELECT value FROM json_each(?1))")?;
+    let rows = statement.query_map([list], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
     for row in rows {
         let (id, title) = row?;
         names.insert(id, title);
@@ -147,28 +159,38 @@ pub fn list_local_media(conn: &Connection) -> AppResult<Vec<PcMediaItem>> {
         return Ok(Vec::new());
     }
     let links = library_link_map(conn)?;
-    let titles = title_name_map(conn)?;
     let mut statement = conn.prepare(
         "SELECT f.info_hash, f.file_index, f.name, f.size_bytes, COALESCE(f.title_id, t.title_id), t.name, t.download_dir
          FROM transfer_files f
          JOIN transfers t ON t.info_hash = f.info_hash
          ORDER BY t.last_used_at DESC, f.file_index ASC",
     )?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?.max(0) as u64,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, String>(6)?,
-        ))
-    })?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?.max(0) as u64,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut needed_ids = Vec::with_capacity(rows.len() * 2);
+    for (_, _, _, _, title_id, _, _) in &rows {
+        needed_ids.push(title_id.clone());
+        let (imdb_id, _, _) = parse_title_parts(title_id);
+        if imdb_id != *title_id {
+            needed_ids.push(imdb_id);
+        }
+    }
+    let titles = title_name_map_for(conn, &needed_ids)?;
 
     let mut items = Vec::new();
-    for row in rows {
-        let (info_hash, file_index, file_name, size_bytes, title_id, transfer_name, download_dir) = row?;
+    for (info_hash, file_index, file_name, size_bytes, title_id, transfer_name, download_dir) in rows {
         let Some(path) = resolve_file_path(&links, &info_hash, file_index, &download_dir, &file_name) else {
             continue;
         };
@@ -205,22 +227,27 @@ pub fn lookup_local_media_file(conn: &Connection, id: &str) -> AppResult<Option<
         return Ok(None);
     }
     let (info_hash, file_index) = parse_media_id(id)?;
-    let links = library_link_map(conn)?;
     let found: Option<(String, String)> = conn
-        .query_row(
+        .prepare_cached(
             "SELECT f.name, t.download_dir
              FROM transfer_files f
              JOIN transfers t ON t.info_hash = f.info_hash
              WHERE lower(f.info_hash) = ?1 AND f.file_index = ?2",
-            params![info_hash, file_index],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        )?
+        .query_row(params![info_hash, file_index], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((file_name, download_dir)) = found else {
         return Ok(None);
     };
-    let Some(path) = resolve_file_path(&links, &info_hash, file_index, &download_dir, &file_name) else {
-        return Ok(None);
+    let path = match lookup_library_link(conn, &info_hash, file_index)? {
+        Some(linked) if linked.is_file() => linked,
+        _ => {
+            let direct = Path::new(&download_dir).join(&file_name);
+            if !direct.is_file() {
+                return Ok(None);
+            }
+            direct
+        }
     };
     let display_name = Path::new(&file_name)
         .file_name()

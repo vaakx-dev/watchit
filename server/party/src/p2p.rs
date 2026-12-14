@@ -80,7 +80,6 @@ impl P2pNode {
 
     pub async fn addr(&self) -> Result<EndpointAddr, String> {
         let endpoint = self.endpoint().await?;
-        let _ = tokio::time::timeout(ONLINE_TIMEOUT, endpoint.online()).await;
         Ok(endpoint.addr())
     }
 

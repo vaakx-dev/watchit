@@ -79,10 +79,10 @@ pub async fn detect_tailscale_url(listen: SocketAddr) -> Option<String> {
         .await
         .ok()?;
     let port = listen.port();
-    if probed.sharing == watchit_remote::Sharing::On {
-        if let Some(name) = probed.name {
-            return Some(format!("https://{name}"));
-        }
+    if probed.sharing == watchit_remote::Sharing::On
+        && let Some(name) = probed.name
+    {
+        return Some(format!("https://{name}"));
     }
     if let Some(ip) = probed.ip {
         return Some(format!("http://{ip}:{port}"));
@@ -91,9 +91,12 @@ pub async fn detect_tailscale_url(listen: SocketAddr) -> Option<String> {
 }
 
 pub async fn build_info(db: &Db, listen: SocketAddr) -> AppResult<PairingInfo> {
-    let device: LocalDevice = db.run(|conn| store::ensure_device(conn)).await?;
     let lan_urls = detect_lan_urls(listen);
-    let tailscale_url = detect_tailscale_url(listen).await;
+    let (device_result, tailscale_url) = tokio::join!(
+        db.run(|conn| store::ensure_device(conn)),
+        detect_tailscale_url(listen),
+    );
+    let device: LocalDevice = device_result?;
     let payload = PairingPayload {
         v: PAIRING_VERSION,
         id: device.device_id.clone(),

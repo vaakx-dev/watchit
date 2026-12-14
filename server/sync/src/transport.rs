@@ -45,25 +45,54 @@ async fn ping(client: &reqwest::Client, base_url: &str, timeout: Duration) -> Op
 }
 
 pub async fn probe_peer(client: &reqwest::Client, peer: &SyncPeer) -> ProbeOutcome {
-    for candidate in &peer.lan_urls {
-        let Some(base) = normalize_base_url(candidate) else {
-            continue;
-        };
-        if ping(client, &base, LAN_PROBE_TIMEOUT).await.is_some() {
+    let lan_candidates: Vec<String> = peer
+        .lan_urls
+        .iter()
+        .filter_map(|candidate| normalize_base_url(candidate))
+        .collect();
+    let tailscale_candidate = peer.tailscale_url.as_deref().and_then(normalize_base_url);
+
+    let tailscale_handle = tailscale_candidate.map(|url| {
+        let client = client.clone();
+        tokio::spawn(async move {
+            ping(&client, &url, TAILSCALE_PROBE_TIMEOUT)
+                .await
+                .map(|_| url)
+        })
+    });
+
+    let mut lan_probes = tokio::task::JoinSet::new();
+    for base in lan_candidates {
+        let client = client.clone();
+        lan_probes.spawn(async move {
+            ping(&client, &base, LAN_PROBE_TIMEOUT)
+                .await
+                .map(|_| base)
+        });
+    }
+
+    while let Some(result) = lan_probes.join_next().await {
+        if let Ok(Some(base)) = result {
+            lan_probes.abort_all();
+            if let Some(handle) = tailscale_handle {
+                handle.abort();
+            }
             return ProbeOutcome {
                 transport: Transport::Lan,
                 active_url: Some(base),
             };
         }
     }
-    if let Some(tailscale) = peer.tailscale_url.as_deref().and_then(normalize_base_url) {
-        if ping(client, &tailscale, TAILSCALE_PROBE_TIMEOUT).await.is_some() {
-            return ProbeOutcome {
-                transport: Transport::Tailscale,
-                active_url: Some(tailscale),
-            };
-        }
+
+    if let Some(handle) = tailscale_handle
+        && let Ok(Some(tailscale)) = handle.await
+    {
+        return ProbeOutcome {
+            transport: Transport::Tailscale,
+            active_url: Some(tailscale),
+        };
     }
+
     ProbeOutcome {
         transport: Transport::Offline,
         active_url: None,

@@ -426,27 +426,30 @@ fn collect_live_entities(conn: &Connection) -> AppResult<BTreeMap<(String, Strin
         let raw: Option<String> = conn
             .query_row("SELECT value FROM torrent_settings WHERE id = 1", [], |row| row.get(0))
             .optional()?;
-        if let Some(raw) = raw {
-            if let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(object) = parsed.as_object_mut() {
-                    object.remove("download_dir");
-                }
-                let payload = TorrentSettingsPayload { value: parsed };
-                live.insert(
-                    (ENTITY_TORRENT_SETTINGS.to_owned(), "default".to_owned()),
-                    to_json(&payload)?,
-                );
+        if let Some(raw) = raw
+            && let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            if let Some(object) = parsed.as_object_mut() {
+                object.remove("download_dir");
             }
+            let payload = TorrentSettingsPayload { value: parsed };
+            live.insert(
+                (ENTITY_TORRENT_SETTINGS.to_owned(), "default".to_owned()),
+                to_json(&payload)?,
+            );
         }
     }
 
     Ok(live)
 }
 
+type EntityKey = (String, String);
+type TrackedRow = (Option<String>, i64, Option<i64>);
+
 pub fn refresh_local_state(conn: &mut Connection, now: i64) -> AppResult<()> {
     let live = collect_live_entities(conn)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut tracked: BTreeMap<(String, String), (Option<String>, i64, Option<i64>)> = BTreeMap::new();
+    let mut tracked: BTreeMap<EntityKey, TrackedRow> = BTreeMap::new();
     {
         let mut statement = tx.prepare(
             "SELECT entity_type, entity_key, payload_json, updated_at, deleted_at FROM sync_state",
@@ -500,10 +503,8 @@ pub fn refresh_local_state(conn: &mut Connection, now: i64) -> AppResult<()> {
     Ok(())
 }
 
-pub fn export_changes(conn: &mut Connection, since_ts: i64) -> AppResult<(i64, Vec<SyncRecord>)> {
-    let now = now_ms();
-    refresh_local_state(conn, now)?;
-    let mut statement = conn.prepare(
+fn export_changes_since(conn: &Connection, since_ts: i64) -> AppResult<Vec<SyncRecord>> {
+    let mut statement = conn.prepare_cached(
         "SELECT entity_type, entity_key, payload_json, updated_at, deleted_at
          FROM sync_state
          WHERE updated_at > ?1
@@ -520,10 +521,17 @@ pub fn export_changes(conn: &mut Connection, since_ts: i64) -> AppResult<(i64, V
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(records)
+}
+
+pub fn export_changes(conn: &mut Connection, since_ts: i64) -> AppResult<(i64, Vec<SyncRecord>)> {
+    let now = now_ms();
+    refresh_local_state(conn, now)?;
+    let records = export_changes_since(conn, since_ts)?;
     Ok((now, records))
 }
 
-fn incoming_wins(local: Option<&(Option<String>, i64, Option<i64>)>, incoming: &SyncRecord) -> bool {
+fn incoming_wins(local: Option<&TrackedRow>, incoming: &SyncRecord) -> bool {
     let Some((local_payload, local_updated, local_deleted)) = local else {
         return true;
     };
@@ -590,13 +598,13 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
                 return Ok(());
             }
             if deleted {
-                if let Some((profile_name, title_id)) = record.entity_key.split_once('|') {
-                    if let Some(profile_id) = resolve_profile_id(conn, profile_name)? {
-                        conn.execute(
-                            "DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2",
-                            params![profile_id, title_id],
-                        )?;
-                    }
+                if let Some((profile_name, title_id)) = record.entity_key.split_once('|')
+                    && let Some(profile_id) = resolve_profile_id(conn, profile_name)?
+                {
+                    conn.execute(
+                        "DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2",
+                        params![profile_id, title_id],
+                    )?;
                 }
                 return Ok(());
             }
@@ -638,13 +646,13 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
                 return Ok(());
             }
             if deleted {
-                if let Some((profile_name, title_id)) = record.entity_key.split_once('|') {
-                    if let Some(profile_id) = resolve_profile_id(conn, profile_name)? {
-                        conn.execute(
-                            "DELETE FROM watch_progress WHERE profile_id = ?1 AND id = ?2",
-                            params![profile_id, title_id],
-                        )?;
-                    }
+                if let Some((profile_name, title_id)) = record.entity_key.split_once('|')
+                    && let Some(profile_id) = resolve_profile_id(conn, profile_name)?
+                {
+                    conn.execute(
+                        "DELETE FROM watch_progress WHERE profile_id = ?1 AND id = ?2",
+                        params![profile_id, title_id],
+                    )?;
                 }
                 return Ok(());
             }
@@ -677,13 +685,13 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
             }
             if deleted {
                 let mut parts = record.entity_key.splitn(3, '|');
-                if let (Some(profile_name), Some(series_id), Some(season_raw)) = (parts.next(), parts.next(), parts.next()) {
-                    if let (Some(profile_id), Ok(season)) = (resolve_profile_id(conn, profile_name)?, season_raw.parse::<i64>()) {
-                        conn.execute(
-                            "DELETE FROM season_ratings WHERE profile_id = ?1 AND series_id = ?2 AND season = ?3",
-                            params![profile_id, series_id, season],
-                        )?;
-                    }
+                if let (Some(profile_name), Some(series_id), Some(season_raw)) = (parts.next(), parts.next(), parts.next())
+                    && let (Some(profile_id), Ok(season)) = (resolve_profile_id(conn, profile_name)?, season_raw.parse::<i64>())
+                {
+                    conn.execute(
+                        "DELETE FROM season_ratings WHERE profile_id = ?1 AND series_id = ?2 AND season = ?3",
+                        params![profile_id, series_id, season],
+                    )?;
                 }
                 return Ok(());
             }
@@ -729,13 +737,13 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
             }
             if deleted {
                 let mut parts = record.entity_key.splitn(3, '|');
-                if let (Some(profile_name), Some(first), Some(second)) = (parts.next(), parts.next(), parts.next()) {
-                    if let Some(profile_id) = resolve_profile_id(conn, profile_name)? {
-                        conn.execute(
-                            "DELETE FROM duel_results WHERE profile_id = ?1 AND first = ?2 AND second = ?3",
-                            params![profile_id, first, second],
-                        )?;
-                    }
+                if let (Some(profile_name), Some(first), Some(second)) = (parts.next(), parts.next(), parts.next())
+                    && let Some(profile_id) = resolve_profile_id(conn, profile_name)?
+                {
+                    conn.execute(
+                        "DELETE FROM duel_results WHERE profile_id = ?1 AND first = ?2 AND second = ?3",
+                        params![profile_id, first, second],
+                    )?;
                 }
                 return Ok(());
             }
@@ -761,13 +769,13 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
             }
             if deleted {
                 let mut parts = record.entity_key.splitn(3, '|');
-                if let (Some(profile_name), Some(first), Some(second)) = (parts.next(), parts.next(), parts.next()) {
-                    if let Some(profile_id) = resolve_profile_id(conn, profile_name)? {
-                        conn.execute(
-                            "DELETE FROM duel_skips WHERE profile_id = ?1 AND first = ?2 AND second = ?3",
-                            params![profile_id, first, second],
-                        )?;
-                    }
+                if let (Some(profile_name), Some(first), Some(second)) = (parts.next(), parts.next(), parts.next())
+                    && let Some(profile_id) = resolve_profile_id(conn, profile_name)?
+                {
+                    conn.execute(
+                        "DELETE FROM duel_skips WHERE profile_id = ?1 AND first = ?2 AND second = ?3",
+                        params![profile_id, first, second],
+                    )?;
                 }
                 return Ok(());
             }
@@ -788,13 +796,13 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
                 return Ok(());
             }
             if deleted {
-                if let Some((profile_name, series_id)) = record.entity_key.split_once('|') {
-                    if let Some(profile_id) = resolve_profile_id(conn, profile_name)? {
-                        conn.execute(
-                            "DELETE FROM show_preferences WHERE profile_id = ?1 AND series_id = ?2",
-                            params![profile_id, series_id],
-                        )?;
-                    }
+                if let Some((profile_name, series_id)) = record.entity_key.split_once('|')
+                    && let Some(profile_id) = resolve_profile_id(conn, profile_name)?
+                {
+                    conn.execute(
+                        "DELETE FROM show_preferences WHERE profile_id = ?1 AND series_id = ?2",
+                        params![profile_id, series_id],
+                    )?;
                 }
                 return Ok(());
             }
@@ -889,12 +897,11 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
                 .query_row("SELECT value FROM torrent_settings WHERE id = 1", [], |row| row.get(0))
                 .optional()?;
             let mut merged = payload.value;
-            if let (Some(existing), Some(target)) = (existing, merged.as_object_mut()) {
-                if let Ok(local_value) = serde_json::from_str::<serde_json::Value>(&existing) {
-                    if let Some(download_dir) = local_value.get("download_dir").cloned() {
-                        target.insert("download_dir".to_owned(), download_dir);
-                    }
-                }
+            if let (Some(existing), Some(target)) = (existing, merged.as_object_mut())
+                && let Ok(local_value) = serde_json::from_str::<serde_json::Value>(&existing)
+                && let Some(download_dir) = local_value.get("download_dir").cloned()
+            {
+                target.insert("download_dir".to_owned(), download_dir);
             }
             if merged.get("download_dir").is_some() {
                 let text = serde_json::to_string(&merged).map_err(AppError::internal)?;
@@ -910,9 +917,7 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
     Ok(())
 }
 
-pub fn apply_changes(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResult<usize> {
-    let now = now_ms();
-    refresh_local_state(conn, now)?;
+fn apply_changes_after_refresh(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResult<usize> {
     if incoming.is_empty() {
         return Ok(0);
     }
@@ -923,7 +928,7 @@ pub fn apply_changes(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResul
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut applied = 0usize;
     for record in ordered {
-        let local: Option<(Option<String>, i64, Option<i64>)> = tx
+        let local: Option<TrackedRow> = tx
             .query_row(
                 "SELECT payload_json, updated_at, deleted_at FROM sync_state
                  WHERE entity_type = ?1 AND entity_key = ?2",
@@ -954,4 +959,18 @@ pub fn apply_changes(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResul
     }
     tx.commit()?;
     Ok(applied)
+}
+
+pub fn apply_changes(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResult<usize> {
+    let now = now_ms();
+    refresh_local_state(conn, now)?;
+    apply_changes_after_refresh(conn, incoming)
+}
+
+pub fn exchange_changes(conn: &mut Connection, incoming: &[SyncRecord], since_ts: i64) -> AppResult<(i64, Vec<SyncRecord>)> {
+    let now = now_ms();
+    refresh_local_state(conn, now)?;
+    apply_changes_after_refresh(conn, incoming)?;
+    let changes = export_changes_since(conn, since_ts)?;
+    Ok((now, changes))
 }
