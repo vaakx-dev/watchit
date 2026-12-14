@@ -5,6 +5,7 @@ import { AddressList } from './address_list';
 import { InstallPanel } from './install_panel';
 import { TailscalePanel } from './tailscale_panel';
 import type { RemoteStatus } from './types';
+import './remote.css';
 
 export function RemoteSettings() {
   const { resource, retry } = use_resource<RemoteStatus>('/api/remote', { cache: false });

@@ -6,7 +6,7 @@ import type { Disk, ReadyEvent, SpeedStatus, Transfer } from './types';
 
 type TransferSnapshot = { transfers: Transfer[]; disks: Disk[]; speed: SpeedStatus | null; live: boolean; error: string | null };
 
-const RECONNECT_MS = 3000;
+const RECONNECT_MS = 1500;
 const DISK_REFRESH_MS = 10000;
 
 let snapshot: TransferSnapshot = { transfers: [], disks: [], speed: null, live: false, error: null };
@@ -68,12 +68,19 @@ function connect() {
       });
   };
   open();
-  const disk = window.setInterval(() => { refresh(signal).catch(() => undefined); }, DISK_REFRESH_MS);
+  const disk = window.setInterval(() => {
+    if (!document.hidden) refresh(signal).catch(() => undefined);
+  }, DISK_REFRESH_MS);
+  const on_visibility = () => {
+    if (!document.hidden) refresh(signal).catch(() => undefined);
+  };
+  document.addEventListener('visibilitychange', on_visibility);
 
   return () => {
     controller.abort();
     window.clearTimeout(retry);
     window.clearInterval(disk);
+    document.removeEventListener('visibilitychange', on_visibility);
     publish({ live: false });
   };
 }

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { NativeSubtitleStyle } from '../../platform/android_player';
+import { read_storage, write_storage } from '../../platform/storage';
 
 type SubtitleSize = 'small' | 'normal' | 'large' | 'xl';
 type SubtitleOpacity = 'none' | 'dim' | 'solid';
@@ -82,7 +83,7 @@ function valid_value<T extends string>(value: unknown, list: readonly { value: T
 
 function read_subtitle_style(): SubtitleStyle {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = read_storage(STORAGE_KEY);
     if (!raw) return DEFAULT_SUBTITLE_STYLE;
     const parsed = JSON.parse(raw) as Partial<SubtitleStyle>;
     return {
@@ -96,11 +97,7 @@ function read_subtitle_style(): SubtitleStyle {
 }
 
 function write_subtitle_style(style: SubtitleStyle) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(style));
-  } catch {
-    undefined;
-  }
+  write_storage(STORAGE_KEY, JSON.stringify(style));
 }
 
 function subtitle_css_vars(style: SubtitleStyle): Record<string, string> {

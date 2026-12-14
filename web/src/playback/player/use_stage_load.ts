@@ -6,7 +6,7 @@ function subtitle_files(session: PlaybackSession): SubtitleFile[] {
   return session.subtitle_tracks.flatMap(track => track.url ? [{ id: track.index, url: track.url, language: track.language, title: track.title }] : []);
 }
 
-export interface StageMetadata {
+interface StageMetadata {
   title?: string;
   subtitle_text?: string;
   artwork_url?: string;
@@ -19,23 +19,21 @@ export function use_stage_load(
   subtitle: number | null,
   metadata?: StageMetadata,
 ) {
-  const choice = useRef(subtitle);
-  choice.current = subtitle;
-  const title = metadata?.title;
-  const subtitle_text = metadata?.subtitle_text;
-  const artwork_url = metadata?.artwork_url;
+  const latest = useRef({ start, subtitle, metadata });
+  latest.current = { start, subtitle, metadata };
 
   useEffect(() => {
     if (!engine || !session) return;
+    const { start: begin, subtitle: choice, metadata: info } = latest.current;
     engine.load({
       url: session.url,
       protocol: session.protocol,
-      start,
+      start: begin,
       subtitles: subtitle_files(session),
-      subtitle: choice.current,
-      title,
-      subtitle_text,
-      artwork_url,
+      subtitle: choice,
+      title: info?.title,
+      subtitle_text: info?.subtitle_text,
+      artwork_url: info?.artwork_url,
     });
-  }, [artwork_url, engine, session, subtitle_text, title]);
+  }, [engine, session]);
 }

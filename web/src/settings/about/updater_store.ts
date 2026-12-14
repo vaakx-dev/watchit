@@ -23,6 +23,7 @@ import {
   type AndroidUpdateInfo,
 } from '../../platform/android_updates';
 import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
+import { read_storage, write_storage } from '../../platform/storage';
 
 type UpdatePlatform = 'desktop' | 'android' | 'web';
 type UpdateStatus = DesktopUpdateStatus;
@@ -60,21 +61,11 @@ function current_platform(): UpdatePlatform {
 }
 
 function read_android_auto_check(storage?: Pick<Storage, 'getItem'>): boolean {
-  try {
-    const store = storage ?? window.localStorage;
-    return store.getItem(ANDROID_AUTO_CHECK_KEY) !== 'false';
-  } catch {
-    return true;
-  }
+  return read_storage(ANDROID_AUTO_CHECK_KEY, storage) !== 'false';
 }
 
 function write_android_auto_check(enabled: boolean, storage?: Pick<Storage, 'setItem'>): void {
-  try {
-    const store = storage ?? window.localStorage;
-    store.setItem(ANDROID_AUTO_CHECK_KEY, String(enabled));
-  } catch {
-    undefined;
-  }
+  write_storage(ANDROID_AUTO_CHECK_KEY, String(enabled), storage);
 }
 
 function initial_state(): UnifiedUpdateState {

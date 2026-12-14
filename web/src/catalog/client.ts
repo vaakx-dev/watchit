@@ -4,8 +4,12 @@ import { SESSION_HEADER } from '../profiles/types';
 import type { ApiError } from './types';
 
 type Pending = { operation: Promise<unknown>; controller: AbortController; users: number };
+type FreshEntry = { data: unknown; expires_at: number };
 
+const FRESH_TTL_MS = 3000;
 const pending = new Map<string, Pending>();
+const fresh_pending = new Map<string, Pending>();
+const fresh_handoff = new Map<string, FreshEntry>();
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string, readonly retry_after?: number) { super(message); }
@@ -56,6 +60,52 @@ export function read<T extends object>(url: string, signal?: AbortSignal): Promi
     if (--entry.users > 0) return;
     entry.controller.abort();
     if (pending.get(url) === entry) pending.delete(url);
+  }, { once: true });
+  return entry.operation as Promise<T>;
+}
+
+function start_fresh<T extends object>(url: string, handoff: boolean): Pending {
+  const controller = new AbortController();
+  const entry: Pending = { operation: Promise.resolve(), controller, users: 0 };
+  entry.operation = request<T>(url, { signal: controller.signal }).then(data => {
+    if (handoff) fresh_handoff.set(url, { data, expires_at: Date.now() + FRESH_TTL_MS });
+    return data;
+  }).finally(() => {
+    if (fresh_pending.get(url) === entry) fresh_pending.delete(url);
+  });
+  fresh_pending.set(url, entry);
+  return entry;
+}
+
+export function peek_fresh<T extends object>(url: string): T | undefined {
+  const cached = fresh_handoff.get(url);
+  if (!cached) return undefined;
+  if (Date.now() > cached.expires_at) {
+    fresh_handoff.delete(url);
+    return undefined;
+  }
+  return cached.data as T;
+}
+
+export function clear_fresh(url: string): void {
+  fresh_handoff.delete(url);
+}
+
+export function prefetch_fresh<T extends object>(url: string): void {
+  if (fresh_pending.has(url) || peek_fresh<T>(url) !== undefined) return;
+  const entry = start_fresh<T>(url, true);
+  void entry.operation.catch(() => undefined);
+}
+
+export function read_fresh<T extends object>(url: string, signal?: AbortSignal): Promise<T> {
+  const cached = peek_fresh<T>(url);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const entry = fresh_pending.get(url) ?? start_fresh<T>(url, false);
+  entry.users++;
+  signal?.addEventListener('abort', () => {
+    if (--entry.users > 0) return;
+    entry.controller.abort();
+    if (fresh_pending.get(url) === entry) fresh_pending.delete(url);
   }, { once: true });
   return entry.operation as Promise<T>;
 }

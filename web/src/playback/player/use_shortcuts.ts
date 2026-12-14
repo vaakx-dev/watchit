@@ -77,4 +77,4 @@ function use_shortcuts(actions: ShortcutActions) {
   }, []);
 }
 
-export { dispatch_shortcut, next_speed_step, use_shortcuts };
+export { next_speed_step, use_shortcuts };

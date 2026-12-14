@@ -11,6 +11,7 @@ import type { Library } from '../../library/use_library';
 
 const PICKS = 5;
 const SWIPE_THRESHOLD_PX = 42;
+const HERO_QUERY = { hide: [...STATUSES] };
 
 function Reason({ pick }: { pick: TrendingEntry }) {
   return <><strong>#{pick.rank} trending</strong> in {pick.kind === 'movie' ? 'Movies' : 'Series'}</>;
@@ -21,7 +22,7 @@ function Failure({ error, retry }: { error: string; retry: () => void }) {
 }
 
 export function TrendingHero({ library }: { library: Library }) {
-  const trending = use_trending({ hide: [...STATUSES] });
+  const trending = use_trending(HERO_QUERY);
   const picks = trending.resource.status === 'ready' ? trending.resource.data.items.slice(0, PICKS) : [];
   const [held, set_held] = useState(false);
   const [still] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);

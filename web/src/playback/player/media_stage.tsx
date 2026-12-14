@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
 import { FastForward, LockOpen, Pause, Play, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
+import { read } from '../../catalog/client';
 import { episode_code } from '../../catalog/episodes';
 import type { EpisodeEntry, Title } from '../../catalog/types';
 import type { Library } from '../../library/use_library';
@@ -197,13 +198,22 @@ export function MediaStage({ title, source, start, position, next, library, pane
     idle.leave_region('snap-button');
   }, [captioned, idle.leave_region]);
   const go_next = () => { if (next) window.location.hash = `#/watch/${next.id}`; };
+  const playing_ready = session !== null && !state.waiting;
+  const next_id = next?.id ?? null;
   const preload = use_next_preload({
-    next_id: next?.id ?? null,
+    next_id,
     time: state.time,
     duration,
-    ready: session !== null && !state.waiting,
+    ready: playing_ready,
     paused: state.paused,
   });
+
+  useEffect(() => {
+    if (!next_id || !playing_ready) return;
+    const controller = new AbortController();
+    void read(`/api/titles/${encodeURIComponent(next_id)}`, controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [next_id, playing_ready]);
 
   const native_engine = engine?.kind === 'mpv' || engine?.kind === 'android';
   const stage_title = title.series ? `${title.series.title} · ${episode_code(title)}` : title.title;

@@ -85,11 +85,6 @@ interface NativeSubtitleStyle {
   bottom_padding_fraction: number;
 }
 
-interface NativeStorageInfo {
-  free_bytes: number;
-  total_bytes: number;
-}
-
 let cached_is_tv: Promise<boolean> | null = null;
 
 function absolute_media_url(raw: string, base?: string): string {
@@ -315,20 +310,11 @@ function native_haptic(kind: HapticKind): Promise<void> {
   return invoke<void>('native_haptic', { kind }).catch(() => undefined);
 }
 
-function native_storage_info(): Promise<NativeStorageInfo | null> {
-  if (!IS_ANDROID_TAURI) return Promise.resolve(null);
-  return invoke<NativeStorageInfo>('native_storage_info').catch(() => null);
-}
-
 function take_pending_deep_link(): Promise<string | null> {
   if (!IS_ANDROID_TAURI) return Promise.resolve(null);
   return invoke<string | null>('native_take_pending_deep_link')
     .catch(() => invoke<string | null>('take_pending_deep_link'))
     .catch(() => null);
-}
-
-function native_take_pending_deep_link(): Promise<string | null> {
-  return take_pending_deep_link();
 }
 
 async function native_copy_sensitive_text(text: string): Promise<boolean> {
@@ -409,20 +395,9 @@ export {
   native_set_shake_to_report,
   native_set_system_bars_theme,
   native_set_volume,
-  native_storage_info,
-  native_take_pending_deep_link,
   set_background_activity,
   take_pending_deep_link,
-  type BackgroundActivityOptions,
-  type HapticKind,
-  type MappedNativeState,
-  type NativeAudioTrack,
-  type NativeLoadOptions,
   type NativePlayerState,
-  type NativeStorageInfo,
-  type NativeSubtitleOptions,
   type NativeSubtitleStyle,
-  type NativeSubtitleTrack,
-  type NetworkState,
   type ResizeMode,
 };

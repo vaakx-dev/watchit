@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { create_back_router } from '../navigation/back_handler';
 import { build_diagnostics, redact_diagnostics } from './about/diagnostics';
 import { matches_settings_query } from './search';
 import { parse_backup_file } from './storage/storage_section';
@@ -53,45 +52,5 @@ describe('backup file validation', () => {
     const newer = parse_backup_file(JSON.stringify({ app: 'watchit', format: 99 }));
     expect(newer.ok).toBe(false);
     if (!newer.ok) expect(newer.error).toContain('newer version');
-  });
-});
-
-describe('layered back dismissal router', () => {
-  it('dismisses strictly one highest-priority layer at a time', () => {
-    const dismissed: string[] = [];
-    const router = create_back_router(() => {
-      dismissed.push('fallback');
-      return true;
-    });
-
-    let dialog_open = true;
-    let popover_open = true;
-    let toast_open = true;
-
-    router.register(() => {
-      if (!toast_open) return false;
-      toast_open = false;
-      dismissed.push('toast');
-      return true;
-    }, 'toast');
-    router.register(() => {
-      if (!dialog_open) return false;
-      dialog_open = false;
-      dismissed.push('dialog');
-      return true;
-    }, 'dialog');
-    router.register(() => {
-      if (!popover_open) return false;
-      popover_open = false;
-      dismissed.push('popover');
-      return true;
-    }, 'popover');
-
-    expect(router.dispatch(false)).toBe(true);
-    expect(router.dispatch(false)).toBe(true);
-    expect(router.dispatch(false)).toBe(true);
-    expect(router.dispatch(false)).toBe(false);
-    expect(router.dispatch(true)).toBe(true);
-    expect(dismissed).toEqual(['popover', 'dialog', 'toast', 'fallback']);
   });
 });

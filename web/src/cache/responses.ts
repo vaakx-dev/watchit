@@ -1,3 +1,4 @@
+import { session_storage } from '../platform/storage';
 import { active_session } from '../profiles/session';
 
 const KEY = 'watchit:responses:2';
@@ -55,17 +56,12 @@ export function create_responses(storage?: Storage, profile: number | null = nul
         saved.unshift(json);
         length += json.length + 1;
       }
-      try { storage.setItem(key, `[${saved.join(',')}]`); } catch { /* Browser caching is optional. */ }
+      try { storage.setItem(key, `[${saved.join(',')}]`); } catch { undefined; }
     },
   };
 }
 
-function browser_storage() {
-  try { return typeof window === 'undefined' ? undefined : window.sessionStorage; }
-  catch { return undefined; }
-}
-
-export const responses = create_responses(browser_storage(), active_session?.profile ?? null);
+export const responses = create_responses(session_storage(), active_session?.profile ?? null);
 const FLUSH_DELAY = 2000;
 let timer: ReturnType<typeof setTimeout> | undefined;
 

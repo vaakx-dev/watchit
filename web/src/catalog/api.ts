@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { responses } from '../cache/responses';
-import { error_message, HttpError, read, request } from './client';
+import { clear_fresh, error_message, HttpError, peek_fresh, read, read_fresh, request } from './client';
 import type { ArtworkStatus, CatalogEntry, CatalogPage, CatalogQuery, EpisodeNavigation, EpisodePage, ImportStatus, RelatedTitles, TitleResult } from './types';
 
 const MAX_FAILURES = 3;
@@ -17,9 +17,9 @@ export function awaiting_items(resource: Resource<Pick<CatalogPage, 'items'> & P
     && resource.data.imports?.pending === true && !resource.data.imports.error);
 }
 
-function initial<T>(url: string | null, cache: boolean): Resource<T> {
+function initial<T extends object>(url: string | null, cache: boolean): Resource<T> {
   if (!url) return { status: 'idle' };
-  const data = cache ? responses.get<T>(url) : undefined;
+  const data = cache ? responses.get<T>(url) : peek_fresh<T>(url);
   return data === undefined ? { status: 'loading' } : { status: 'ready', data };
 }
 
@@ -31,7 +31,13 @@ export function use_resource<T extends object>(url: string | null, { cache = tru
     if (!url) return;
     const controller = new AbortController();
     set_result(previous => previous.url === url && previous.resource.status === 'ready' ? previous : { url, resource: initial<T>(url, cache), failures: 0 });
-    void (cache ? read<T>(url, controller.signal) : request<T>(url, { signal: controller.signal })).then(data => {
+    if (!cache && revision > 0) clear_fresh(url);
+    const load = cache
+      ? read<T>(url, controller.signal)
+      : revision === 0
+        ? read_fresh<T>(url, controller.signal)
+        : request<T>(url, { signal: controller.signal });
+    void load.then(data => {
       if (controller.signal.aborted) return;
       set_result(previous => {
         if (previous.url !== url || previous.resource.status !== 'ready' || previous.resource.data !== data) return { url, resource: { status: 'ready', data }, failures: 0 };

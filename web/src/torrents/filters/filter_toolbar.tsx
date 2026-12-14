@@ -2,6 +2,7 @@ import { ArrowDownUp, SlidersHorizontal } from 'lucide-react';
 import { active_filters } from './filter_state';
 import { SORT_LABELS, type SortKey } from './sort';
 import type { TorrentFilterState } from './use_torrent_filters';
+import './filters.css';
 
 type Props = { state: TorrentFilterState; open: boolean; on_toggle: () => void };
 

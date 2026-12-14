@@ -156,6 +156,12 @@ describe('use_idle and native snap-button coordination', () => {
       root = null;
     }
     vi.useRealTimers();
+    const globals = globalThis as Record<string, unknown>;
+    delete globals.window;
+    delete globals.document;
+    delete globals.devicePixelRatio;
+    delete globals.ResizeObserver;
+    delete globals.IS_REACT_ACT_ENVIRONMENT;
   });
 
   it('tracks independent hover regions so moving across bars never drops the HUD', async () => {

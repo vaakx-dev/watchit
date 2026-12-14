@@ -8,6 +8,7 @@ import { DiscoverFilters } from './discover_filters';
 import { genre_label } from './genres/genre_menu';
 import { Results } from './results/results';
 import { count_label, narrowed, summary } from './summary';
+import './discover.css';
 
 export function DiscoverPage({ query, library }: { query: DiscoverQuery; library: Library }) {
   const [genres, set_genres] = useState<{ kind: CatalogKind; options: readonly GenreOption[] }>({ kind: query.kind, options: [] });

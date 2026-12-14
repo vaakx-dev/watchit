@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Transfer } from '../../torrents/types';
 
-export const STALL_SECONDS = 30;
+export const STALL_SECONDS = 15;
 export const MIN_STREAM_BPS = 64 * 1024;
 
 export function is_stalled(transfer: Transfer | null): boolean {

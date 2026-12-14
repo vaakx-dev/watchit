@@ -1,16 +1,12 @@
+import { read_storage, remove_storage, write_storage } from '../platform/storage';
 import type { ProfileSession } from './types';
 
 const KEY = 'watchit:session';
 
 type StoredSession = { token: string; profile: number };
 
-function browser_storage() {
-  try { return typeof window === 'undefined' ? undefined : window.localStorage; }
-  catch { return undefined; }
-}
-
 function stored_value(): unknown {
-  try { return JSON.parse(browser_storage()?.getItem(KEY) ?? 'null'); }
+  try { return JSON.parse(read_storage(KEY) ?? 'null'); }
   catch { return null; }
 }
 
@@ -29,11 +25,11 @@ function reload_home() {
 export const active_session = stored_session();
 
 export function start_session({ token, profile }: ProfileSession) {
-  browser_storage()?.setItem(KEY, JSON.stringify({ token, profile: profile.id }));
+  write_storage(KEY, JSON.stringify({ token, profile: profile.id }));
   reload_home();
 }
 
 export function end_session() {
-  browser_storage()?.removeItem(KEY);
+  remove_storage(KEY);
   reload_home();
 }

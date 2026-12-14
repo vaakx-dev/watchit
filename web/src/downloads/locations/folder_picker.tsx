@@ -4,6 +4,7 @@ import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { bytes } from '../../torrents/format';
 import { FolderRows } from './folder_rows';
 import { use_folders } from './use_folders';
+import './locations.css';
 
 type Props = { title: string; confirm: string; start: string | null; on_pick: (path: string) => void; on_close: () => void };
 

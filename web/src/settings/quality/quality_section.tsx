@@ -3,6 +3,7 @@ import { Loading, SectionFrame } from '../controls/section_frame';
 import { use_saving } from '../controls/use_saving';
 import { QUALITY_URL, type QualityPreferences } from './api';
 import { QualityForm } from './quality_form';
+import './quality.css';
 
 export function QualitySection() {
   const { resource, retry } = use_resource<QualityPreferences>(QUALITY_URL, { cache: false });

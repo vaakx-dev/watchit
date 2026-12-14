@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { read_storage, write_storage } from '../../platform/storage';
 
 export interface BingePreferences {
   pre_download_next: boolean;
@@ -18,7 +19,7 @@ const listeners = new Set<() => void>();
 
 function load(): BingePreferences {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = read_storage(KEY);
     if (!raw) return DEFAULTS;
     const parsed = JSON.parse(raw) as Partial<BingePreferences>;
     return {
@@ -40,11 +41,7 @@ export function binge_preferences(): BingePreferences {
 
 export function set_binge_preferences(patch: Partial<BingePreferences>) {
   current = { ...current, ...patch };
-  try {
-    localStorage.setItem(KEY, JSON.stringify(current));
-  } catch {
-    undefined;
-  }
+  write_storage(KEY, JSON.stringify(current));
   for (const listener of listeners) listener();
 }
 

@@ -12,7 +12,7 @@ export function external_subtitle_vtt_url(url: string) {
   return `/api/playback/subtitles/external/fetch?url=${encodeURIComponent(url)}`;
 }
 
-export async function fetch_external_subtitles(title_id: string, signal?: AbortSignal): Promise<ExternalSubtitle[]> {
+async function fetch_external_subtitles(title_id: string, signal?: AbortSignal): Promise<ExternalSubtitle[]> {
   const response = await request<{ subtitles: ExternalSubtitle[] }>(`/api/playback/subtitles/external/${encodeURIComponent(title_id)}`, { signal })
     .catch(() => ({ subtitles: [] }));
   return Array.isArray(response.subtitles) ? response.subtitles : [];

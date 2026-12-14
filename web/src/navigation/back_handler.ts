@@ -88,10 +88,6 @@ function install_back_handler(): () => void {
 
 export {
   create_back_router,
-  handle_escape_dismiss,
-  handle_hardware_back,
   install_back_handler,
   register_back_handler,
-  type BackHandler,
-  type DismissalLayer,
 };

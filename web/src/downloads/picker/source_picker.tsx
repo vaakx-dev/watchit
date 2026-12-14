@@ -10,6 +10,7 @@ import type { TorrentResult, TorrentSearch, Transfer } from '../../torrents/type
 import { use_add_download } from '../../torrents/use_add_download';
 import { Choices } from '../../ui/choices';
 import { notify_wanted } from '../notify/notify_choice';
+import './picker.css';
 import { NotifySwitch } from '../notify/notify_switch';
 import { PickerRow } from './picker_row';
 import '../../torrents/source_display.css';

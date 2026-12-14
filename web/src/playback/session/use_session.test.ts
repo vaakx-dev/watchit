@@ -144,6 +144,7 @@ describe('use_session', () => {
     const globals = globalThis as Record<string, unknown>;
     delete globals.window;
     delete globals.document;
+    delete globals.IS_REACT_ACT_ENVIRONMENT;
   });
 
   it('opens once when source resolves from null and stays stable across re-renders', async () => {

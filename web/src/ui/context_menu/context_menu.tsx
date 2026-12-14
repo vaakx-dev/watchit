@@ -151,8 +151,6 @@ function ContextMenuHost() {
 
 export {
   clamp_menu_position,
-  close_context_menu,
   ContextMenuHost,
   open_context_menu,
-  type OpenContextMenu,
 };

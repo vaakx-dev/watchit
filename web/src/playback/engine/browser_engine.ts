@@ -14,10 +14,18 @@ function subtitle_track(file: SubtitleFile): EngineTrack {
 
 const MAX_BROWSER_VOLUME = 200;
 
+let hls_loader: Promise<typeof import('hls.js')> | null = null;
+
+function load_hls() {
+  hls_loader ??= import('hls.js');
+  return hls_loader;
+}
+
 export function create_browser_engine(video: HTMLVideoElement): Engine {
   const store = create_state_store();
   const baselines = new WeakMap<object, CueBaseline>();
   let hls: Hls | null = null;
+  let load_abort: AbortController | null = null;
   let audio_ctx: AudioContext | null = null;
   let gain_node: GainNode | null = null;
   let loading = 0;
@@ -25,6 +33,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   let current_offset = 0;
   let current_volume = saved_volume();
   video.volume = Math.min(current_volume, 100) / 100;
+  if (!video.canPlayType('application/vnd.apple.mpegurl')) void load_hls();
 
   function apply_gain(volume: number) {
     if (volume <= 100) {
@@ -94,6 +103,8 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   }
 
   function release() {
+    load_abort?.abort();
+    load_abort = null;
     hls?.destroy();
     hls = null;
     video.removeAttribute('src');
@@ -105,7 +116,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
       video.src = media.url;
       return;
     }
-    const { default: Player } = await import('hls.js');
+    const { default: Player } = await load_hls();
     if (attempt !== loading) return;
     hls = new Player({ startPosition: media.start });
     hls.on(Player.Events.ERROR, (_, data) => { if (data.fatal) store.update({ error: data.details, waiting: false }); });
@@ -119,6 +130,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     load(media) {
       const attempt = ++loading;
       release();
+      load_abort = new AbortController();
       store.reset('volume', 'muted', 'speed', 'subtitle_offset');
       store.update({ volume: current_volume, muted: video.muted, speed: current_speed, subtitle_offset: current_offset });
       if (current_volume > 100) apply_gain(current_volume);
@@ -127,7 +139,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
         video.playbackRate = current_speed;
         if (media.start > 0 && media.protocol === 'file') video.currentTime = media.start;
         attach_subtitles(media.subtitles, media.subtitle);
-      }, { once: true });
+      }, { once: true, signal: load_abort.signal });
       void attach(media, attempt).then(() => {
         if (attempt === loading) void video.play().catch(() => sync());
       });

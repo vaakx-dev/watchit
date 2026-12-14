@@ -5,6 +5,7 @@ import type { IntentAction } from '../../generated/party/IntentAction';
 import type { PartyToken } from '../../generated/party/PartyToken';
 import type { RoomState } from '../../generated/party/RoomState';
 import type { ServerMessage } from '../../generated/party/ServerMessage';
+import { read_storage, write_storage } from '../../platform/storage';
 import { compute_clock_sample, merge_clock_offset, party_ws_url, type ClockEstimate } from './sync';
 
 const PING_INTERVAL_MS = 5000;
@@ -46,19 +47,11 @@ export interface PartyController {
 }
 
 function load_saved_name(): string {
-  try {
-    return window.localStorage.getItem(NAME_STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
+  return read_storage(NAME_STORAGE_KEY) ?? '';
 }
 
 function persist_name(name: string) {
-  try {
-    window.localStorage.setItem(NAME_STORAGE_KEY, name);
-  } catch {
-    undefined;
-  }
+  write_storage(NAME_STORAGE_KEY, name);
 }
 
 export function use_party(current_title_id: string): PartyController {

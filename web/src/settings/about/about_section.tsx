@@ -3,6 +3,7 @@ import { Bug, Copy, ExternalLink, X } from 'lucide-react';
 import { use_resource } from '../../catalog/api';
 import type { About } from '../../generated/about/About';
 import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
+import { read_storage, write_storage } from '../../platform/storage';
 import { Eye } from '../../ui/eye';
 import { show_toast } from '../../ui/toast/toast_store';
 import { SectionFrame } from '../controls/section_frame';
@@ -20,11 +21,7 @@ const REPOSITORY = 'https://github.com/vaakx-dev/watchit';
 const SHAKE_KEY = 'watchit:shake_to_report';
 
 function read_shake_pref(): boolean {
-  try {
-    return window.localStorage.getItem(SHAKE_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return read_storage(SHAKE_KEY) === '1';
 }
 
 function ReportProblemModal({ version, git_sha, on_close }: { version: string; git_sha?: string | null; on_close: () => void }) {
@@ -101,11 +98,7 @@ function AboutSection() {
 
   function toggle_shake(enabled: boolean) {
     set_shake_enabled(enabled);
-    try {
-      window.localStorage.setItem(SHAKE_KEY, enabled ? '1' : '0');
-    } catch {
-      undefined;
-    }
+    write_storage(SHAKE_KEY, enabled ? '1' : '0');
     void set_shake_to_report(enabled);
   }
 

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Layers, ListVideo } from 'lucide-react';
-import { read } from '../catalog/client';
 import type { TitleResult } from '../catalog/types';
 import { use_season_navigation } from '../catalog/use_season_navigation';
 import type { Library } from '../library/use_library';
 import { framed } from '../title_bar/frame';
+import { client_profile } from './engine/client_profile';
 import { EpisodesPanel } from './panels/episodes_panel';
 import type { Panel } from './panels/panel';
 import { PanelDrawer } from './panels/panel_drawer';
@@ -47,18 +47,14 @@ export function WatchPage({ result, library, profile_name, initial_pc_id, load_e
   const { selected } = sources;
   const info_hash = selected?.kind === 'local' ? selected.file.info_hash : selected?.kind === 'torrent' ? selected.result.info_hash : null;
   const playable = sources.selected !== undefined || sources.searching;
-  const next_id = seasons.navigation?.next?.id ?? null;
+
+  useEffect(() => {
+    void client_profile();
+  }, []);
 
   useEffect(() => {
     if (playable) void library.remember(title.id);
   }, [library.remember, title.id, playable]);
-
-  useEffect(() => {
-    if (!next_id) return;
-    const controller = new AbortController();
-    void read(`/api/titles/${encodeURIComponent(next_id)}`, controller.signal).catch(() => undefined);
-    return () => controller.abort();
-  }, [next_id]);
 
   function fallback_actions() {
     return <div className="player-pill top-utility-pill">

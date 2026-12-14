@@ -4,12 +4,12 @@ import { use_binge_preferences } from '../../playback/binge/preferences';
 import { read_prebuffer, start_prebuffer, type PrebufferStatus } from '../../playback/binge/preload_api';
 import { transfers_for, use_transfers } from '../../torrents/transfer_store';
 
-export const PREWARM_DELAY_MS = 2000;
+const PREWARM_DELAY_MS = 2000;
 const PREWARM_POLL_MS = 2500;
 
 const requested_targets = new Set<string>();
 
-export interface PrewarmCheck {
+interface PrewarmCheck {
   enabled: boolean;
   target_id: string | null;
   already_downloaded: boolean;
@@ -26,10 +26,6 @@ export function top_prewarm_target(items: readonly LibraryItem[]): string | null
 
 export function should_prewarm(input: PrewarmCheck): boolean {
   return input.enabled && input.target_id !== null && !input.already_downloaded && !input.already_requested;
-}
-
-export function reset_prewarm_history() {
-  requested_targets.clear();
 }
 
 export function use_home_prewarm(items: readonly LibraryItem[]): string | null {

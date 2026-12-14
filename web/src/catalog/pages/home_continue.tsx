@@ -2,6 +2,7 @@ import { Zap } from 'lucide-react';
 import type { LibraryItem } from '../../library/types';
 import type { Library } from '../../library/use_library';
 import { mine_route } from '../../navigation/route';
+import { preload_watch, watch_target_id } from '../../playback/watch_preload';
 import { continue_context_config } from '../../ui/context_menu/title_actions';
 import { use_context_menu } from '../../ui/context_menu/use_context_menu';
 import { Artwork } from '../components/artwork';
@@ -23,9 +24,13 @@ function ContinueCard({ item, ready, library, on_removed }: { item: LibraryItem;
   const play = play_target(item);
   const resume = item_resume(item);
   const menu = use_context_menu(() => continue_context_config({ item, play_href: play, library, on_removed }));
+  const warm = () => {
+    const target = watch_target_id(play);
+    if (target) preload_watch(target, { prefetch_title: true });
+  };
 
   return <article className="continue-card" {...menu}>
-    <a className="continue-image" href={play ?? `#/title/${title.id}`} aria-label={`${play ? 'Play ' : ''}${title.title}, ${line}`}>
+    <a className="continue-image" href={play ?? `#/title/${title.id}`} aria-label={`${play ? 'Play ' : ''}${title.title}, ${line}`} onPointerEnter={warm} onFocus={warm}>
       <Artwork src={progress?.next?.artwork || title.artwork} label={title.title} />
       {ready && <span className="continue-ready"><Zap aria-hidden="true" />Instant play</span>}
       {resume && <ProgressBar resume={resume} />}

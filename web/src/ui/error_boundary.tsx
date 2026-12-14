@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Copy, RotateCcw, Trash2 } from 'lucide-react';
+import { local_storage, session_storage } from '../platform/storage';
 import { build_diagnostics, copy_diagnostics_text } from '../settings/about/diagnostics';
 
 interface Props {
@@ -37,8 +38,8 @@ class ErrorBoundary extends Component<Props, State> {
 
   private reset_cache() {
     try {
-      window.localStorage.clear();
-      window.sessionStorage.clear();
+      local_storage()?.clear();
+      session_storage()?.clear();
     } catch {
       undefined;
     }

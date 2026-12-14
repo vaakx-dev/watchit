@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { read_storage, remove_storage, write_storage } from '../platform/storage';
 
 interface AccentPreset {
   id: string;
@@ -66,13 +67,8 @@ function contrast_ink(hex: string): typeof DARK_INK | typeof LIGHT_INK {
 }
 
 function load_stored_accent(): string {
-  try {
-    const raw = localStorage.getItem(ACCENT_STORAGE_KEY);
-    if (!raw) return DEFAULT_ACCENT;
-    return normalize_hex(raw) ?? DEFAULT_ACCENT;
-  } catch {
-    return DEFAULT_ACCENT;
-  }
+  const raw = read_storage(ACCENT_STORAGE_KEY);
+  return raw ? (normalize_hex(raw) ?? DEFAULT_ACCENT) : DEFAULT_ACCENT;
 }
 
 function apply_accent(hex: string): string {
@@ -98,12 +94,8 @@ function accent_color(): string {
 function set_accent_color(raw: string): string {
   const normalized = normalize_hex(raw) ?? DEFAULT_ACCENT;
   current = apply_accent(normalized);
-  try {
-    if (current === DEFAULT_ACCENT) localStorage.removeItem(ACCENT_STORAGE_KEY);
-    else localStorage.setItem(ACCENT_STORAGE_KEY, current);
-  } catch {
-    undefined;
-  }
+  if (current === DEFAULT_ACCENT) remove_storage(ACCENT_STORAGE_KEY);
+  else write_storage(ACCENT_STORAGE_KEY, current);
   notify();
   return current;
 }
@@ -130,16 +122,13 @@ export {
   ACCENT_PRESETS,
   ACCENT_STORAGE_KEY,
   accent_color,
-  apply_accent,
   contrast_ink,
   DARK_INK,
   DEFAULT_ACCENT,
   init_accent_theme,
   LIGHT_INK,
   normalize_hex,
-  relative_luminance,
   reset_accent_color,
   set_accent_color,
   use_accent_color,
-  type AccentPreset,
 };

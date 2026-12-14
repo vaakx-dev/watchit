@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from 'react';
+import { read_storage, write_storage } from '../../platform/storage';
 
 const KEY = 'watchit:remaining-time';
 const listeners = new Set<() => void>();
 
 function read() {
-  return localStorage.getItem(KEY) === 'true';
+  return read_storage(KEY) === 'true';
 }
 
 export function set_remaining_time(remaining: boolean) {
-  localStorage.setItem(KEY, String(remaining));
+  write_storage(KEY, String(remaining));
   for (const listener of listeners) listener();
 }
 

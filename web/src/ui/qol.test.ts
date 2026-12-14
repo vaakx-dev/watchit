@@ -131,6 +131,44 @@ describe('android back handler router', () => {
     expect(router.dispatch()).toBe(true);
     expect(fell_back).toBe(true);
   });
+
+  it('dismisses strictly one highest-priority layer at a time', () => {
+    const dismissed: string[] = [];
+    const router = create_back_router(() => {
+      dismissed.push('fallback');
+      return true;
+    });
+
+    let dialog_open = true;
+    let popover_open = true;
+    let toast_open = true;
+
+    router.register(() => {
+      if (!toast_open) return false;
+      toast_open = false;
+      dismissed.push('toast');
+      return true;
+    }, 'toast');
+    router.register(() => {
+      if (!dialog_open) return false;
+      dialog_open = false;
+      dismissed.push('dialog');
+      return true;
+    }, 'dialog');
+    router.register(() => {
+      if (!popover_open) return false;
+      popover_open = false;
+      dismissed.push('popover');
+      return true;
+    }, 'popover');
+
+    expect(router.dispatch(false)).toBe(true);
+    expect(router.dispatch(false)).toBe(true);
+    expect(router.dispatch(false)).toBe(true);
+    expect(router.dispatch(false)).toBe(false);
+    expect(router.dispatch(true)).toBe(true);
+    expect(dismissed).toEqual(['popover', 'dialog', 'toast', 'fallback']);
+  });
 });
 
 describe('offline downloaded filter & downloads search/sort', () => {

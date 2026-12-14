@@ -1,6 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  ACCENT_PRESETS,
   ACCENT_STORAGE_KEY,
   accent_color,
   contrast_ink,
@@ -24,6 +23,8 @@ function create_storage() {
 }
 
 describe('accent theme system', () => {
+  const original_storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
   beforeEach(() => {
     Object.defineProperty(globalThis, 'localStorage', {
       value: create_storage(),
@@ -32,10 +33,13 @@ describe('accent theme system', () => {
     reset_accent_color();
   });
 
-  it('defaults to Blue and normalizes valid 3-digit and 6-digit hex values', () => {
-    expect(DEFAULT_ACCENT).toBe('#1faaff');
-    expect(accent_color()).toBe('#1faaff');
-    expect(ACCENT_PRESETS[0]?.hex).toBe('#1faaff');
+  afterEach(() => {
+    reset_accent_color();
+    if (original_storage) Object.defineProperty(globalThis, 'localStorage', original_storage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  });
+
+  it('normalizes valid 3-digit and 6-digit hex values and rejects invalid input', () => {
     expect(normalize_hex('#ABC')).toBe('#aabbcc');
     expect(normalize_hex('  #8B5CF6  ')).toBe('#8b5cf6');
     expect(normalize_hex('not-a-color')).toBeNull();

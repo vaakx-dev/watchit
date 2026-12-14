@@ -9,6 +9,7 @@
 .rating-fill { display: block; position: absolute; inset: 0 auto 0 0; overflow: hidden; color: var(--star); }
 .rating-fill .lucide { display: block; }
 .rating-value { min-width: 2ch; font-size: var(--type-card); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t1); }
+.stars { --star-size: 11px; display: inline-flex; gap: 1px; vertical-align: middle; }
 
 .status-controls { display: inline-flex; align-items: center; }
 .status-eye { display: inline-flex; color: var(--status, var(--t2)); }

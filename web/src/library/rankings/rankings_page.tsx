@@ -7,6 +7,7 @@ import { DuelScreen } from './duels/duel_screen';
 import { layout_of, RankingToolbar } from './ranking_toolbar';
 import { StarsRanking } from './stars_ranking';
 import { use_ranking_system, type RankingSystem } from './system/use_ranking_system';
+import './rankings.css';
 
 function Ranking({ query, library }: { query: RankingsQuery; library: Library }) {
   const ranking = use_ranking_system();

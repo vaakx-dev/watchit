@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import '../settings/quality/quality.css';
 
 export type Choice<T extends string> = { value: T; label: string; icon?: ReactNode; count?: number; status?: string };
 

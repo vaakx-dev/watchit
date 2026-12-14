@@ -41,11 +41,6 @@ function classify_surface_zone(client_x: number, rect: { left: number; width: nu
   return 'center';
 }
 
-function compute_drag_level(start_level: number, delta_y: number, height: number): number {
-  const span = Math.max(120, height * 0.65);
-  return Math.min(Math.max(start_level - delta_y / span, 0), 1);
-}
-
 function compute_scrub_delta(delta_x: number, width: number): number {
   const span = Math.max(240, width);
   return Math.round((delta_x / span) * HORIZONTAL_SCRUB_SPAN_SECONDS);
@@ -279,11 +274,6 @@ function use_surface_clicks(actions: SurfaceActions) {
 
 export {
   classify_surface_zone,
-  compute_drag_level,
   compute_scrub_delta,
-  pinch_resize_mode,
   use_surface_clicks,
-  type SurfaceActions,
-  type SurfaceZone,
-  type VerticalGestureSide,
 };

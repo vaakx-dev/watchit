@@ -9,6 +9,7 @@ import { EmptyState } from '../../../ui/empty_state';
 import { RatingControl } from '../../components/rating';
 import type { Library } from '../../use_library';
 import { use_unrated } from '../use_unrated';
+import '../rankings.css';
 
 function caption(value: number | null) {
   return value === null ? 'Tap or drag, half stars allowed' : `${value} · tap or drag, half stars allowed`;

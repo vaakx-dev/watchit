@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { request, send } from '../../catalog/client';
 import type { ShowPreferences } from '../../generated/profiles/ShowPreferences';
 import type { ShowPreferencesPatch } from '../../generated/profiles/ShowPreferencesPatch';
+import { read_storage, write_storage } from '../../platform/storage';
 import { clamp_subtitle_offset, PLAYBACK_SPEEDS, SUBTITLE_OFFSET_STEP } from '../engine/subtitle_offset';
 import type { Engine } from '../engine/types';
 
@@ -26,7 +27,7 @@ function valid_speed(value: number | undefined): number {
 
 function read_local_prefs(scope: string): ShowPlaybackPrefs {
   try {
-    const raw = localStorage.getItem(storage_key(scope));
+    const raw = read_storage(storage_key(scope));
     if (!raw) return DEFAULTS;
     const parsed = JSON.parse(raw) as Partial<ShowPlaybackPrefs>;
     return {
@@ -41,11 +42,7 @@ function read_local_prefs(scope: string): ShowPlaybackPrefs {
 }
 
 function write_local_prefs(scope: string, prefs: ShowPlaybackPrefs) {
-  try {
-    localStorage.setItem(storage_key(scope), JSON.stringify(prefs));
-  } catch {
-    undefined;
-  }
+  write_storage(storage_key(scope), JSON.stringify(prefs));
 }
 
 function from_server(data: ShowPreferences): ShowPlaybackPrefs {

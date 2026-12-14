@@ -130,4 +130,4 @@ function use_pc_media(title_id?: string) {
   };
 }
 
-export { refresh_pc_media, use_pc_media, watch_pc_href };
+export { use_pc_media, watch_pc_href };

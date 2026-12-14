@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { IS_ANDROID_TAURI } from './platform';
+import { read_storage, write_storage } from './storage';
 
 const CHANNEL_STORAGE_KEY = 'watchit.android.update_channel';
 const DEFAULT_NOTES_LIMIT = 240;
@@ -28,22 +29,11 @@ export type AndroidUpdateStep =
   | { kind: 'failed'; error: string; info: AndroidUpdateInfo | null };
 
 export function read_android_update_channel(storage?: Pick<Storage, 'getItem'>): AndroidUpdateChannel {
-  try {
-    const store = storage ?? window.localStorage;
-    const raw = store.getItem(CHANNEL_STORAGE_KEY);
-    return raw === 'nightly' ? 'nightly' : 'stable';
-  } catch {
-    return 'stable';
-  }
+  return read_storage(CHANNEL_STORAGE_KEY, storage) === 'nightly' ? 'nightly' : 'stable';
 }
 
 export function write_android_update_channel(channel: AndroidUpdateChannel, storage?: Pick<Storage, 'setItem'>): void {
-  try {
-    const store = storage ?? window.localStorage;
-    store.setItem(CHANNEL_STORAGE_KEY, channel);
-  } catch {
-    undefined;
-  }
+  write_storage(CHANNEL_STORAGE_KEY, channel, storage);
 }
 
 export function step_from_update_info(info: AndroidUpdateInfo): AndroidUpdateStep {
@@ -69,9 +59,4 @@ export function trim_release_notes(notes: string, max_length = DEFAULT_NOTES_LIM
 export function check_android_update(channel: AndroidUpdateChannel): Promise<AndroidUpdateInfo> {
   if (!IS_ANDROID_TAURI) return Promise.reject(new Error('Android updates are only available in the Android app.'));
   return invoke<AndroidUpdateInfo>('check_android_update', { channel });
-}
-
-export function install_android_update(url: string): Promise<void> {
-  if (!IS_ANDROID_TAURI) return Promise.reject(new Error('Android updates are only available in the Android app.'));
-  return invoke<void>('install_android_update', { url });
 }

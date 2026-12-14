@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { remember, responses } from '../cache/responses';
-import { read } from './client';
+import { clear_fresh, prefetch_fresh, read, read_fresh } from './client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -56,9 +56,18 @@ describe('shared catalog reads', () => {
   it('starts a fresh request for a reader that arrives after an abandoned one', async () => {
     const data = { items: [{ id: 'tt0944947:1:1' }] };
     vi.stubGlobal('fetch', vi.fn((_url: string, options: RequestInit) => new Promise<Response>((resolve, reject) => {
-      if (options.signal?.aborted) reject(new DOMException('Aborted', 'AbortError'));
-      options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
-      setTimeout(() => resolve(new Response(JSON.stringify(data))), 0);
+      if (options.signal?.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      let settled = false;
+      options.signal?.addEventListener('abort', () => {
+        settled = true;
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+      queueMicrotask(() => {
+        if (!settled) resolve(new Response(JSON.stringify(data)));
+      });
     })));
     const url = '/api/titles/tt0944947/episodes?test=remount';
     const first = new AbortController();
@@ -66,6 +75,25 @@ describe('shared catalog reads', () => {
     first.abort();
     await expect(abandoned).rejects.toThrow('Aborted');
     await expect(read(url, new AbortController().signal)).resolves.toEqual(data);
+  });
+
+  it('hands off a prefetched fresh read without issuing a duplicate request', async () => {
+    const url = '/api/torrents/search?test=handoff';
+    clear_fresh(url);
+    const data = { results: [{ info_hash: 'abc' }] };
+    let resolve_fetch!: (response: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>(resolve => { resolve_fetch = resolve; }));
+    vi.stubGlobal('fetch', fetcher);
+
+    prefetch_fresh(url);
+    const joined = read_fresh(url);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    resolve_fetch(new Response(JSON.stringify(data)));
+    await expect(joined).resolves.toEqual(data);
+
+    await expect(read_fresh(url)).resolves.toEqual(data);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    clear_fresh(url);
   });
 
   it('keeps serving a remaining reader when another reader leaves', async () => {

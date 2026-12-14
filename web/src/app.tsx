@@ -23,11 +23,10 @@ import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
 import { TabBar } from './shell/tab_bar';
+import { load_watch_page, preload_watch } from './playback/watch_preload';
 import { AppBanners } from './ui/banners/app_banners';
-import { CommandPalette } from './ui/command_palette/command_palette';
 import { ContextMenuHost } from './ui/context_menu/context_menu';
 import { EmptyState } from './ui/empty_state';
-import { ShortcutsModal } from './ui/shortcuts/shortcuts_modal';
 import { ToastHost } from './ui/toast/toast_host';
 import { show_toast } from './ui/toast/toast_store';
 
@@ -38,8 +37,10 @@ const DownloadsPage = lazy(() => import('./downloads/downloads_page').then(modul
 const MyShows = lazy(() => import('./library/my_shows/my_shows').then(module => ({ default: module.MyShows })));
 const QuickRatePage = lazy(() => import('./library/rankings/rate/quick_rate_page').then(module => ({ default: module.QuickRatePage })));
 const RankingsPage = lazy(() => import('./library/rankings/rankings_page').then(module => ({ default: module.RankingsPage })));
-const WatchPage = lazy(() => import('./playback/watch_page').then(module => ({ default: module.WatchPage })));
+const WatchPage = lazy(() => load_watch_page().then(module => ({ default: module.WatchPage })));
 const SettingsPage = lazy(() => import('./settings/settings_page').then(module => ({ default: module.SettingsPage })));
+const CommandPalette = lazy(() => import('./ui/command_palette/command_palette').then(module => ({ default: module.CommandPalette })));
+const ShortcutsModal = lazy(() => import('./ui/shortcuts/shortcuts_modal').then(module => ({ default: module.ShortcutsModal })));
 
 type Props = { profile: Profile; profiles: Profile[]; on_profiles_changed: () => void };
 
@@ -85,6 +86,11 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const active_watch = watch_ready ?? (route.view === 'watch' && (resource.status === 'loading' || failed) ? last_watch : null);
   const watching = active_watch !== null;
   const resolving_series = route.view === 'watch' && result !== undefined && result.title.kind === 'series';
+
+  useEffect(() => {
+    if (route.view !== 'watch') return;
+    preload_watch(route.id.includes(':') ? route.id : null);
+  }, [route]);
 
   useEffect(() => {
     if (!resolving_series || !result) return;
@@ -219,8 +225,10 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     {!watching && <TabBar route={route} />}
     <ReadyNotifications />
     <ContextMenuHost />
-    <CommandPalette open={palette_open} on_close={() => set_palette_open(false)} on_open_shortcuts={() => set_shortcuts_open(true)} />
-    <ShortcutsModal open={shortcuts_open} on_close={() => set_shortcuts_open(false)} />
+    {(palette_open || shortcuts_open) && <Suspense fallback={null}>
+      {palette_open && <CommandPalette open={palette_open} on_close={() => set_palette_open(false)} on_open_shortcuts={() => set_shortcuts_open(true)} />}
+      {shortcuts_open && <ShortcutsModal open={shortcuts_open} on_close={() => set_shortcuts_open(false)} />}
+    </Suspense>}
     <ToastHost />
   </>;
 }

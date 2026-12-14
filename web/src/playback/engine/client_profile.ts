@@ -51,22 +51,6 @@ async function decodes(video: VideoConfiguration) {
   catch { return false; }
 }
 
-async function video_codecs() {
-  const checks = Object.entries(VIDEO).map(async ([name, type]) => supported(type)
-    && await decodes({ contentType: type, width: 1920, height: 1080, bitrate: 10_000_000, framerate: 24 }) ? name : null);
-  return (await Promise.all(checks)).filter(name => name !== null);
-}
-
-async function max_height(codecs: string[]) {
-  const uhd = await Promise.all(codecs.map(name => decodes({ contentType: VIDEO[name]!, width: 3840, height: 2160, bitrate: 40_000_000, framerate: 24 })));
-  return uhd.some(Boolean) ? 2160 : 1080;
-}
-
-async function hdr(codecs: string[]) {
-  if (!codecs.includes('hevc') || !window.matchMedia('(dynamic-range: high)').matches) return false;
-  return decodes(HDR_VIDEO);
-}
-
 function containers() {
   const probe = document.createElement('video');
   const list = ['mp4'];
@@ -76,14 +60,21 @@ function containers() {
 }
 
 async function browser_profile(): Promise<ClientProfile> {
-  const codecs = await video_codecs();
-  const [height, high_range] = await Promise.all([max_height(codecs), hdr(codecs)]);
+  const entries = Object.entries(VIDEO).filter(([, type]) => supported(type));
+  const can_hdr = entries.some(([name]) => name === 'hevc') && window.matchMedia('(dynamic-range: high)').matches;
+  const [hd_flags, uhd_flags, high_range] = await Promise.all([
+    Promise.all(entries.map(([, type]) => decodes({ contentType: type, width: 1920, height: 1080, bitrate: 10_000_000, framerate: 24 }))),
+    Promise.all(entries.map(([, type]) => decodes({ contentType: type, width: 3840, height: 2160, bitrate: 40_000_000, framerate: 24 }))),
+    can_hdr ? decodes(HDR_VIDEO) : Promise.resolve(false),
+  ]);
+  const codecs = entries.filter((_, index) => hd_flags[index]).map(([name]) => name);
+  const height = entries.some((_, index) => hd_flags[index] && uhd_flags[index]) ? 2160 : 1080;
   return {
     player: 'browser',
     containers: containers(),
     video_codecs: codecs,
     audio_codecs: Object.entries(AUDIO).filter(([, type]) => supported(type)).map(([name]) => name),
-    hdr: high_range,
+    hdr: codecs.includes('hevc') && high_range,
     max_height: height,
   };
 }
