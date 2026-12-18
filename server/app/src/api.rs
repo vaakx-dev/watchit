@@ -60,7 +60,7 @@ async fn not_found() -> AppError {
     AppError::not_found("API route not found.")
 }
 
-pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppResult<Router> {
+pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppResult<(Router, Torrents)> {
     let profiles = Profiles::open(context)?;
     let auth = Auth {
         profiles: profiles.clone(),
@@ -69,25 +69,27 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
     let artwork = Artwork::open(context)?;
     let catalog = Catalog::open(context, artwork.clone())?;
     let library = Library::open(context, catalog.clone())?;
-    catalog.set_personal(Arc::new(library.clone()))?;
     let torrents = Torrents::open(context, Arc::new(CatalogTitles::new(catalog.clone(), context.db.clone())))?;
     let sources = Arc::new(TorrentSources::new(torrents.clone(), listen));
-    let sync = SyncService::open(context, listen)?;
+    let sync = SyncService::open(context, listen)?.with_profile_mutation_hook(Arc::new({
+        let profiles = profiles.clone();
+        move || Box::new(profiles.begin_all_mutation())
+    }));
     let pause_state = PauseAllState {
         torrents: torrents.clone(),
         sync: sync.clone(),
     };
     let signed_in = Router::new()
-        .merge(watchit_torrents::router(torrents))
+        .merge(crate::maintenance::router(torrents.clone()))
+        .merge(watchit_torrents::router(torrents.clone()))
         .merge(watchit_playback::router(Playback::open(context, sources, ffmpeg_dir)?))
         .merge(watchit_artwork::status_router(artwork.clone()))
-        .merge(watchit_catalog::router(catalog))
+        .merge(watchit_catalog::router(catalog.with_personal(Arc::new(library.clone()))))
         .merge(watchit_library::router(library))
         .merge(watchit_party::router(Party::open(context)))
         .merge(watchit_remote::router(Remote::new(listen)))
         .merge(watchit_sync::router(sync.clone()))
         .merge(crate::about::router())
-        .merge(crate::maintenance::router(context.clone()))
         .layer(middleware::from_fn(require_viewer));
     let router = Router::new()
         .merge(watchit_profiles::router(profiles))
@@ -103,5 +105,5 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
         ))
         .layer(middleware::from_fn_with_state(auth, authenticate))
         .layer(middleware::from_fn(reject_cross_origin_writes));
-    Ok(router)
+    Ok((router, torrents))
 }

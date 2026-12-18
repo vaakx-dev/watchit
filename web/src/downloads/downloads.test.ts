@@ -4,7 +4,7 @@ import { library_items, show_group } from './downloaded/library_groups';
 import { meta_lines, narrow_parts, wide_parts } from './downloading/status_parts';
 import { moved } from './queue/queue_order';
 import { readiness_text } from './readiness/readiness_text';
-import { sections } from './states';
+import { sections, waiting_places } from './states';
 
 function transfer(overrides: Partial<Transfer> = {}): Transfer {
   return {
@@ -131,6 +131,24 @@ describe('moved', () => {
 });
 
 describe('readiness_text and status_parts', () => {
+  it('reserves positions for slot waits and keeps the server reason in both layouts', () => {
+    const blocked = transfer({ id: 'blocked', state: 'queued', error: 'Disk full' });
+    const first = transfer({ id: 'first', state: 'queued', queue_position: 1 });
+    const second = transfer({ id: 'second', state: 'queued', queue_position: 2 });
+    const queue = sections([second, blocked, first]).downloading;
+    expect([...waiting_places(queue)]).toEqual([['first', 1], ['second', 2]]);
+    for (const parts of [narrow_parts(blocked, 1), wide_parts(blocked, 1, null)]) {
+      expect(parts[0]).toMatchObject({ text: blocked.error });
+    }
+  });
+
+  it('distinguishes checked files from downloaded bytes', () => {
+    const checking = transfer({ state: 'verifying', verification_progress: 0.75, progress: 0 });
+    expect(narrow_parts(checking, null)).toContain('75%');
+    expect(meta_lines(checking)).toEqual(['75%']);
+    expect(sections([checking]).downloading).toEqual([checking]);
+  });
+
   it('formats readiness states across wait durations', () => {
     expect(readiness_text({ state: 'ready', ready_in_seconds: 0, bitrate_bps: 1000 })).toBe('Plays smoothly now');
     expect(readiness_text({ state: 'unknown', ready_in_seconds: null, bitrate_bps: null })).toBeNull();

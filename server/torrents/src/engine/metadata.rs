@@ -1,13 +1,14 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
 use bytes::Bytes;
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session};
+use serde::{Deserialize, Serialize};
 
-use super::Handle;
 use super::magnet::magnet;
+use super::{FALLBACK_TRACKERS, Handle};
 
 #[derive(Clone, Debug)]
 pub struct MetadataFile {
@@ -16,7 +17,45 @@ pub struct MetadataFile {
     pub size_bytes: u64,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub enum Trackers {
+    Magnet(Vec<String>),
+    Public(Vec<String>),
+    Private,
+    #[serde(untagged)]
+    Legacy(Vec<String>),
+}
+
+impl Trackers {
+    pub fn update(&mut self, incoming: Self) {
+        match (&mut *self, incoming) {
+            (Self::Private, _) => {}
+            (_, Self::Private) => *self = Self::Private,
+            (_, Self::Public(trackers)) => *self = Self::Public(trackers),
+            (Self::Magnet(current), Self::Magnet(trackers)) if !trackers.is_empty() => *current = trackers,
+            _ => {}
+        }
+    }
+
+    pub fn remember_public_sources(&mut self, handle: &Handle) {
+        let Self::Public(sources) = self else { return };
+        for tracker in &handle.shared().trackers {
+            if !FALLBACK_TRACKERS.contains(&tracker.as_str()) && !sources.iter().any(|source| source == tracker.as_str()) {
+                sources.push(tracker.to_string());
+            }
+        }
+    }
+}
+
+fn public_sources(session: &Session, mut sources: Vec<String>) -> Vec<String> {
+    if session.listen_addr().is_some() {
+        sources.extend(FALLBACK_TRACKERS.iter().map(|url| url.to_string()));
+    }
+    sources
+}
+
 pub struct Metadata {
+    private: bool,
     pub name: String,
     pub files: Vec<MetadataFile>,
     torrent_bytes: Bytes,
@@ -27,7 +66,7 @@ pub struct AddRequest {
     pub output_folder: PathBuf,
     pub only_files: Vec<usize>,
     pub paused: bool,
-    pub trackers: Vec<String>,
+    pub trackers: Trackers,
 }
 
 async fn list_torrent(session: &Arc<Session>, source: AddTorrent<'_>, fallback_name: Option<&str>) -> anyhow::Result<(String, Metadata)> {
@@ -59,6 +98,7 @@ async fn list_torrent(session: &Arc<Session>, source: AddTorrent<'_>, fallback_n
     Ok((
         info_hash,
         Metadata {
+            private: listed.info.info().private,
             name,
             files,
             torrent_bytes: listed.torrent_bytes,
@@ -71,16 +111,41 @@ pub async fn parse_torrent_bytes(session: &Arc<Session>, raw: Bytes) -> anyhow::
     list_torrent(session, AddTorrent::from_bytes(raw), None).await
 }
 
-pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &[String]) -> anyhow::Result<Metadata> {
-    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, trackers)), Some(info_hash)).await?;
+pub async fn cached_metadata(session: &Arc<Session>, folder: &Path, hash: &str) -> anyhow::Result<Metadata> {
+    let raw = tokio::fs::read(folder.join(format!("{hash}.torrent"))).await?;
+    let (actual, metadata) = parse_torrent_bytes(session, raw.into()).await?;
+    anyhow::ensure!(actual == hash, "Cached metadata belongs to another torrent.");
+    Ok(metadata)
+}
+
+pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &Trackers) -> anyhow::Result<Metadata> {
+    let sources = match trackers {
+        Trackers::Magnet(sources) => sources.clone(),
+        Trackers::Public(sources) => public_sources(session, sources.clone()),
+        Trackers::Private | Trackers::Legacy(_) => anyhow::bail!("Missing torrent metadata. Add the original .torrent file again."),
+    };
+    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, &sources)), Some(info_hash)).await?;
     Ok(metadata)
 }
 
 impl Metadata {
+    pub fn verify(&self, trackers: &mut Trackers) {
+        if self.private {
+            *trackers = Trackers::Private;
+        } else if let Trackers::Legacy(sources) | Trackers::Magnet(sources) = trackers {
+            *trackers = Trackers::Public(std::mem::take(sources));
+        }
+    }
+
+    pub fn trackers(&self, sources: Vec<String>) -> Trackers {
+        if self.private { Trackers::Private } else { Trackers::Public(sources) }
+    }
+
     pub fn of(handle: &Handle) -> anyhow::Result<Self> {
-        let torrent_bytes = handle.with_metadata(|metadata| metadata.torrent_bytes.clone())?;
+        let (torrent_bytes, private) = handle.with_metadata(|metadata| (metadata.torrent_bytes.clone(), metadata.info.info().private))?;
         let name = handle.name().unwrap_or_else(|| handle.info_hash().as_string());
         Ok(Self {
+            private,
             name,
             files: files_of(handle)?,
             torrent_bytes,
@@ -95,8 +160,11 @@ pub async fn add_resolved(session: &Arc<Session>, metadata: &Metadata, request: 
         only_files: Some(request.only_files),
         overwrite: true,
         output_folder: Some(request.output_folder.to_str().context("download folder is not valid unicode")?.to_owned()),
-        initial_peers: Some(metadata.seen_peers.clone()),
-        trackers: Some(request.trackers),
+        initial_peers: (!metadata.private).then(|| metadata.seen_peers.clone()),
+        trackers: match request.trackers {
+            Trackers::Public(sources) if !metadata.private => Some(public_sources(session, sources)),
+            _ => None,
+        },
         ..Default::default()
     };
     let response = session

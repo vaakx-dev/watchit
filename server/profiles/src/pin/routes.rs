@@ -21,9 +21,11 @@ pub async fn change(
     JsonBody(change): JsonBody<PinChange>,
 ) -> AppResult<Json<Profile>> {
     let own_session = session::token(&headers);
+    let guard = profiles.cache.begin_profile_mutation(id);
     let profile = profiles
         .db
         .run(move |conn| {
+            let _guard = guard;
             profile::existing(conn, id)?;
             let own = viewer.profile == id;
             if own {

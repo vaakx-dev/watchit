@@ -27,18 +27,32 @@ async fn db_wal_mode_and_checkpoint_succeed() {
         .await
         .unwrap();
     assert_eq!(mode.to_lowercase(), "wal");
+    let analysis_limit: i64 = db
+        .run(|conn| Ok(conn.query_row("PRAGMA analysis_limit;", [], |row| row.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(analysis_limit, 400);
     db.run(|conn| {
-        conn.execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1);")?;
+        conn.execute_batch(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, category TEXT);
+             CREATE INDEX items_category ON items(category);
+             INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'a');",
+        )?;
         Ok(())
     })
     .await
     .unwrap();
     db.checkpoint().await.unwrap();
+    let stats_rows: i64 = db
+        .run(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'items'", [], |row| row.get(0))?))
+        .await
+        .unwrap();
+    assert!(stats_rows >= 1);
     let count: i64 = db
         .run(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0))?))
         .await
         .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, 3);
     drop(db);
     let _ = std::fs::remove_dir_all(&dir);
 }

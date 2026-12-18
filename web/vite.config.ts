@@ -1,11 +1,12 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { precompress_assets } from './precompress.ts';
 
 const server = process.env.WATCHIT_SERVER ?? 'http://127.0.0.1:7171';
 const testing = Boolean(process.env.VITEST);
 
 export default defineConfig({
-  plugins: testing ? [] : [react()],
+  plugins: testing ? [] : [react(), precompress_assets()],
   resolve: {
     alias: {
       'hls.js': 'hls.js/light',

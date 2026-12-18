@@ -9,8 +9,6 @@ export type PlaySource =
   | { kind: 'torrent'; result: TorrentResult }
   | { kind: 'embed'; provider: Provider };
 
-export const TORRENT_PREFERENCE = 'torrent';
-
 export function source_key(source: PlaySource) {
   if (source.kind === 'local') return `local:${source.file.info_hash}/${source.file.file_index}`;
   if (source.kind === 'pc') return `pc:${source.item.id}`;
@@ -19,7 +17,7 @@ export function source_key(source: PlaySource) {
 }
 
 export function preference(source: PlaySource) {
-  return source.kind === 'embed' ? source.provider.id : TORRENT_PREFERENCE;
+  return source.kind === 'embed' ? source.provider.id : source_key(source);
 }
 
 export function source_label(source: PlaySource) {

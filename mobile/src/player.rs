@@ -54,6 +54,27 @@ pub struct PlayerState {
     pub subtitle_tracks: Vec<SubtitleTrack>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlayerStateUpdate {
+    pub active: bool,
+    pub playing: bool,
+    pub buffering: bool,
+    pub ended: bool,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub buffered_ms: i64,
+    pub speed: f64,
+    #[serde(default)]
+    pub subtitle_offset_ms: i64,
+    #[serde(default = "default_resize_mode")]
+    pub resize_mode: String,
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_tracks: Option<Vec<AudioTrack>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_tracks: Option<Vec<SubtitleTrack>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoadPayload {
     pub url: String,
@@ -96,6 +117,10 @@ pub fn default_state() -> PlayerState {
 
 pub fn parse_state(raw: &str) -> Result<PlayerState, String> {
     serde_json::from_str(raw).map_err(|err| format!("Invalid player state JSON: {err}"))
+}
+
+pub fn parse_state_update(raw: &str) -> Result<PlayerStateUpdate, String> {
+    serde_json::from_str(raw).map_err(|err| format!("Invalid player state update JSON: {err}"))
 }
 
 pub fn validate_media_url(raw: &str) -> Result<String, String> {
@@ -199,6 +224,7 @@ mod platform {
 
     use super::{
         CONTROLLER_CLASS, LoadPayload, PlayerState, STATE_EVENT, SubtitleStyle, parse_state,
+        parse_state_update,
     };
     use crate::android::{app_handle, load_class, with_env};
 
@@ -375,7 +401,7 @@ mod platform {
             return;
         };
         let raw_str = String::from(raw);
-        let Ok(parsed) = parse_state(&raw_str) else {
+        let Ok(parsed) = parse_state_update(&raw_str) else {
             return;
         };
         if let Some(app) = app_handle() {

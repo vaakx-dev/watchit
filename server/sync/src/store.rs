@@ -35,12 +35,19 @@ pub const TABLES: &str = "
     active_transport TEXT NOT NULL DEFAULT 'offline',
     active_url TEXT
   );
+  CREATE TABLE IF NOT EXISTS sync_cursors (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token_hash TEXT NOT NULL,
+    sent_revision INTEGER NOT NULL,
+    received_revision INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS sync_state (
     entity_type TEXT NOT NULL,
     entity_key TEXT NOT NULL,
     payload_json TEXT,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
+    revision INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (entity_type, entity_key)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS sync_state_updated ON sync_state(updated_at);
@@ -132,6 +139,17 @@ fn default_device_name() -> String {
 
 pub fn create_tables(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(TABLES)?;
+    let tx = conn.unchecked_transaction()?;
+    if let Some(token) = tx.query_row("SELECT pairing_token FROM sync_device", [], |row| row.get::<_, String>(0)).optional()?
+        && tx.execute("DELETE FROM paired_devices WHERE token_hash = ?1", [hash_token(&token)])? > 0
+    {
+        rotate_pairing_token(&tx)?;
+    }
+    tx.commit()?;
+    if !conn.column_exists(None, c"sync_state", c"revision")? {
+        conn.execute_batch("ALTER TABLE sync_state ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")?;
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS sync_state_revision ON sync_state(revision)")?;
     Ok(())
 }
 
@@ -191,67 +209,49 @@ pub fn list_paired_devices(conn: &Connection) -> AppResult<Vec<PairedDevice>> {
     Ok(rows)
 }
 
+pub fn enroll_device(conn: &mut Connection, code: &str, id: &str, name: &str) -> AppResult<String> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if code != ensure_device(&tx)?.pairing_token {
+        return Err(AppError::unauthorized("Invalid pairing code."));
+    }
+    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
+        return Err(AppError::bad_request("Invalid device ID."));
+    }
+    let token = random_hex(32);
+    tx.execute(
+        "INSERT INTO paired_devices (id, name, token_hash, lan_urls_json, created_at, last_seen_at)
+         VALUES (?1, ?2, ?3, '[]', ?4, ?4)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, token_hash = excluded.token_hash,
+             created_at = excluded.created_at, last_seen_at = excluded.last_seen_at",
+        params![id, name.trim(), hash_token(&token), now_ms()],
+    )?;
+    tx.commit()?;
+    Ok(token)
+}
+
 pub fn authenticate_peer_token(
     conn: &Connection,
     token: &str,
     peer_id: Option<&str>,
     peer_name: Option<&str>,
 ) -> AppResult<Option<String>> {
-    if token.is_empty() {
-        return Ok(None);
-    }
-    let token_hash = hash_token(token);
-    let now = now_ms();
-    let existing: Option<String> = conn
-        .prepare_cached("SELECT id FROM paired_devices WHERE token_hash = ?1")?
-        .query_row([&token_hash], |row| row.get(0))
-        .optional()?;
-    if let Some(id) = existing {
-        if let Some(name) = peer_name.filter(|name| !name.trim().is_empty()) {
-            conn.execute(
-                "UPDATE paired_devices SET name = ?1, last_seen_at = ?2 WHERE id = ?3",
-                params![name.trim(), now, id],
-            )?;
-        } else {
-            conn.execute("UPDATE paired_devices SET last_seen_at = ?1 WHERE id = ?2", params![now, id])?;
-        }
-        return Ok(Some(id));
-    }
-    let device = ensure_device(conn)?;
-    if token != device.pairing_token {
-        return Ok(None);
-    }
-    let id = peer_id
-        .filter(|id| !id.trim().is_empty())
-        .map(|id| id.trim().to_owned())
-        .unwrap_or_else(|| format!("peer-{}", &token_hash[..12]));
-    let name = peer_name
-        .filter(|name| !name.trim().is_empty())
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_else(|| "Paired Device".to_owned());
-    conn.execute(
-        "INSERT INTO paired_devices (id, name, token_hash, lan_urls_json, tailscale_url, created_at, last_seen_at)
-         VALUES (?1, ?2, ?3, '[]', NULL, ?4, ?4)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, token_hash = excluded.token_hash, last_seen_at = excluded.last_seen_at",
-        params![id, name, token_hash, now],
-    )?;
-    Ok(Some(id))
+    let name = peer_name.map(str::trim).filter(|name| !name.is_empty());
+    Ok(conn.query_row(
+        "UPDATE paired_devices SET name = COALESCE(?1, name), last_seen_at = ?2
+         WHERE token_hash = ?3 AND (?4 IS NULL OR id = ?4) RETURNING id",
+        params![name, now_ms(), hash_token(token), peer_id],
+        |row| row.get(0),
+    ).optional()?)
 }
 
-pub fn revoke_paired_device(conn: &Connection, id: &str) -> AppResult<bool> {
-    let token_hash: Option<String> = conn
-        .prepare_cached("SELECT token_hash FROM paired_devices WHERE id = ?1")?
-        .query_row([id], |row| row.get(0))
-        .optional()?;
-    let Some(token_hash) = token_hash else {
-        return Ok(false);
-    };
-    conn.execute("DELETE FROM paired_devices WHERE id = ?1", [id])?;
-    let device = ensure_device(conn)?;
-    if hash_token(&device.pairing_token) == token_hash {
-        rotate_pairing_token(conn)?;
+pub fn revoke_paired_device(conn: &mut Connection, id: &str) -> AppResult<bool> {
+    let tx = conn.transaction()?;
+    let revoked = tx.execute("DELETE FROM paired_devices WHERE id = ?1", [id])? > 0;
+    if revoked {
+        rotate_pairing_token(&tx)?;
     }
-    Ok(true)
+    tx.commit()?;
+    Ok(revoked)
 }
 
 pub fn load_peer(conn: &Connection) -> AppResult<Option<SyncPeer>> {
@@ -280,7 +280,7 @@ pub fn load_peer(conn: &Connection) -> AppResult<Option<SyncPeer>> {
     .map_err(AppError::from)
 }
 
-pub fn save_peer(conn: &Connection, peer: &SyncPeer) -> AppResult<()> {
+pub fn pair_peer(conn: &Connection, peer: &SyncPeer) -> AppResult<()> {
     let lan_json = serde_json::to_string(&peer.lan_urls).map_err(AppError::internal)?;
     conn.execute(
         "INSERT INTO sync_peers (id, peer_id, name, token, lan_urls_json, tailscale_url, prefer_pc_on_lan, last_synced_at, active_transport, active_url)
@@ -308,6 +308,27 @@ pub fn save_peer(conn: &Connection, peer: &SyncPeer) -> AppResult<()> {
         ],
     )?;
     Ok(())
+}
+
+pub fn update_config(conn: &Connection, peer: &SyncPeer) -> AppResult<()> {
+    conn.execute(
+        "UPDATE sync_peers SET prefer_pc_on_lan = ?1, lan_urls_json = ?2, tailscale_url = ?3,
+         active_url = ?4, active_transport = CASE WHEN ?4 IS NULL THEN 'offline' ELSE active_transport END
+         WHERE token = ?5",
+        params![peer.prefer_pc_on_lan, serde_json::to_string(&peer.lan_urls).map_err(AppError::internal)?,
+            peer.tailscale_url, peer.active_url, peer.token],
+    )?;
+    Ok(())
+}
+
+pub fn update_connection(conn: &Connection, peer: &SyncPeer) -> AppResult<bool> {
+    let changed = conn.execute(
+        "UPDATE sync_peers SET active_transport = ?1, active_url = ?2, last_synced_at = COALESCE(?3, last_synced_at)
+         WHERE token = ?4 AND lan_urls_json = ?5 AND tailscale_url IS ?6",
+        params![peer.active_transport.as_str(), peer.active_url, peer.last_synced_at, peer.token,
+            serde_json::to_string(&peer.lan_urls).map_err(AppError::internal)?, peer.tailscale_url],
+    )?;
+    Ok(changed > 0)
 }
 
 pub fn delete_peer(conn: &Connection) -> AppResult<()> {

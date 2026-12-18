@@ -1,13 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { CatalogStatus } from '../../catalog/components/status';
 import { plural } from '../../catalog/kinds';
 import type { CatalogKind } from '../../catalog/types';
 import { discover_route } from '../../navigation/route';
-import { use_transfers } from '../../torrents/transfer_store';
+import { use_downloaded_title_ids } from '../../torrents/transfer_store';
 import { EmptyState } from '../../ui/empty_state';
 import { NearEnd } from '../../ui/near_end';
 import { OfflineBar } from '../../ui/offline/offline_bar';
-import { downloaded_title_ids } from '../../ui/offline/use_online';
 import { PullToRefresh } from '../../ui/pull_to_refresh';
 import { LibraryTabs } from '../library_tabs';
 import type { LibraryPage, LibraryQuery, LibrarySort, Shelf } from '../types';
@@ -47,7 +46,7 @@ function Results({ first, query, view, library, only_ids, show_all }: {
   query: Omit<LibraryQuery, 'page'>;
   view: View;
   library: Library;
-  only_ids: Set<string> | null;
+  only_ids: ReadonlySet<string> | null;
   show_all: () => void;
 }) {
   const [pages, set_pages] = useState(1);
@@ -66,11 +65,11 @@ function Results({ first, query, view, library, only_ids, show_all }: {
 }
 
 export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) {
-  const { transfers } = use_transfers();
   const [kind, set_kind] = useState<CatalogKind>('all');
   const [sorts, set_sorts] = useState<Partial<Record<Shelf, LibrarySort>>>({});
   const [views, set_views] = useState<Partial<Record<Shelf, View>>>({});
   const [downloaded_only, set_downloaded_only] = useState(false);
+  const filter_ids = use_downloaded_title_ids(downloaded_only);
   const sort = sorts[shelf] ?? default_sort(shelf);
   const view = views[shelf] ?? default_view(shelf);
   const query = { shelf, kind, sort };
@@ -78,7 +77,6 @@ export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) 
   const first = resource.status === 'ready' ? resource.data : undefined;
   const [counts, set_counts] = useState(first?.counts);
   if (first && first.counts !== counts) set_counts(first.counts);
-  const downloaded_ids = useMemo(() => downloaded_title_ids(transfers), [transfers]);
 
   return <PullToRefresh on_refresh={() => { library.refresh(); retry(); }}>
     <section className="myshows page-gutter" aria-labelledby="page-title">
@@ -87,7 +85,6 @@ export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) 
       <ShelfPills shelf={shelf} counts={counts} />
       <OfflineBar
         downloaded_only={downloaded_only}
-        downloaded_count={downloaded_ids.size}
         on_toggle_downloaded={() => set_downloaded_only(value => !value)}
       />
       <Tools kind={kind} sort={sort} sort_set={sort !== default_sort(shelf)} view={view} on_kind={set_kind}
@@ -97,7 +94,7 @@ export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) 
         {resource.status === 'error'
           ? <CatalogStatus error={resource.error} retry={retry} />
           : <Results key={`${shelf}:${kind}:${sort}:${downloaded_only}`} first={first} query={query} view={view} library={library}
-              only_ids={downloaded_only ? downloaded_ids : null} show_all={() => { set_kind('all'); set_downloaded_only(false); }} />}
+              only_ids={filter_ids} show_all={() => { set_kind('all'); set_downloaded_only(false); }} />}
       </div>
     </section>
   </PullToRefresh>;

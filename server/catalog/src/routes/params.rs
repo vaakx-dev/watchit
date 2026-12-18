@@ -69,6 +69,14 @@ impl Params {
         }
         Ok(statuses)
     }
+
+    pub fn hero(&self) -> AppResult<bool> {
+        match self.get("hero") {
+            None | Some("0") | Some("false") => Ok(false),
+            Some("1") | Some("true") => Ok(true),
+            Some(_) => Err(AppError::bad_request("Invalid hero flag.")),
+        }
+    }
 }
 
 pub(crate) fn title_id(id: &str) -> AppResult<String> {

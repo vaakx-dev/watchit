@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { remember, responses } from '../../cache/responses';
 import { use_resource } from '../../catalog/api';
 import { error_message, send } from '../../catalog/client';
 import { TITLE_ID } from '../../catalog/identity';
-import type { Title } from '../../catalog/types';
+import type { Title, TitleResult } from '../../catalog/types';
 import type { PlaybackPreference } from '../../library/types';
 import { use_pc_media } from '../../sync/use_pc_media';
-import { delete_transfer, local_files_url, search_url } from '../../torrents/api';
-import { current_transfers, remove_transfer } from '../../torrents/transfer_store';
+import { local_files_url, search_url } from '../../torrents/api';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { PROVIDERS } from '../providers';
 import { local_sources, pc_sources, select_source, torrent_sources, type EmbedSource } from './selection';
@@ -30,22 +30,15 @@ function failure(...resources: ({ status: string } & { error?: string })[]) {
   return resources.find(resource => resource.status === 'error')?.error ?? null;
 }
 
-export function cleanup_stalled_stream(source: PlaySource, transfers: readonly { id: string; info_hash: string; kind: string }[],
-  remove: (id: string) => void = id => { remove_transfer(id); void delete_transfer(id, true).catch(() => undefined); }) {
-  if (source.kind !== 'torrent') return false;
-  const transfer = transfers.find(item => item.info_hash === source.result.info_hash && item.kind === 'stream');
-  if (!transfer) return false;
-  remove(transfer.id);
-  return true;
-}
-
 export function use_sources(title: Title, remembered: string | null, initial_pc_id?: string) {
+  const saving = useRef(Promise.resolve());
   const searchable = TITLE_ID.test(title.id);
   const files = use_resource<{ files: LocalFile[] }>(searchable ? local_files_url(title.id) : null, { cache: false });
   const search = use_resource<{ results: TorrentResult[] }>(searchable ? search_url(title.id) : null, { cache: false });
   const pc_media = use_pc_media(title.id);
   const [raw_state, set_state] = useState<SourceState>(() => empty_state(title.id, initial_pc_id));
   const state = raw_state.title_id === title.id ? raw_state : empty_state(title.id, initial_pc_id);
+  if (raw_state !== state) set_state(state);
 
   const local = useMemo(
     () => (files.resource.status === 'ready' ? local_sources(files.resource.data.files) : []),
@@ -73,14 +66,9 @@ export function use_sources(title: Title, remembered: string | null, initial_pc_
     search_loading,
   });
 
-  function update_state(updater: (current: SourceState) => SourceState) {
-    set_state(current => updater(current.title_id === title.id ? current : empty_state(title.id, initial_pc_id)));
-  }
-
   function skip_stalled(source: PlaySource) {
     const key = source_key(source);
-    cleanup_stalled_stream(source, current_transfers());
-    update_state(current => ({
+    set_state(current => current.title_id !== title.id || current.chosen !== state.chosen ? current : ({
       ...current,
       stalled: current.stalled.includes(key) ? current.stalled : [...current.stalled, key],
       switched_from: source,
@@ -88,9 +76,17 @@ export function use_sources(title: Title, remembered: string | null, initial_pc_
   }
 
   function choose(source: PlaySource) {
-    update_state(current => ({ ...current, chosen: source_key(source), save_error: null }));
-    send<PlaybackPreference>(`/api/library/${encodeURIComponent(title.id)}/playback`, 'PATCH', { source: preference(source) })
-      .catch((cause: unknown) => update_state(current => ({ ...current, save_error: error_message(cause) })));
+    const chosen = source_key(source);
+    set_state(current => ({ ...current, chosen, switched_from: null, save_error: null }));
+    saving.current = saving.current.then(async () => {
+      const saved = await send<PlaybackPreference>(`/api/library/${encodeURIComponent(title.id)}/playback`, 'PATCH', { source: preference(source) }, { keepalive: true });
+      const url = `/api/titles/${encodeURIComponent(title.id)}`;
+      const cached = responses.get<TitleResult>(url);
+      if (cached) remember(url, { ...cached, playback_source: saved.source });
+    }).catch((cause: unknown) => {
+      set_state(current => current.title_id === title.id && current.chosen === chosen
+        ? { ...current, save_error: error_message(cause) } : current);
+    });
   }
 
   return {
@@ -109,7 +105,11 @@ export function use_sources(title: Title, remembered: string | null, initial_pc_
     search_error: failure(search.resource),
     save_error: state.save_error,
     choose,
-    retry: search.retry,
+    retry() {
+      set_state(empty_state(title.id, initial_pc_id));
+      files.retry();
+      search.retry();
+    },
   };
 }
 

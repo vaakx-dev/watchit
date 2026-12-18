@@ -27,7 +27,14 @@ pub async fn current(State(profiles): State<Profiles>, viewer: Option<Viewer>) -
 
 pub async fn sign_out(State(profiles): State<Profiles>, headers: HeaderMap) -> AppResult<Json<SessionState>> {
     if let Some(token) = token(&headers) {
-        profiles.db.run(move |conn| store::delete(conn, &token)).await?;
+        let guard = profiles.cache.begin_token_mutation(store::token_digest(&token));
+        profiles
+            .db
+            .run(move |conn| {
+                let _guard = guard;
+                store::delete(conn, &token)
+            })
+            .await?;
     }
     Ok(Json(SessionState { profile: None }))
 }
@@ -40,9 +47,13 @@ pub async fn sign_in(
     JsonBody(body): JsonBody<SignIn>,
 ) -> AppResult<(StatusCode, Json<ProfileSession>)> {
     let previous = token(&headers);
+    let guard = previous
+        .as_deref()
+        .map(|token| profiles.cache.begin_token_mutation(store::token_digest(token)));
     let session = profiles
         .db
         .run(move |conn| {
+            let _guard = guard;
             let profile = profile::existing(conn, id)?;
             pin::check(conn, id, body.pin.as_ref(), &client.ip().to_string())?;
             if let Some(previous) = previous {

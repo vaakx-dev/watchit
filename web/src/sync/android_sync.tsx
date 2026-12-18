@@ -36,94 +36,111 @@ const DEFAULT_STATUS: SyncStatus = {
 export function AndroidSync() {
   const [status, set_status] = useState<SyncStatus>(DEFAULT_STATUS);
   const [loading, set_loading] = useState(true);
-  const [busy, set_busy] = useState(false);
+  const [action, set_action] = useState<'pair' | 'sync' | 'preference' | 'unpair' | null>(null);
+  const busy = action !== null;
   const [error, set_error] = useState<string | null>(null);
   const [manual, set_manual] = useState(false);
   const [code, set_code] = useState('');
   const [lan_url, set_lan_url] = useState('');
   const [tailscale_url, set_tailscale_url] = useState('');
-  const [token, set_token] = useState('');
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal: AbortSignal) => {
     try {
-      const next = await fetch_sync_status();
+      const next = await fetch_sync_status(signal);
+      if (signal.aborted) return;
       set_status(next);
       set_error(next.error);
     } catch (cause) {
-      set_error(error_message(cause));
+      if (!signal.aborted) set_error(error_message(cause));
     } finally {
-      set_loading(false);
+      if (!signal.aborted) set_loading(false);
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (busy || (!loading && !status.syncing)) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => void refresh(controller.signal), loading ? 0 : 1000);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [busy, loading, status, refresh]);
 
   useEffect(() => {
-    if (!IS_ANDROID_TAURI) return;
-    let cancelled = false;
+    if (!IS_ANDROID_TAURI || busy) return;
+    const controller = new AbortController();
     let stop: (() => void) | null = null;
     void listen('network-changed', () => {
-      if (!cancelled) void refresh();
+      if (!controller.signal.aborted) void refresh(controller.signal);
     }).then(unlisten => {
-      if (cancelled) unlisten();
+      if (controller.signal.aborted) unlisten();
       else stop = unlisten;
     }).catch(() => undefined);
     return () => {
-      cancelled = true;
+      controller.abort();
       stop?.();
     };
-  }, [refresh]);
+  }, [busy, refresh]);
 
   async function submit_pair(event: FormEvent) {
     event.preventDefault();
     const check = manual
-      ? build_manual_pair_request({ lan_url, tailscale_url, token })
+      ? build_manual_pair_request({ lan_url, tailscale_url, pairing_code: code })
       : build_code_pair_request(code);
     if (!check.ok) {
       set_error(check.error);
       return;
     }
-    set_busy(true);
+    set_action('pair');
     set_error(null);
     try {
       const next = await pair_with_pc(check.payload);
+      if (next.error || !next.paired) {
+        set_error(next.error ?? 'Could not pair with this PC.');
+        return;
+      }
       set_status(next);
       set_code('');
-      set_token('');
     } catch (cause) {
       set_error(error_message(cause));
     } finally {
-      set_busy(false);
+      set_action(null);
     }
   }
 
   async function sync_now() {
-    set_busy(true);
+    set_action('sync');
     set_error(null);
     try {
-      set_status(await trigger_sync_now());
+      const next = await trigger_sync_now();
+      set_status(next);
+      set_error(next.error);
     } catch (cause) {
       set_error(error_message(cause));
     } finally {
-      set_busy(false);
+      set_action(null);
     }
   }
 
   async function toggle_prefer_pc(checked: boolean) {
+    set_action('preference');
     set_status(current => ({ ...current, prefer_pc_on_lan: checked }));
     set_error(null);
     try {
-      set_status(await update_sync_config({ prefer_pc_on_lan: checked }));
+      const next = await update_sync_config({ prefer_pc_on_lan: checked });
+      set_status(next);
+      set_error(next.error);
     } catch (cause) {
       set_status(current => ({ ...current, prefer_pc_on_lan: !checked }));
       set_error(error_message(cause));
+    } finally {
+      set_action(null);
     }
   }
 
   async function handle_unpair() {
-    set_busy(true);
+    set_action('unpair');
     set_error(null);
     try {
       await unpair_pc();
@@ -131,7 +148,7 @@ export function AndroidSync() {
     } catch (cause) {
       set_error(error_message(cause));
     } finally {
-      set_busy(false);
+      set_action(null);
     }
   }
 
@@ -145,10 +162,10 @@ export function AndroidSync() {
       </span>
     </SettingRow>
 
-    {status.paired ? <>
+    {!loading && (status.paired ? <>
       <SettingRow label="Last synced" hint={format_sync_timestamp(status.last_synced_at)}>
         <button type="button" className="button secondary small" disabled={busy || status.syncing} onClick={() => void sync_now()}>
-          <RefreshCw />{busy || status.syncing ? 'Syncing…' : 'Sync now'}
+          <RefreshCw />{action === 'sync' || status.syncing ? 'Syncing…' : 'Sync now'}
         </button>
       </SettingRow>
       <SettingRow label="Prefer PC on Home Wi-Fi" hint="Stream directly from your PC when on the same Wi-Fi instead of torrenting on your phone.">
@@ -160,7 +177,7 @@ export function AndroidSync() {
         </button>
       </SettingRow>
     </> : <form className="sync-form" onSubmit={event => void submit_pair(event)}>
-      {!manual ? <div className="sync-field">
+      <div className="sync-field">
         <label htmlFor="sync-pair-code">Pairing code</label>
         <input
           id="sync-pair-code"
@@ -173,12 +190,13 @@ export function AndroidSync() {
           disabled={busy}
           onChange={event => { set_code(event.target.value); set_error(null); }}
         />
-      </div> : <div className="sync-manual-fields">
+      </div>
+      {manual && <div className="sync-manual-fields">
         <div className="sync-field">
           <label htmlFor="sync-lan-url">Home Wi-Fi URL</label>
           <input
             id="sync-lan-url"
-            type="url"
+            type="text"
             inputMode="url"
             autoCapitalize="none"
             autoCorrect="off"
@@ -193,7 +211,7 @@ export function AndroidSync() {
           <label htmlFor="sync-tailscale-url">Tailscale URL</label>
           <input
             id="sync-tailscale-url"
-            type="url"
+            type="text"
             inputMode="url"
             autoCapitalize="none"
             autoCorrect="off"
@@ -204,30 +222,16 @@ export function AndroidSync() {
             onChange={event => { set_tailscale_url(event.target.value); set_error(null); }}
           />
         </div>
-        <div className="sync-field">
-          <label htmlFor="sync-token">Token</label>
-          <input
-            id="sync-token"
-            type="text"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="Pairing token"
-            value={token}
-            disabled={busy}
-            onChange={event => { set_token(event.target.value); set_error(null); }}
-          />
-        </div>
       </div>}
       <div className="sync-form-actions">
         <button type="submit" className="button primary small" disabled={busy}>
           {busy ? 'Pairing…' : 'Pair with PC'}
         </button>
         <button type="button" className="button ghost small" disabled={busy} onClick={() => { set_manual(value => !value); set_error(null); }}>
-          {manual ? 'Use pairing code' : 'Enter manually'}
+          {manual ? 'Use code addresses' : 'Override addresses'}
         </button>
       </div>
-    </form>}
+    </form>)}
 
     {error && <p className="sync-error" role="alert">{error}</p>}
   </SettingGroup>;

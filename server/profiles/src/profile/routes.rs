@@ -38,9 +38,11 @@ pub async fn update(
     if patch.name.is_none() && patch.is_admin.is_none() {
         return Err(AppError::bad_request("Body may contain only a name string and an is_admin boolean."));
     }
+    let guard = profiles.cache.begin_profile_mutation(id);
     let profile = profiles
         .db
         .run(move |conn| {
+            let _guard = guard;
             store::existing(conn, id)?;
             match patch.is_admin {
                 Some(_) => viewer.require_admin()?,
@@ -59,5 +61,13 @@ pub async fn delete(
     JsonBody(body): JsonBody<DeleteProfile>,
 ) -> AppResult<Json<Vec<Profile>>> {
     viewer.require_admin()?;
-    profiles.db.run(move |conn| store::delete(conn, id, &body.confirm)).await.map(Json)
+    let guard = profiles.cache.begin_profile_mutation(id);
+    profiles
+        .db
+        .run(move |conn| {
+            let _guard = guard;
+            store::delete(conn, id, &body.confirm)
+        })
+        .await
+        .map(Json)
 }

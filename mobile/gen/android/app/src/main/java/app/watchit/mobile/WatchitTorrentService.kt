@@ -22,43 +22,17 @@ class WatchitTorrentService : Service() {
     private const val CHANNEL_NAME = "Watchit Downloads"
     private const val NOTIFICATION_ID = 1001
     private const val ACTION_START = "app.watchit.mobile.action.START_BACKGROUND"
-    private const val ACTION_STOP = "app.watchit.mobile.action.STOP_BACKGROUND"
-    private const val ACTION_PAUSE_TOGGLE = "app.watchit.mobile.action.PAUSE_TOGGLE_BACKGROUND"
+    private const val ACTION_STOP = "app.watchit.mobile.action.STOP_DOWNLOADS"
+    private const val ACTION_PAUSE = "app.watchit.mobile.action.PAUSE_DOWNLOADS"
+    private const val ACTION_RESUME = "app.watchit.mobile.action.RESUME_DOWNLOADS"
     private const val EXTRA_TITLE = "title"
     private const val EXTRA_SUBTITLE = "subtitle"
     private const val EXTRA_PROGRESS = "progress"
     private const val EXTRA_PAUSED = "paused"
     private const val DEFAULT_TITLE = "Watchit Downloads"
     private const val DEFAULT_SUBTITLE = "Downloading in background"
-    private const val PREFS_BACKGROUND = "watchit_background"
-    private const val KEY_ACTIVE = "active"
-    private const val KEY_TITLE = "title"
-    private const val KEY_SUBTITLE = "subtitle"
-
     @JvmStatic
-    private external fun onStopRequested()
-
-    @JvmStatic
-    private external fun onPauseToggleRequested()
-
-    fun recoverIfPersisted(context: Context) {
-      val appContext = context.applicationContext
-      val prefs = appContext.getSharedPreferences(PREFS_BACKGROUND, Context.MODE_PRIVATE)
-      if (!prefs.getBoolean(KEY_ACTIVE, false)) return
-      val title = prefs.getString(KEY_TITLE, DEFAULT_TITLE).orEmpty().ifBlank { DEFAULT_TITLE }
-      val subtitle = prefs.getString(KEY_SUBTITLE, DEFAULT_SUBTITLE).orEmpty().ifBlank { DEFAULT_SUBTITLE }
-      val intent = Intent(appContext, WatchitTorrentService::class.java).apply {
-        action = ACTION_START
-        putExtra(EXTRA_TITLE, title)
-        putExtra(EXTRA_SUBTITLE, subtitle)
-        putExtra(EXTRA_PROGRESS, -1)
-        putExtra(EXTRA_PAUSED, false)
-      }
-      try {
-        ContextCompat.startForegroundService(appContext, intent)
-      } catch (_: IllegalStateException) {
-      }
-    }
+    private external fun onDownloadAction(action: String): Boolean
 
     @JvmStatic
     fun setActivity(
@@ -70,19 +44,12 @@ class WatchitTorrentService : Service() {
       paused: Boolean,
     ) {
       val appContext = context.applicationContext
-      val prefs = appContext.getSharedPreferences(PREFS_BACKGROUND, Context.MODE_PRIVATE)
       if (!active) {
-        prefs.edit().putBoolean(KEY_ACTIVE, false).apply()
         appContext.stopService(Intent(appContext, WatchitTorrentService::class.java))
         return
       }
       val resolvedTitle = title.ifBlank { DEFAULT_TITLE }
       val resolvedSubtitle = subtitle.ifBlank { DEFAULT_SUBTITLE }
-      prefs.edit()
-        .putBoolean(KEY_ACTIVE, !paused)
-        .putString(KEY_TITLE, resolvedTitle)
-        .putString(KEY_SUBTITLE, resolvedSubtitle)
-        .apply()
       val intent = Intent(appContext, WatchitTorrentService::class.java).apply {
         action = ACTION_START
         putExtra(EXTRA_TITLE, resolvedTitle)
@@ -107,22 +74,22 @@ class WatchitTorrentService : Service() {
       stopSelf()
       return START_NOT_STICKY
     }
-    if (intent.action == ACTION_STOP) {
-      NativePlayerController.stop()
-      notifyStopRequested()
-      stopSelf()
-      return START_NOT_STICKY
+    when (intent.action) {
+      ACTION_STOP -> requestAction("stop")
+      ACTION_PAUSE -> requestAction("pause")
+      ACTION_RESUME -> requestAction("resume")
+      ACTION_START -> showDownloads(intent)
     }
-    if (intent.action == ACTION_PAUSE_TOGGLE) {
-      notifyPauseToggleRequested()
-      return START_NOT_STICKY
-    }
+    return START_NOT_STICKY
+  }
+
+  private fun showDownloads(intent: Intent) {
     ensureChannel()
-    acquireWakeLock()
     val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { DEFAULT_TITLE }
     val subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty().ifBlank { DEFAULT_SUBTITLE }
     val progress = intent.getIntExtra(EXTRA_PROGRESS, -1)
     val paused = intent.getBooleanExtra(EXTRA_PAUSED, false)
+    if (paused) releaseWakeLock() else acquireWakeLock()
     val notification = buildNotification(title, subtitle, progress, paused)
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -133,11 +100,10 @@ class WatchitTorrentService : Service() {
     } catch (_: IllegalStateException) {
       stopSelf()
     }
-    return START_NOT_STICKY
   }
 
   override fun onTimeout(startId: Int, fgsType: Int) {
-    notifyStopRequested()
+    requestAction("stop")
     stopSelf()
   }
 
@@ -146,17 +112,11 @@ class WatchitTorrentService : Service() {
     super.onDestroy()
   }
 
-  private fun notifyStopRequested() {
+  private fun requestAction(action: String) {
     try {
-      onStopRequested()
+      if (!onDownloadAction(action)) stopSelf()
     } catch (_: UnsatisfiedLinkError) {
-    }
-  }
-
-  private fun notifyPauseToggleRequested() {
-    try {
-      onPauseToggleRequested()
-    } catch (_: UnsatisfiedLinkError) {
+      stopSelf()
     }
   }
 
@@ -183,7 +143,7 @@ class WatchitTorrentService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     val pauseIntent = Intent(this, WatchitTorrentService::class.java).apply {
-      action = ACTION_PAUSE_TOGGLE
+      action = if (paused) ACTION_RESUME else ACTION_PAUSE
     }
     val pausePending = PendingIntent.getService(
       this,

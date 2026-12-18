@@ -3,7 +3,7 @@ import { ChevronLeft, Download } from 'lucide-react';
 import { Artwork } from '../../catalog/components/artwork';
 import { season_label } from '../../catalog/episodes';
 import { bytes } from '../../torrents/format';
-import { use_transfers } from '../../torrents/transfer_store';
+import { use_transfer_selector } from '../../torrents/transfer_store';
 import { Choices } from '../../ui/choices';
 import { EmptyState } from '../../ui/empty_state';
 import { show_group, shows_by_id, type ShowGroup } from '../downloaded/library_groups';
@@ -33,7 +33,7 @@ function Episodes({ show, artwork }: { show: ShowGroup; artwork: string }) {
 }
 
 export function ShowScreen({ id }: { id: string }) {
-  const { transfers } = use_transfers();
+  const transfers = use_transfer_selector(state => state.transfers);
   const title = use_title_details(id);
   const list = shows_by_id(sections(transfers).downloaded).get(id);
   const show = list ? show_group(id, list) : null;

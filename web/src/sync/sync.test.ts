@@ -75,20 +75,20 @@ describe('pairing, sync status, and PC media helpers', () => {
     expect(build_code_pair_request('   ')).toMatchObject({ ok: false });
     expect(build_code_pair_request('  ABC123  ')).toEqual({ ok: true, payload: { pairing_code: 'ABC123' } });
 
-    expect(build_manual_pair_request({ lan_url: '', tailscale_url: '', token: 'tok' })).toMatchObject({ ok: false });
-    expect(build_manual_pair_request({ lan_url: '192.168.1.50:3000', tailscale_url: '', token: '' })).toMatchObject({ ok: false });
-    expect(build_manual_pair_request({ lan_url: 'ftp://192.168.1.50:3000', tailscale_url: '', token: 'tok' })).toMatchObject({ ok: false });
+    expect(build_manual_pair_request({ lan_url: '', tailscale_url: '', pairing_code: 'tok' })).toMatchObject({ ok: false });
+    expect(build_manual_pair_request({ lan_url: '192.168.1.50:3000', tailscale_url: '', pairing_code: '' })).toMatchObject({ ok: false });
+    expect(build_manual_pair_request({ lan_url: 'ftp://192.168.1.50:3000', tailscale_url: '', pairing_code: 'tok' })).toMatchObject({ ok: false });
 
     expect(build_manual_pair_request({
       lan_url: '192.168.1.50:3000/',
       tailscale_url: 'https://home.tailnet.ts.net/',
-      token: 'secret-token',
+      pairing_code: 'ABC123',
     })).toEqual({
       ok: true,
       payload: {
         lan_urls: ['http://192.168.1.50:3000'],
         tailscale_url: 'https://home.tailnet.ts.net',
-        token: 'secret-token',
+        pairing_code: 'ABC123',
       },
     });
   });
@@ -139,6 +139,8 @@ describe('pairing, sync status, and PC media helpers', () => {
     });
     expect(download_status_label(downloads[0]!)).toBe('Downloading 50%');
     expect(download_status_label(downloads[1]!)).toBe('Saved to phone');
+    const [paused] = normalize_pc_downloads([{ media_id: 'm2', state: 'paused', downloaded_bytes: 0, total_bytes: 500 }]);
+    expect(paused?.state).toBe('paused');
 
     const pc = pc_sources(media.filter(item => item.title_id === 'tt0133093'));
     const preferred = select_source({

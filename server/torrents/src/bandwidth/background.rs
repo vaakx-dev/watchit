@@ -8,8 +8,6 @@ use crate::engine::Handle;
 use crate::queue::Slot;
 use crate::transfers::Entry;
 
-const PAUSED_WHILE_WATCHING: &str = "Paused while you're watching.";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Background {
     Free,
@@ -24,14 +22,11 @@ fn share(background: Background, active: u32) -> Option<NonZeroU32> {
     }
 }
 
-pub fn steer_background(entries: &mut HashMap<String, Entry>, background: Background) -> Vec<(Handle, LimitsConfig)> {
+pub fn steer_background(entries: &HashMap<String, Entry>, background: Background) -> Vec<(Handle, LimitsConfig)> {
     let active = entries.values().filter(|entry| entry.slot == Slot::Active).count() as u32;
     let mut changes = Vec::new();
-    for entry in entries.values_mut() {
+    for entry in entries.values() {
         let is_background = entry.slot == Slot::Active;
-        if is_background && background == Background::Paused {
-            entry.slot = Slot::Queued(Some(PAUSED_WHILE_WATCHING));
-        }
         let (Some(handle), Some(view)) = (&entry.handle, &entry.engine) else {
             continue;
         };

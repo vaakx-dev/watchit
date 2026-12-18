@@ -1,8 +1,8 @@
 import { mpv_subtitle_props } from '../player/subtitle_style';
-import { mpv_listen, mpv_send, type MpvValue } from './mpv_bridge';
+import { mpv_listen, mpv_send, type MpvMessage, type MpvValue } from './mpv_bridge';
 import { create_state_store } from './state_store';
 import { clamp_subtitle_offset } from './subtitle_offset';
-import type { AudioDevice, Engine, EngineTrack, SubtitleFile, TimeRange } from './types';
+import type { AudioDevice, Engine, EngineTrack, Media, SubtitleFile, TimeRange } from './types';
 import { remember_volume, saved_volume } from './volume_memory';
 
 const OBSERVED = ['pause', 'time-pos', 'duration', 'volume', 'mute', 'speed', 'sub-delay', 'track-list', 'aid', 'sid', 'paused-for-cache', 'seeking', 'eof-reached', 'demuxer-cache-state', 'audio-device-list', 'audio-device'];
@@ -39,23 +39,34 @@ function seekable(cache: unknown): TimeRange[] {
   return Array.isArray(list) ? list.filter(range => number(range?.start) !== null && number(range?.end) !== null) : [];
 }
 
-const set = (name: string, value: MpvValue) => mpv_send(['mpv-set-prop', [name, value]]);
-
 export function create_mpv_engine(): Engine {
   const store = create_state_store();
-  const flags = { cache: false, seeking: false };
-  const waiting = () => flags.cache || flags.seeking;
+  const flags = { cache: false, seeking: false, starting: true };
+  const waiting = () => !store.state().error && (flags.starting || flags.cache || flags.seeking);
+  let attempt = 0;
+  let destroyed = false;
   let pending: SubtitleFile[] = [];
+
+  function send(message: MpvMessage) {
+    void mpv_send(message).catch((cause: unknown) => console.error('mpv', cause));
+  }
+
+  function set(name: string, value: MpvValue) {
+    send(['mpv-set-prop', [name, value]]);
+  }
 
   function change(name: string, data: unknown) {
     if (name === 'pause') store.update({ paused: data === true });
-    if (name === 'time-pos') store.update({ time: number(data) ?? 0 });
+    if (name === 'time-pos' && typeof data === 'number' && Number.isFinite(data)) {
+      flags.starting = false;
+      store.update({ time: data, waiting: waiting() });
+    }
     if (name === 'duration') store.update({ duration: number(data) });
     if (name === 'volume') store.update({ volume: number(data) ?? 100 });
     if (name === 'mute') store.update({ muted: data === true });
     if (name === 'speed') store.update({ speed: number(data) ?? 1 });
     if (name === 'sub-delay') store.update({ subtitle_offset: clamp_subtitle_offset(number(data) ?? 0) });
-    if (name === 'track-list') add_subtitles();
+    if (name === 'track-list' && Array.isArray(data) && data.length) add_subtitles();
     if (name === 'track-list') store.update({ audio_tracks: tracks(data, 'audio'), subtitle_tracks: tracks(data, 'sub') });
     if (name === 'audio-device-list') store.update({ audio_devices: parse_audio_devices(data) });
     if (name === 'audio-device') store.update({ audio_device: typeof data === 'string' ? data : null });
@@ -71,25 +82,44 @@ export function create_mpv_engine(): Engine {
   function add_subtitles() {
     const files = pending;
     pending = [];
-    for (const file of files) mpv_send(['mpv-command', ['sub-add', file.url, 'auto', file.title ?? '', file.language ?? '']]);
+    for (const file of files) send(['mpv-command', ['sub-add', file.url, 'auto', file.title ?? '', file.language ?? '']]);
   }
 
-  const unlisten = mpv_listen(([kind, payload]) => {
+  const listener = mpv_listen(([kind, payload]) => {
+    if (destroyed) return;
     if (kind === 'mpv-prop-change') change(payload.name, payload.data);
     if (kind === 'mpv-event-ended') store.update(payload.reason === 'error' ? { error: 'mpv could not play this file.', waiting: false } : { ended: payload.reason === 'eof' });
   });
-  for (const name of OBSERVED) mpv_send(['mpv-observe-prop', name]);
+  const ready = listener.then(async () => {
+    if (destroyed) return;
+    await Promise.all(OBSERVED.map(name => mpv_send(['mpv-observe-prop', name])));
+  });
   set('volume', saved_volume());
+
+  async function open(media: Media, current: number) {
+    try {
+      await ready;
+      if (destroyed || current !== attempt) return;
+      await mpv_send(['mpv-set-prop', ['start', media.start > 0 ? String(media.start) : 'none']]);
+      if (destroyed || current !== attempt) return;
+      await mpv_send(['mpv-set-prop', ['pause', false]]);
+      if (destroyed || current !== attempt) return;
+      pending = media.subtitles;
+      await mpv_send(['mpv-command', ['loadfile', new URL(media.url, window.location.href).href]]);
+    } catch (cause) {
+      if (destroyed || current !== attempt) return;
+      console.error('mpv', cause);
+      store.update({ error: 'mpv could not play this file.', waiting: false });
+    }
+  }
 
   return {
     kind: 'mpv',
     max_volume: MAX_MPV_VOLUME,
     load(media) {
       store.reset('volume', 'muted', 'paused', 'speed', 'subtitle_offset', 'audio_devices', 'audio_device');
-      set('start', media.start > 0 ? String(media.start) : 'none');
-      set('pause', false);
-      pending = media.subtitles;
-      mpv_send(['mpv-command', ['loadfile', new URL(media.url, window.location.href).href]]);
+      flags.starting = true;
+      void open(media, ++attempt);
     },
     play: () => set('pause', false),
     pause: () => set('pause', true),
@@ -108,7 +138,7 @@ export function create_mpv_engine(): Engine {
     },
     select_subtitle: id => set('sid', id === null ? 'no' : id),
     load_external_subtitle: sub => {
-      mpv_send(['mpv-command', ['sub-add', new URL(sub.url, window.location.href).href, 'select', sub.label, sub.lang]]);
+      send(['mpv-command', ['sub-add', new URL(sub.url, window.location.href).href, 'select', sub.label, sub.lang]]);
     },
     set_speed: speed => {
       set('speed', speed);
@@ -139,8 +169,9 @@ export function create_mpv_engine(): Engine {
       set('sub-pos', props.pos);
     },
     destroy: () => {
-      mpv_send(['mpv-command', ['stop']]);
-      unlisten();
+      destroyed = true;
+      send(['mpv-command', ['stop']]);
+      void listener.then(stop => stop(), () => undefined);
     },
     subscribe: store.subscribe,
     state: store.state,

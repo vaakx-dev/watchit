@@ -1,12 +1,9 @@
 import type { Transfer } from '../torrents/types';
+import { finished as is_finished } from './states';
 import { episode_ids } from './titles';
 
 type DownloadsFilter = 'all' | 'downloading' | 'downloaded' | 'movies' | 'shows';
 type DownloadsSort = 'recent' | 'name' | 'size';
-
-function is_finished(transfer: Transfer): boolean {
-  return transfer.state === 'seeding' || transfer.state === 'completed' || (transfer.progress >= 1 && transfer.state !== 'error');
-}
 
 function is_show_transfer(transfer: Transfer): boolean {
   return episode_ids(transfer).length > 0;

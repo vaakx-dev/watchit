@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Card } from '../components/card';
 import { RankedCard } from '../components/ranked_card';
 import { Shelf } from '../components/shelf';
@@ -9,9 +9,8 @@ import { use_trending } from '../use_trending';
 import { discover_route, mine_route } from '../../navigation/route';
 import { use_library_titles } from '../../library/use_library_titles';
 import type { Library } from '../../library/use_library';
-import { use_transfers } from '../../torrents/transfer_store';
+import { use_downloaded_title_ids } from '../../torrents/transfer_store';
 import { OfflineBar } from '../../ui/offline/offline_bar';
-import { downloaded_title_ids } from '../../ui/offline/use_online';
 import { PullToRefresh } from '../../ui/pull_to_refresh';
 import { ContinueRow } from './home_continue';
 import { TrendingHero } from './home_hero';
@@ -19,7 +18,7 @@ import { TrendingHero } from './home_hero';
 const TRENDING_COUNT = 10;
 const WANT_QUERY = { shelf: 'want', kind: 'all', sort: 'recent', page: 1 } as const;
 
-function TrendingRow({ library, only_ids }: { library: Library; only_ids?: Set<string> | null }) {
+function TrendingRow({ library, only_ids }: { library: Library; only_ids?: ReadonlySet<string> | null }) {
   const { resource, retry } = use_trending({});
   if (awaiting_items(resource)) return <ShelfSkeleton title="Trending now" />;
   if (resource.status === 'error') return <CatalogStatus error={resource.error} retry={retry} />;
@@ -32,7 +31,7 @@ function TrendingRow({ library, only_ids }: { library: Library; only_ids?: Set<s
   </Shelf>;
 }
 
-function WantRow({ library, only_ids }: { library: Library; only_ids?: Set<string> | null }) {
+function WantRow({ library, only_ids }: { library: Library; only_ids?: ReadonlySet<string> | null }) {
   const { resource, retry } = use_library_titles(WANT_QUERY, library);
   if (resource.status === 'error') return <CatalogStatus error={resource.error} retry={retry} />;
   if (resource.status !== 'ready') return null;
@@ -46,18 +45,15 @@ function WantRow({ library, only_ids }: { library: Library; only_ids?: Set<strin
 }
 
 export function Home({ library }: { library: Library }) {
-  const { transfers } = use_transfers();
   const [downloaded_only, set_downloaded_only] = useState(false);
   const [refresh_key, set_refresh_key] = useState(0);
-  const downloaded_ids = useMemo(() => downloaded_title_ids(transfers), [transfers]);
-  const filter_ids = downloaded_only ? downloaded_ids : null;
+  const filter_ids = use_downloaded_title_ids(downloaded_only);
 
   return <PullToRefresh on_refresh={() => { library.refresh(); set_refresh_key(count => count + 1); }}>
     <TrendingHero key={`hero:${refresh_key}`} library={library} />
     <div className="home-shelves page-gutter" key={`shelves:${refresh_key}`}>
       <OfflineBar
         downloaded_only={downloaded_only}
-        downloaded_count={downloaded_ids.size}
         on_toggle_downloaded={() => set_downloaded_only(value => !value)}
       />
       <ContinueRow library={library} only_ids={filter_ids} />

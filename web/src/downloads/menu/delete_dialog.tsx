@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { error_message } from '../../catalog/client';
 import { use_dialog_back } from '../../navigation/use_dialog_back';
 import { delete_transfer } from '../../torrents/api';
-import { remove_transfer, upsert_transfer } from '../../torrents/transfer_store';
+import { finish_deletion, hide_for_deletion, refresh_transfers, remove_transfer } from '../../torrents/transfer_store';
 import type { Transfer } from '../../torrents/types';
 import { show_toast } from '../../ui/toast/toast_store';
 
@@ -11,28 +11,30 @@ export type Deletion = { heading: string; body: string; transfers: Transfer[] };
 const UNDO_WINDOW_MS = 5000;
 
 export async function delete_downloads(transfers: readonly Transfer[]) {
-  if (!transfers.length) return;
-  const copy = [...transfers];
-  for (const transfer of copy) remove_transfer(transfer.id);
-  let cancelled = false;
-
-  const timer = window.setTimeout(() => {
-    if (cancelled) return;
-    for (const transfer of copy) {
-      void delete_transfer(transfer.id, true).catch(() => upsert_transfer(transfer));
+  const ids = hide_for_deletion(transfers);
+  if (!ids.length) return;
+  const timer = window.setTimeout(async () => {
+    const results = await Promise.allSettled(ids.map(async id => {
+      await delete_transfer(id, true);
+      remove_transfer(id);
+    }));
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) {
+      show_toast({ tone: 'error', message: 'Could not delete: ' + error_message(failed.reason) });
+      await refresh_transfers();
     }
+    finish_deletion(ids);
   }, UNDO_WINDOW_MS);
 
-  const label = copy.length === 1 ? `Deleted "${copy[0]?.name ?? 'item'}"` : `Deleted ${copy.length} items`;
+  const label = ids.length === 1 ? `Deleting "${transfers[0]?.name ?? 'item'}"` : `Deleting ${ids.length} items`;
   show_toast({
     message: label,
     duration_ms: UNDO_WINDOW_MS,
     action: {
       label: 'Undo',
       on_click: () => {
-        cancelled = true;
         window.clearTimeout(timer);
-        for (const transfer of copy) upsert_transfer(transfer);
+        finish_deletion(ids);
       },
     },
   });

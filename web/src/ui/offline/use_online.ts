@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { series_id } from '../../downloads/titles';
 import { listen_network_changed } from '../../platform/android_player';
-import type { Transfer } from '../../torrents/types';
+import { downloaded_title_ids } from '../../torrents/transfer_store';
 
 function is_navigator_online(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -24,26 +23,6 @@ function use_online(): boolean {
   }, []);
 
   return online;
-}
-
-function downloaded_title_ids(transfers: readonly Transfer[]): Set<string> {
-  const ids = new Set<string>();
-  for (const transfer of transfers) {
-    if (transfer.kind !== 'download') continue;
-    const ready = transfer.state === 'completed' || transfer.state === 'seeding' || transfer.progress >= 1 || transfer.readiness.state === 'ready';
-    if (!ready) continue;
-    if (transfer.title_id) {
-      ids.add(transfer.title_id);
-      ids.add(series_id(transfer.title_id));
-    }
-    for (const file of transfer.files) {
-      if (file.title_id) {
-        ids.add(file.title_id);
-        ids.add(series_id(file.title_id));
-      }
-    }
-  }
-  return ids;
 }
 
 export { downloaded_title_ids, use_online };

@@ -4,11 +4,15 @@ mod engine_view;
 mod entry;
 pub mod evict;
 mod events;
+pub mod notification;
+#[cfg(test)]
+mod lifecycle;
 pub mod model;
 pub mod pick;
 pub mod prebuffer;
 mod reader;
 mod record;
+mod replacement;
 pub mod routes;
 mod schedule;
 mod season;
@@ -16,11 +20,12 @@ pub mod snapshot;
 mod startup;
 pub mod storage;
 mod store;
+pub(crate) mod watched;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use librqbit::Session;
@@ -34,7 +39,7 @@ pub use record::{Choice, Pick};
 #[cfg(test)]
 pub use record::{FileRecord, Record};
 pub use season::SeasonRequest;
-pub use store::{create_tables, watched_ids};
+pub use store::create_tables;
 
 use crate::bandwidth::Bandwidth;
 use crate::search::Search;
@@ -52,12 +57,16 @@ pub struct Transfers {
     pub session_folder: PathBuf,
     settings: RwLock<Settings>,
     entries: Mutex<HashMap<String, Entry>>,
+    mutations: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     events: broadcast::Sender<TransferEvent>,
     pub resolved: Notify,
     pub importing: AtomicBool,
     pub prebuffers: prebuffer::Prebuffers,
     wake: Notify,
     pub followed_wake: Notify,
+    pub(crate) follow_edit: tokio::sync::Mutex<()>,
+    pub(crate) follow_changes: tokio::sync::watch::Sender<()>,
+    persistence: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub fn now() -> i64 {
@@ -83,12 +92,16 @@ impl Transfers {
             session_folder,
             settings: RwLock::new(settings),
             entries: Mutex::default(),
+            mutations: Mutex::default(),
             events: broadcast::channel(EVENT_BUFFER).0,
             resolved: Notify::new(),
             importing: AtomicBool::new(false),
             prebuffers: prebuffer::Prebuffers::default(),
             wake: Notify::new(),
             followed_wake: Notify::new(),
+            follow_edit: tokio::sync::Mutex::default(),
+            follow_changes: tokio::sync::watch::channel(()).0,
+            persistence: Arc::default(),
         })
     }
 
@@ -98,6 +111,19 @@ impl Transfers {
 
     pub fn entries(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
         self.entries.lock().expect("transfers lock")
+    }
+
+    pub(crate) async fn mutation(&self, hash: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.mutations.lock().expect("transfer mutation locks");
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            locks.get(hash).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.insert(hash.to_owned(), Arc::downgrade(&lock));
+                lock
+            })
+        };
+        lock.lock_owned().await
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<TransferEvent> {
@@ -113,31 +139,51 @@ impl Transfers {
     }
 
     pub async fn persist(&self, info_hash: &str) -> AppResult<()> {
-        let saved = self
-            .entries()
-            .get(info_hash)
-            .map(|entry| (entry.record.clone(), entry.files.clone(), entry.queue_rank));
-        let Some((record, files, rank)) = saved else { return Ok(()) };
-        self.db
+        let guard = self.persistence.clone().lock_owned().await;
+        let pending = {
+            let entries = self.entries();
+            let Some(entry) = entries.get(info_hash).filter(|entry| entry.needs_save()) else {
+                return Ok(());
+            };
+            entry.pending_save()
+        };
+        let (_guard, saved) = self
+            .db
             .run(move |conn| {
-                store::save(conn, &record, &files)?;
-                crate::queue::save_rank(conn, &record.info_hash, rank)
+                store::save(conn, &pending.record, pending.files.as_deref(), pending.rank)?;
+                Ok((guard, pending))
             })
-            .await
+            .await?;
+        if let Some(entry) = self.entries().get_mut(info_hash) {
+            entry.mark_saved(saved.record, saved.files);
+        }
+        Ok(())
     }
 
-    pub async fn update_settings(self: &Arc<Self>, settings: Settings) -> AppResult<Settings> {
-        let settings = settings.validated()?;
-        let moved = settings.download_dir != self.settings().download_dir;
-        let saved = settings.clone();
-        self.db.run(move |conn| crate::settings::save(conn, &saved)).await?;
-        *self.settings.write().expect("settings lock") = settings.clone();
-        self.bandwidth.reschedule();
-        if moved {
-            let transfers = Arc::clone(self);
-            tokio::spawn(async move { transfers.relocate_all().await });
-        }
-        self.wake();
-        Ok(settings)
+    pub async fn change_settings(
+        self: &Arc<Self>,
+        prepare: impl FnOnce(&Settings) -> AppResult<Settings> + Send + 'static,
+        restore: impl FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()> + Send + 'static,
+    ) -> AppResult<Settings> {
+        let transfers = Arc::clone(self);
+        self.db
+            .run(move |conn| {
+                let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let current = transfers.settings();
+                let settings = prepare(&current)?.validated()?;
+                crate::settings::save(&tx, &settings)?;
+                restore(&tx)?;
+                let mut live = transfers.settings.write().expect("settings lock");
+                tx.commit()?;
+                *live = settings.clone();
+                drop(live);
+                transfers.bandwidth.reschedule();
+                transfers.wake();
+                if current.download_dir != settings.download_dir {
+                    tokio::spawn(async move { transfers.relocate_all().await });
+                }
+                Ok(settings)
+            })
+            .await
     }
 }

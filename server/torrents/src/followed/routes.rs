@@ -34,6 +34,23 @@ pub async fn list(State(torrents): State<Torrents>) -> AppResult<Json<FollowedSh
     Ok(Json(FollowedShows { shows }))
 }
 
+async fn edit<T: Send + 'static>(
+    torrents: &Torrents,
+    change: impl FnOnce(&mut rusqlite::Connection) -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    let transfers = torrents.transfers().await.ok();
+    let _guard = match &transfers {
+        Some(transfers) => Some(transfers.follow_edit.lock().await),
+        None => None,
+    };
+    let result = torrents.db().run(change).await?;
+    if let Some(transfers) = &transfers {
+        transfers.follow_changes.send_replace(());
+        transfers.notify_followed();
+    }
+    Ok(result)
+}
+
 pub async fn upsert(
     State(torrents): State<Torrents>,
     Path(series_id): Path<String>,
@@ -42,15 +59,8 @@ pub async fn upsert(
     let TitleId::Title(series) = TitleId::parse(&series_id)? else {
         return Err(AppError::bad_request("Follow requires a series id, not an episode id."));
     };
-    let series_for_db = series.clone();
     let profile = body.quality_profile.map(Some);
-    let show = torrents
-        .db()
-        .run(move |conn| store::upsert(conn, &series_for_db, body.ahead_count, profile, now()))
-        .await?;
-    if let Ok(transfers) = torrents.transfers().await {
-        transfers.notify_followed();
-    }
+    let show = edit(&torrents, move |conn| store::upsert(conn, &series, body.ahead_count, profile, now())).await?;
     Ok(Json(show))
 }
 
@@ -58,6 +68,6 @@ pub async fn remove(State(torrents): State<Torrents>, Path(series_id): Path<Stri
     let TitleId::Title(series) = TitleId::parse(&series_id)? else {
         return Err(AppError::bad_request("Unfollow requires a series id, not an episode id."));
     };
-    torrents.db().run(move |conn| store::remove(conn, &series)).await?;
+    edit(&torrents, move |conn| store::remove(conn, &series)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -368,3 +368,463 @@ fn show_prefs_are_isolated_per_profile_and_cascade_on_delete() {
     assert_eq!(remaining, 1);
     assert_eq!(show_prefs::get(&conn, alice.id, "tt500").unwrap().audio_lang.as_deref(), Some("jpn"));
 }
+
+struct TempDataDir(std::path::PathBuf);
+
+impl TempDataDir {
+    fn new(label: &str) -> Self {
+        let nonce: u64 = rand::random();
+        let path = std::env::temp_dir().join(format!("watchit-profiles-test-{label}-{nonce:x}"));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.0.clone()
+    }
+}
+
+impl Drop for TempDataDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn session_headers(token: &str) -> axum::http::HeaderMap {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(watchit_core::SESSION_HEADER, token.parse().unwrap());
+    headers
+}
+
+#[test]
+fn viewer_cache_expires_entries_evicts_at_capacity_and_rejects_stale_stores() {
+    use std::time::{Duration, Instant};
+
+    use watchit_core::Viewer;
+
+    use crate::cache::{LookupResult, ViewerCache};
+
+    let cache = ViewerCache::with_ttl_and_capacity(Duration::from_secs(30), 2);
+    let base = Instant::now();
+    let digest_a = [1u8; 32];
+    let digest_b = [2u8; 32];
+    let digest_c = [3u8; 32];
+    let viewer_a = Viewer { profile: 1, admin: true };
+    let viewer_b = Viewer { profile: 2, admin: false };
+    let viewer_c = Viewer { profile: 3, admin: false };
+
+    let LookupResult::Miss { generation } = cache.lookup_session(&digest_a, base) else {
+        panic!("expected initial miss");
+    };
+    cache.store_session(digest_a, viewer_a, generation, base);
+
+    assert!(matches!(
+        cache.lookup_session(&digest_a, base + Duration::from_secs(29)),
+        LookupResult::Hit(v) if v.profile == 1 && v.admin
+    ));
+    assert!(matches!(
+        cache.lookup_session(&digest_a, base + Duration::from_secs(30)),
+        LookupResult::Miss { .. }
+    ));
+
+    let LookupResult::Miss { generation } = cache.lookup_session(&digest_a, base) else {
+        panic!("expected miss after expiry eviction");
+    };
+    cache.store_session(digest_a, viewer_a, generation, base);
+    let LookupResult::Miss { generation } = cache.lookup_session(&digest_b, base + Duration::from_secs(1)) else {
+        panic!("expected miss for b");
+    };
+    cache.store_session(digest_b, viewer_b, generation, base + Duration::from_secs(1));
+    let LookupResult::Miss { generation } = cache.lookup_session(&digest_c, base + Duration::from_secs(2)) else {
+        panic!("expected miss for c");
+    };
+    cache.store_session(digest_c, viewer_c, generation, base + Duration::from_secs(2));
+
+    assert!(matches!(
+        cache.lookup_session(&digest_a, base + Duration::from_secs(2)),
+        LookupResult::Miss { .. }
+    ));
+    assert!(matches!(
+        cache.lookup_session(&digest_b, base + Duration::from_secs(2)),
+        LookupResult::Hit(v) if v.profile == 2
+    ));
+    assert!(matches!(
+        cache.lookup_session(&digest_c, base + Duration::from_secs(2)),
+        LookupResult::Hit(v) if v.profile == 3
+    ));
+
+    let LookupResult::Miss { generation: stale_gen } = cache.lookup_session(&digest_a, base + Duration::from_secs(2)) else {
+        panic!("expected miss");
+    };
+    let guard = cache.begin_token_mutation(digest_a);
+    let LookupResult::Miss { generation: during_gen } = cache.lookup_session(&digest_a, base + Duration::from_secs(2)) else {
+        panic!("expected miss during mutation");
+    };
+    cache.store_session(digest_a, viewer_a, during_gen, base + Duration::from_secs(2));
+    assert!(matches!(
+        cache.lookup_session(&digest_a, base + Duration::from_secs(2)),
+        LookupResult::Miss { .. }
+    ));
+    drop(guard);
+
+    cache.store_session(digest_a, viewer_a, stale_gen, base + Duration::from_secs(2));
+    cache.store_session(digest_a, viewer_a, during_gen, base + Duration::from_secs(2));
+    assert!(matches!(
+        cache.lookup_session(&digest_a, base + Duration::from_secs(2)),
+        LookupResult::Miss { .. }
+    ));
+}
+
+#[test]
+fn profiles_cache_invalidates_immediately_on_logout_switch_revoke_update_delete_and_restore() {
+    use std::net::SocketAddr;
+
+    use axum::extract::{ConnectInfo, State};
+    use axum::http::HeaderMap;
+    use watchit_core::{Context, JsonBody, Viewer};
+
+    use crate::Profiles;
+    use crate::pin::{self, PinChange, SignIn};
+    use crate::profile::{self as profile_mod, DeleteProfile};
+    use crate::session as session_mod;
+    use crate::target::ProfileId;
+
+    let dir = TempDataDir::new("invalidation");
+    let context = Context::open(dir.path()).unwrap();
+    let profiles = Profiles::open(&context).unwrap();
+    let client: SocketAddr = "127.0.0.1:41000".parse().unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let (alice, bob) = context
+            .db
+            .run(|conn| {
+                let alice = profile::create(conn, "Alice")?;
+                let bob = profile::create(conn, "Bob")?;
+                Ok((alice, bob))
+            })
+            .await
+            .unwrap();
+
+        let (_, axum::Json(alice_session_1)) = session_mod::sign_in(
+            State(profiles.clone()),
+            ConnectInfo(client),
+            HeaderMap::new(),
+            ProfileId(alice.id),
+            JsonBody(SignIn { pin: None }),
+        )
+        .await
+        .unwrap();
+        let (_, axum::Json(alice_session_2)) = session_mod::sign_in(
+            State(profiles.clone()),
+            ConnectInfo(client),
+            HeaderMap::new(),
+            ProfileId(alice.id),
+            JsonBody(SignIn { pin: None }),
+        )
+        .await
+        .unwrap();
+        let (_, axum::Json(bob_session)) = session_mod::sign_in(
+            State(profiles.clone()),
+            ConnectInfo(client),
+            HeaderMap::new(),
+            ProfileId(bob.id),
+            JsonBody(SignIn { pin: None }),
+        )
+        .await
+        .unwrap();
+
+        let alice_viewer = profiles.session_viewer(&alice_session_1.token).await.unwrap().unwrap();
+        assert_eq!((alice_viewer.profile, alice_viewer.admin), (alice.id, true));
+        assert_eq!(profiles.session_viewer(&alice_session_2.token).await.unwrap().unwrap().profile, alice.id);
+        assert_eq!(profiles.session_viewer(&bob_session.token).await.unwrap().unwrap().profile, bob.id);
+        assert_eq!(profiles.viewer(bob.id).await.unwrap().map(|v| (v.profile, v.admin)), Some((bob.id, false)));
+
+        let _ = session_mod::sign_out(State(profiles.clone()), session_headers(&alice_session_1.token))
+            .await
+            .unwrap();
+        assert!(profiles.session_viewer(&alice_session_1.token).await.unwrap().is_none());
+        assert_eq!(profiles.session_viewer(&alice_session_2.token).await.unwrap().unwrap().profile, alice.id);
+
+        let (_, axum::Json(switched)) = session_mod::sign_in(
+            State(profiles.clone()),
+            ConnectInfo(client),
+            session_headers(&alice_session_2.token),
+            ProfileId(alice.id),
+            JsonBody(SignIn { pin: None }),
+        )
+        .await
+        .unwrap();
+        assert!(profiles.session_viewer(&alice_session_2.token).await.unwrap().is_none());
+        assert_eq!(profiles.session_viewer(&switched.token).await.unwrap().unwrap().profile, alice.id);
+
+        let (_, axum::Json(alice_extra)) = session_mod::sign_in(
+            State(profiles.clone()),
+            ConnectInfo(client),
+            HeaderMap::new(),
+            ProfileId(alice.id),
+            JsonBody(SignIn { pin: None }),
+        )
+        .await
+        .unwrap();
+        assert!(profiles.session_viewer(&alice_extra.token).await.unwrap().is_some());
+
+        let _ = pin::change(
+            State(profiles.clone()),
+            Viewer { profile: alice.id, admin: true },
+            ConnectInfo(client),
+            session_headers(&switched.token),
+            ProfileId(alice.id),
+            JsonBody(PinChange {
+                current_pin: None,
+                pin: Some(pin("1234")),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(profiles.session_viewer(&alice_extra.token).await.unwrap().is_none());
+        assert_eq!(profiles.session_viewer(&switched.token).await.unwrap().unwrap().profile, alice.id);
+
+        let _ = profile_mod::update(
+            State(profiles.clone()),
+            Viewer { profile: alice.id, admin: true },
+            ProfileId(bob.id),
+            JsonBody(ProfilePatch {
+                name: None,
+                is_admin: Some(true),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(profiles.session_viewer(&bob_session.token).await.unwrap().map(|v| v.admin), Some(true));
+        assert_eq!(profiles.viewer(bob.id).await.unwrap().map(|v| v.admin), Some(true));
+
+        let _ = profile_mod::update(
+            State(profiles.clone()),
+            Viewer { profile: alice.id, admin: true },
+            ProfileId(bob.id),
+            JsonBody(ProfilePatch {
+                name: None,
+                is_admin: Some(false),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(profiles.session_viewer(&bob_session.token).await.unwrap().map(|v| v.admin), Some(false));
+        assert_eq!(profiles.viewer(bob.id).await.unwrap().map(|v| v.admin), Some(false));
+
+        let _ = profile_mod::delete(
+            State(profiles.clone()),
+            Viewer { profile: alice.id, admin: true },
+            ProfileId(bob.id),
+            JsonBody(DeleteProfile {
+                confirm: "Bob".to_owned(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(profiles.session_viewer(&bob_session.token).await.unwrap().is_none());
+        assert!(profiles.viewer(bob.id).await.unwrap().is_none());
+
+        let token_before_restore = switched.token.clone();
+        assert!(profiles.session_viewer(&token_before_restore).await.unwrap().is_some());
+        context
+            .db
+            .run(move |conn| session::delete(conn, &token_before_restore))
+            .await
+            .unwrap();
+        assert!(profiles.session_viewer(&switched.token).await.unwrap().is_some());
+        profiles.invalidate_all();
+        assert!(profiles.session_viewer(&switched.token).await.unwrap().is_none());
+    });
+}
+
+#[test]
+fn concurrent_revoke_and_lookup_never_resurrect_revoked_session() {
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::extract::{ConnectInfo, State};
+    use axum::http::HeaderMap;
+    use watchit_core::{Context, JsonBody, Viewer};
+
+    use crate::Profiles;
+    use crate::pin::{self, PinChange, SignIn};
+    use crate::session as session_mod;
+    use crate::target::ProfileId;
+
+    let dir = TempDataDir::new("concurrent-revoke");
+    let context = Context::open(dir.path()).unwrap();
+    let profiles = Profiles::open(&context).unwrap();
+    let client: SocketAddr = "127.0.0.1:41001".parse().unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let alice = context
+            .db
+            .run(|conn| profile::create(conn, "Alice"))
+            .await
+            .unwrap();
+
+        for round in 0..20 {
+            let (_, axum::Json(session_a)) = session_mod::sign_in(
+                State(profiles.clone()),
+                ConnectInfo(client),
+                HeaderMap::new(),
+                ProfileId(alice.id),
+                JsonBody(SignIn { pin: None }),
+            )
+            .await
+            .unwrap();
+            let (_, axum::Json(session_b)) = session_mod::sign_in(
+                State(profiles.clone()),
+                ConnectInfo(client),
+                HeaderMap::new(),
+                ProfileId(alice.id),
+                JsonBody(SignIn { pin: None }),
+            )
+            .await
+            .unwrap();
+
+            assert!(profiles.session_viewer(&session_a.token).await.unwrap().is_some());
+            assert!(profiles.session_viewer(&session_b.token).await.unwrap().is_some());
+
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut readers = Vec::new();
+            for _ in 0..4 {
+                let profiles = profiles.clone();
+                let token = session_a.token.clone();
+                let stop = Arc::clone(&stop);
+                readers.push(tokio::spawn(async move {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = profiles.session_viewer(&token).await.unwrap();
+                    }
+                }));
+            }
+
+            if round % 2 == 0 {
+                let _ = session_mod::sign_out(State(profiles.clone()), session_headers(&session_a.token))
+                    .await
+                    .unwrap();
+            } else {
+                let _ = pin::change(
+                    State(profiles.clone()),
+                    Viewer { profile: alice.id, admin: true },
+                    ConnectInfo(client),
+                    session_headers(&session_b.token),
+                    ProfileId(alice.id),
+                    JsonBody(PinChange {
+                        current_pin: None,
+                        pin: None,
+                    }),
+                )
+                .await
+                .unwrap();
+            }
+
+            stop.store(true, Ordering::Relaxed);
+            for reader in readers {
+                reader.await.unwrap();
+            }
+
+            assert!(
+                profiles.session_viewer(&session_a.token).await.unwrap().is_none(),
+                "stale session served after round {round}"
+            );
+        }
+    });
+}
+
+#[test]
+fn cancelled_async_mutation_keeps_guard_active_until_db_commit() {
+    use std::net::SocketAddr;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use axum::extract::{ConnectInfo, State};
+    use axum::http::HeaderMap;
+    use watchit_core::{Context, JsonBody};
+
+    use crate::Profiles;
+    use crate::pin::SignIn;
+    use crate::session as session_mod;
+    use crate::target::ProfileId;
+
+    let dir = TempDataDir::new("cancel-guard");
+    let context = Context::open(dir.path()).unwrap();
+    let profiles = Profiles::open(&context).unwrap();
+    let client: SocketAddr = "127.0.0.1:41002".parse().unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let alice = context
+            .db
+            .run(|conn| profile::create(conn, "Alice"))
+            .await
+            .unwrap();
+        let (_, axum::Json(session_a)) = session_mod::sign_in(
+            State(profiles.clone()),
+            ConnectInfo(client),
+            HeaderMap::new(),
+            ProfileId(alice.id),
+            JsonBody(SignIn { pin: None }),
+        )
+        .await
+        .unwrap();
+
+        assert!(profiles.session_viewer(&session_a.token).await.unwrap().is_some());
+
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let db_path = context.paths.database();
+        let locker = std::thread::spawn(move || {
+            let conn = Connection::open(db_path).unwrap();
+            conn.execute_batch("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;").unwrap();
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            conn.execute_batch("COMMIT;").unwrap();
+        });
+        locked_rx.recv().unwrap();
+
+        let sign_out_profiles = profiles.clone();
+        let sign_out_token = session_a.token.clone();
+        let sign_out_task = tokio::spawn(async move {
+            let _ = session_mod::sign_out(State(sign_out_profiles), session_headers(&sign_out_token)).await;
+        });
+
+        std::thread::sleep(Duration::from_millis(30));
+        sign_out_task.abort();
+        let _ = sign_out_task.await;
+
+        let _ = profiles.session_viewer(&session_a.token).await.unwrap();
+
+        release_tx.send(()).unwrap();
+        locker.join().unwrap();
+
+        let mut cleared = false;
+        for _ in 0..100 {
+            if profiles.session_viewer(&session_a.token).await.unwrap().is_none() {
+                cleared = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cleared, "cancelled sign_out left stale session cached after commit");
+    });
+}

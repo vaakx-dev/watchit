@@ -1,11 +1,34 @@
-use rusqlite::Connection;
-use watchit_core::AppResult;
+use rusqlite::{Connection, OptionalExtension};
+use watchit_core::{AppResult, Db};
 
 pub(crate) const TOP_RATED_ORDER: &str =
     "(imdb_rating IS NOT NULL AND COALESCE(popularity, 0) >= 0.2) DESC, imdb_rating DESC, year DESC, title COLLATE NOCASE, id";
 const BROWSE_ORDER: &str = "year DESC, title COLLATE NOCASE, id";
+const PARTIAL_KIND_INDEXES: [&str; 4] = [
+    "titles_kind_year",
+    "titles_kind_title",
+    "titles_kind_top_rated",
+    "titles_kind_ranked",
+];
+
+fn drop_unscoped_kind_indexes(conn: &Connection) -> AppResult<()> {
+    for name in PARTIAL_KIND_INDEXES {
+        let definition: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if definition.is_some_and(|sql| !sql.contains("WHERE kind <> 'episode'")) {
+            conn.execute_batch(&format!("DROP INDEX IF EXISTS {name};"))?;
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn create(conn: &Connection) -> AppResult<()> {
+    drop_unscoped_kind_indexes(conn)?;
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS titles (
             id TEXT PRIMARY KEY,
@@ -51,19 +74,19 @@ pub(crate) fn create(conn: &Connection) -> AppResult<()> {
         CREATE TABLE IF NOT EXISTS catalog_settings (key TEXT PRIMARY KEY, value REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS titles_browse_year ON titles({BROWSE_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_browse_title ON titles(title COLLATE NOCASE, id) WHERE kind <> 'episode';
-        CREATE INDEX IF NOT EXISTS titles_kind_year ON titles(kind, {BROWSE_ORDER});
-        CREATE INDEX IF NOT EXISTS titles_kind_title ON titles(kind, title COLLATE NOCASE, id);
+        CREATE INDEX IF NOT EXISTS titles_kind_year ON titles(kind, {BROWSE_ORDER}) WHERE kind <> 'episode';
+        CREATE INDEX IF NOT EXISTS titles_kind_title ON titles(kind, title COLLATE NOCASE, id) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_anime_year ON titles(anime, {BROWSE_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_anime_title ON titles(anime, title COLLATE NOCASE, id) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_top_rated ON titles({TOP_RATED_ORDER}) WHERE kind <> 'episode';
-        CREATE INDEX IF NOT EXISTS titles_kind_top_rated ON titles(kind, {TOP_RATED_ORDER});
+        CREATE INDEX IF NOT EXISTS titles_kind_top_rated ON titles(kind, {TOP_RATED_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_anime_top_rated ON titles(anime, {TOP_RATED_ORDER}) WHERE kind <> 'episode';
         DROP INDEX IF EXISTS titles_browse_trending;
         DROP INDEX IF EXISTS titles_kind_trending;
         DROP INDEX IF EXISTS titles_anime_trending;
         DROP INDEX IF EXISTS titles_series;
         CREATE INDEX IF NOT EXISTS titles_browse_ranked ON titles(trending_rank IS NULL, trending_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
-        CREATE INDEX IF NOT EXISTS titles_kind_ranked ON titles(kind, trending_rank IS NULL, trending_rank, {BROWSE_ORDER});
+        CREATE INDEX IF NOT EXISTS titles_kind_ranked ON titles(kind, trending_rank IS NULL, trending_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_anime_ranked ON titles(anime, anime_rank IS NULL, anime_rank, {BROWSE_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_trending_active ON titles(trending_rank, kind DESC, id) WHERE trending_rank IS NOT NULL AND kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_kind_trending_active ON titles(kind, trending_rank, id) WHERE trending_rank IS NOT NULL;
@@ -72,5 +95,6 @@ pub(crate) fn create(conn: &Connection) -> AppResult<()> {
         CREATE INDEX IF NOT EXISTS title_genres_genre ON title_genres(genre_id, title_id);
         CREATE INDEX IF NOT EXISTS trending_title ON trending(id, kind, day);"
     ))?;
+    Db::optimize_connection(conn)?;
     Ok(())
 }

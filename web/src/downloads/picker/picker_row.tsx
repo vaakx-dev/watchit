@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowDownToLine, Check, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 import { percent } from '../../torrents/format';
 import { recommended_reason, source_pills, speed_indicator, technical_details, torrent_headline } from '../../torrents/source_display';
-import { use_transfers } from '../../torrents/transfer_store';
+import { use_transfer_selector } from '../../torrents/transfer_store';
 import type { TorrentResult } from '../../torrents/types';
 import { ReadinessNote } from '../readiness/readiness_note';
 
@@ -10,8 +10,7 @@ type Props = { result: TorrentResult; season: boolean; recommended: boolean; dis
 
 export function PickerRow({ result, season, recommended, disabled, on_download }: Props) {
   const [expanded, set_expanded] = useState(false);
-  const { transfers } = use_transfers();
-  const transfer = transfers.find(item => item.info_hash === result.info_hash);
+  const transfer = use_transfer_selector(state => state.transfers.find(item => item.info_hash === result.info_hash) ?? null);
   const downloading = transfer?.kind === 'download';
   const complete = Boolean(downloading && transfer && transfer.progress >= 1);
   const { quality, size } = torrent_headline(result);

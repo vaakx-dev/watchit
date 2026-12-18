@@ -4,7 +4,6 @@ use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 use watchit_core::{AppError, AppResult, Db};
 
-use crate::clock::now_ms;
 use crate::pairing::{PingResponse, normalize_base_url};
 use crate::state::{self, SyncRecord};
 use crate::store::{self, SyncPeer, Transport};
@@ -23,15 +22,15 @@ pub struct ProbeOutcome {
 pub struct ExchangeRequest {
     pub peer_id: String,
     pub peer_name: String,
-    pub since_ts: i64,
-    #[serde(default)]
+    pub revision: i64,
+    pub since_revision: i64,
     pub changes: Vec<SyncRecord>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExchangeResponse {
-    pub server_ts: i64,
-    #[serde(default)]
+    pub revision: i64,
+    pub acknowledged_revision: i64,
     pub changes: Vec<SyncRecord>,
 }
 
@@ -54,9 +53,11 @@ pub async fn probe_peer(client: &reqwest::Client, peer: &SyncPeer) -> ProbeOutco
 
     let tailscale_handle = tailscale_candidate.map(|url| {
         let client = client.clone();
+        let expected = peer.peer_id.clone();
         tokio::spawn(async move {
             ping(&client, &url, TAILSCALE_PROBE_TIMEOUT)
                 .await
+                .filter(|device| device.device_id == expected)
                 .map(|_| url)
         })
     });
@@ -64,9 +65,11 @@ pub async fn probe_peer(client: &reqwest::Client, peer: &SyncPeer) -> ProbeOutco
     let mut lan_probes = tokio::task::JoinSet::new();
     for base in lan_candidates {
         let client = client.clone();
+        let expected = peer.peer_id.clone();
         lan_probes.spawn(async move {
             ping(&client, &base, LAN_PROBE_TIMEOUT)
                 .await
+                .filter(|device| device.device_id == expected)
                 .map(|_| base)
         });
     }
@@ -104,16 +107,23 @@ pub async fn exchange_with_peer(
     db: &Db,
     peer: &SyncPeer,
     active_url: &str,
-) -> AppResult<i64> {
-    let local_device = db.run(|conn| store::ensure_device(conn)).await?;
-    let since_ts = peer.last_synced_at.unwrap_or(0);
-    let (_, outgoing) = db.run(move |conn| state::export_changes(conn, since_ts)).await?;
-    let request = ExchangeRequest {
-        peer_id: local_device.device_id,
-        peer_name: local_device.device_name,
-        since_ts,
-        changes: outgoing,
-    };
+) -> AppResult<ExchangeResponse> {
+    let token_hash = store::hash_token(&peer.token);
+    let request = db
+        .run(move |conn| {
+            let device = store::ensure_device(conn)?;
+            let (sent, received) = state::peer_cursors(conn, &token_hash)?;
+            let (revision, changes) = state::export_changes(conn, sent)?;
+            let request = ExchangeRequest {
+                peer_id: device.device_id,
+                peer_name: device.device_name,
+                revision,
+                since_revision: received,
+                changes,
+            };
+            Ok(request)
+        })
+        .await?;
     let url = format!("{active_url}/api/sync/exchange");
     let response = client
         .post(url)
@@ -123,6 +133,9 @@ pub async fn exchange_with_peer(
         .send()
         .await
         .map_err(|error| AppError::bad_gateway(format!("Sync exchange failed: {error}")))?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(AppError::bad_gateway("The PC no longer recognizes this phone. Unpair and use a new code."));
+    }
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
@@ -132,7 +145,8 @@ pub async fn exchange_with_peer(
         .json()
         .await
         .map_err(|error| AppError::bad_gateway(format!("Invalid sync exchange response: {error}")))?;
-    let incoming = payload.changes;
-    db.run(move |conn| state::apply_changes(conn, &incoming)).await?;
-    Ok(payload.server_ts.max(now_ms()))
+    if payload.acknowledged_revision != request.revision || payload.revision < request.since_revision {
+        return Err(AppError::bad_gateway("Invalid sync acknowledgement."));
+    }
+    Ok(payload)
 }

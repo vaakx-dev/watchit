@@ -4,6 +4,7 @@ mod store;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use ts_rs::TS;
 use watchit_core::{AppError, AppResult};
 
@@ -60,6 +61,32 @@ impl Settings {
             while_watching_bps: Some(DEFAULT_WHILE_WATCHING_BPS),
             auto_remove_watched: true,
         }
+    }
+
+    pub fn portable(&self) -> AppResult<Map<String, Value>> {
+        let mut fields = self.fields()?;
+        fields.remove("download_dir");
+        Ok(fields)
+    }
+
+    fn fields(&self) -> AppResult<Map<String, Value>> {
+        match serde_json::to_value(self).map_err(AppError::internal)? {
+            Value::Object(fields) => Ok(fields),
+            _ => Err(AppError::internal("Invalid settings format")),
+        }
+    }
+
+    pub fn from_backup(download_dir: PathBuf, mut fields: Map<String, Value>) -> AppResult<Self> {
+        for key in ["download_dir", "torrent_port", "update_channel"] {
+            fields.remove(key);
+        }
+        Self::defaults(download_dir).patched(fields)
+    }
+
+    fn patched(&self, fields: Map<String, Value>) -> AppResult<Self> {
+        let mut merged = self.fields()?;
+        merged.extend(fields);
+        serde_json::from_value(merged.into()).map_err(|error| AppError::bad_request(format!("Invalid download settings: {error}")))
     }
 
     pub fn validated(mut self) -> AppResult<Self> {

@@ -1,9 +1,13 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+use watchit_mobile_lib::embedded::join_startup;
 use watchit_mobile_lib::network;
 use watchit_mobile_lib::player::{
-    build_load_payload, parse_state, validate_media_url, validate_player_volume,
-    validate_resize_mode, validate_speed, validate_subtitle_style,
+    build_load_payload, parse_state, parse_state_update, validate_media_url,
+    validate_player_volume, validate_resize_mode, validate_speed, validate_subtitle_style,
 };
 use watchit_mobile_lib::system::{
     AndroidPermissions, PermissionStatus, StorageInfo, parse_permissions, parse_storage_info,
@@ -204,4 +208,83 @@ fn buffers_latest_deep_link_and_validates_player_volume() {
     assert!(validate_player_volume(-0.1).is_err());
     assert!(validate_player_volume(1.5).is_err());
     assert!(validate_player_volume(f32::NAN).is_err());
+}
+
+#[test]
+fn parses_minimal_and_track_carrying_player_state_updates() {
+    let tick_json = r#"{
+        "active": true,
+        "playing": true,
+        "buffering": false,
+        "ended": false,
+        "position_ms": 12250,
+        "duration_ms": 7200000,
+        "buffered_ms": 48500,
+        "speed": 1.0,
+        "subtitle_offset_ms": 0,
+        "resize_mode": "fit",
+        "error": null
+    }"#;
+    let tick = parse_state_update(tick_json).unwrap();
+    assert_eq!(tick.position_ms, 12250);
+    assert_eq!(tick.audio_tracks, None);
+    assert_eq!(tick.subtitle_tracks, None);
+    let emitted = serde_json::to_string(&tick).unwrap();
+    assert!(!emitted.contains("audio_tracks"));
+    assert!(!emitted.contains("subtitle_tracks"));
+
+    let cleared_json = r#"{
+        "active": false,
+        "playing": false,
+        "buffering": false,
+        "ended": false,
+        "position_ms": 0,
+        "duration_ms": 0,
+        "buffered_ms": 0,
+        "speed": 1.0,
+        "error": null,
+        "audio_tracks": [],
+        "subtitle_tracks": []
+    }"#;
+    let cleared = parse_state_update(cleared_json).unwrap();
+    assert_eq!(cleared.audio_tracks, Some(Vec::new()));
+    assert_eq!(cleared.subtitle_tracks, Some(Vec::new()));
+    let emitted_cleared = serde_json::to_string(&cleared).unwrap();
+    assert!(emitted_cleared.contains("\"audio_tracks\":[]"));
+    assert!(emitted_cleared.contains("\"subtitle_tracks\":[]"));
+}
+
+#[test]
+fn joins_startup_concurrently_and_shuts_down_server_on_prepare_error() {
+    tauri::async_runtime::block_on(async {
+        let start = Instant::now();
+        let port = join_startup(
+            async {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                Ok(())
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                Ok(42000u16)
+            },
+            |_port| async {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(port, 42000);
+        assert!(start.elapsed() < Duration::from_millis(140));
+
+        let shut_down = Arc::new(AtomicBool::new(false));
+        let shut_down_flag = Arc::clone(&shut_down);
+        let result = join_startup(
+            async { Err("extract failed".to_string()) },
+            async { Ok(42001u16) },
+            move |_port| async move {
+                shut_down_flag.store(true, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(result, Err("extract failed".to_string()));
+        assert!(shut_down.load(Ordering::SeqCst));
+    });
 }

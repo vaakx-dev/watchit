@@ -36,6 +36,8 @@
 .download-name > a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .download-episode { flex: none; color: var(--t2); font-size: var(--type-card); font-weight: 700; }
 .download-sub { margin-top: 3px; overflow: hidden; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.download-sub:has([data-tone="waiting"], [data-tone="failed"]) { white-space: normal; overflow-wrap: anywhere; }
+.download-sub a { text-decoration: underline; text-underline-offset: 2px; }
 .download-sub > span + span::before { content: ' · '; color: var(--t3); }
 .download-sub [data-tone="ready"] { color: var(--watching); font-weight: 600; }
 .download-sub [data-tone="failed"] { color: var(--dropped); font-weight: 600; }

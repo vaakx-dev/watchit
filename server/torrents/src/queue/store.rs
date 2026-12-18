@@ -22,9 +22,9 @@ pub fn load_ranks(conn: &Connection) -> AppResult<HashMap<String, i64>> {
 }
 
 pub fn save_rank(conn: &Connection, info_hash: &str, rank: i64) -> AppResult<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO transfer_queue (info_hash, rank) VALUES (?1, ?2) ON CONFLICT (info_hash) DO UPDATE SET rank = excluded.rank",
-        params![info_hash, rank],
-    )?;
+    )?
+    .execute(params![info_hash, rank])?;
     Ok(())
 }

@@ -39,7 +39,6 @@ fn main() {
         "native_get_shake_to_report",
         "native_trigger_report_problem",
         "native_get_diagnostics",
-        "set_background_activity",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("cannot run tauri build");

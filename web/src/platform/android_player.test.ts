@@ -46,10 +46,42 @@ describe('android native Media3 player adapter', () => {
       audio: 2,
       subtitle: 1,
     });
-    expect(mapped.audio_id_map.get(1)).toBe('a0');
-    expect(mapped.audio_id_map.get(2)).toBe('a1');
-    expect(mapped.subtitle_id_map.get(1)).toBe('s0');
-    expect(mapped.subtitle_id_map.get(2)).toBe('s1');
+    expect(mapped.audio_id_map?.get(1)).toBe('a0');
+    expect(mapped.audio_id_map?.get(2)).toBe('a1');
+    expect(mapped.subtitle_id_map?.get(1)).toBe('s0');
+    expect(mapped.subtitle_id_map?.get(2)).toBe('s1');
+  });
+
+  it('omits track patches and id maps on minimal tick updates so existing tracks stay intact', () => {
+    const tick: NativePlayerState = {
+      active: true,
+      playing: true,
+      buffering: false,
+      ended: false,
+      position_ms: 92_000,
+      duration_ms: 3_600_000,
+      buffered_ms: 155_000,
+      speed: 1,
+      error: null,
+    };
+
+    const mapped = map_native_state(tick);
+    expect(mapped.patch).toEqual({
+      paused: false,
+      waiting: false,
+      ended: false,
+      time: 92,
+      duration: 3600,
+      buffered: [{ start: 0, end: 155 }],
+      speed: 1,
+      error: null,
+    });
+    expect('audio_tracks' in mapped.patch).toBe(false);
+    expect('subtitle_tracks' in mapped.patch).toBe(false);
+    expect('audio' in mapped.patch).toBe(false);
+    expect('subtitle' in mapped.patch).toBe(false);
+    expect(mapped.audio_id_map).toBeUndefined();
+    expect(mapped.subtitle_id_map).toBeUndefined();
   });
 
   it('handles unknown duration, invalid speed, buffering, and error states safely', () => {

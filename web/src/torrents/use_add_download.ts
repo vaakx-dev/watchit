@@ -26,6 +26,7 @@ export function use_add_download<T extends unknown[]>(start: (...args: T) => Pro
   return { pending, error, run };
 }
 
-export function download_file(info_hash: string, file_index: number | null, title_id: string, notify_when_ready = false) {
-  return add_transfer(info_hash, file_index === null ? null : [file_index], title_id, 'download', notify_when_ready);
+export function download_file(info_hash: string, file_index: number | null, title_id: string, notify_when_ready = false, replaces?: string) {
+  const file_indexes = file_index === null ? null : [file_index];
+  return add_transfer({ info_hash, file_indexes, title_id, kind: 'download', notify_when_ready, replaces });
 }

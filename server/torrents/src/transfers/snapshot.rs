@@ -9,25 +9,35 @@ fn ratio(part: u64, whole: u64) -> f64 {
 
 fn state(entry: &Entry, progress: &Progress) -> State {
     let Some(engine) = progress.engine_state() else {
-        return if entry.record.error.is_some() { State::Error } else { State::Metadata };
+        return match (&entry.record.error, entry.record.paused) {
+            (Some(_), _) => State::Error,
+            (None, true) => State::Paused,
+            (None, false) => State::Metadata,
+        };
     };
     match engine {
         TorrentStatsState::Error => State::Error,
         _ if entry.record.paused => State::Paused,
         TorrentStatsState::Live if progress.finished() => State::Seeding,
         _ if progress.finished() => State::Completed,
-        TorrentStatsState::Live | TorrentStatsState::Initializing { .. } => State::Downloading,
+        TorrentStatsState::Initializing { .. } => State::Verifying,
+        TorrentStatsState::Live => State::Downloading,
         TorrentStatsState::Paused => State::Queued,
+    }
+}
+
+pub(super) fn failure(entry: &Entry, progress: &Progress) -> Option<String> {
+    match progress.engine_state() {
+        Some(TorrentStatsState::Error) => Some(progress.stats.as_ref().and_then(|stats| stats.error.clone())
+            .or_else(|| entry.record.error.clone()).unwrap_or_else(|| "The torrent engine failed.".to_owned())),
+        None => entry.record.error.clone(),
+        _ => None,
     }
 }
 
 fn error(entry: &Entry, progress: &Progress, state: State) -> Option<String> {
     match state {
-        State::Error => progress
-            .stats
-            .as_ref()
-            .and_then(|stats| stats.error.clone())
-            .or_else(|| entry.record.error.clone()),
+        State::Error => failure(entry, progress),
         State::Queued => entry.slot.waiting().map(str::to_owned).or_else(|| entry.file_error.clone()),
         _ => entry.file_error.clone(),
     }
@@ -38,6 +48,7 @@ pub fn snapshot(entry: &Entry) -> Transfer {
         return Transfer {
             state: State::Moving,
             error: None,
+            verification_progress: None,
             download_bps: 0,
             upload_bps: 0,
             peers: 0,
@@ -76,6 +87,11 @@ pub fn snapshot(entry: &Entry) -> Transfer {
         size_bytes: progress.size_bytes,
         downloaded_bytes: progress.downloaded_bytes,
         progress: ratio(progress.downloaded_bytes, progress.size_bytes),
+        verification_progress: progress
+            .stats
+            .as_ref()
+            .filter(|_| state == State::Verifying)
+            .map(|stats| ratio(stats.progress_bytes, stats.total_bytes)),
         download_bps,
         upload_bps,
         peers: live.map_or(0, |live| live.snapshot.peer_stats.live),

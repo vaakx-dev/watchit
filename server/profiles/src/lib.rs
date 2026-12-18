@@ -1,4 +1,5 @@
 mod avatar;
+mod cache;
 mod clock;
 mod pin;
 mod profile;
@@ -6,10 +7,15 @@ mod session;
 mod show_prefs;
 mod target;
 
+use std::time::Instant;
+
 use axum::Router;
 use axum::routing::{get, patch, post};
 use ts_rs::{Config, ExportError, TS};
 use watchit_core::{AppResult, Context, Db, Viewer};
+
+use cache::{LookupResult, ViewerCache};
+pub use cache::MutationGuard;
 
 use pin::PinChange;
 use profile::{Profile, ProfilePatch};
@@ -22,21 +28,59 @@ mod tests;
 #[derive(Clone)]
 pub struct Profiles {
     db: Db,
+    cache: ViewerCache,
 }
 
 impl Profiles {
     pub fn open(context: &Context) -> AppResult<Self> {
         let tables = [profile::TABLE, pin::TABLES, session::TABLE, avatar::TABLE, show_prefs::TABLE].concat();
         context.db.run_blocking(|conn| Ok(conn.execute_batch(&tables)?))?;
-        Ok(Self { db: context.db.clone() })
+        Ok(Self {
+            db: context.db.clone(),
+            cache: ViewerCache::new(),
+        })
     }
 
-    pub async fn session_viewer(&self, token: String) -> AppResult<Option<Viewer>> {
-        self.db.run(move |conn| session::viewer(conn, &token)).await
+    pub async fn session_viewer(&self, token: &str) -> AppResult<Option<Viewer>> {
+        if token.is_empty() {
+            return Ok(None);
+        }
+        let digest = session::token_digest(token);
+        let now = Instant::now();
+        let generation = match self.cache.lookup_session(&digest, now) {
+            LookupResult::Hit(viewer) => return Ok(Some(viewer)),
+            LookupResult::Miss { generation } => generation,
+        };
+        let viewer = self.db.run(move |conn| session::viewer_by_digest(conn, &digest)).await?;
+        if let Some(viewer) = viewer {
+            self.cache.store_session(digest, viewer, generation, now);
+        }
+        Ok(viewer)
     }
 
     pub async fn viewer(&self, profile: i64) -> AppResult<Option<Viewer>> {
-        self.db.run(move |conn| profile::viewer(conn, profile)).await
+        let now = Instant::now();
+        let generation = match self.cache.lookup_profile(profile, now) {
+            LookupResult::Hit(viewer) => return Ok(Some(viewer)),
+            LookupResult::Miss { generation } => generation,
+        };
+        let viewer = self.db.run(move |conn| profile::viewer(conn, profile)).await?;
+        if let Some(viewer) = viewer {
+            self.cache.store_profile(profile, viewer, generation, now);
+        }
+        Ok(viewer)
+    }
+
+    pub fn begin_all_mutation(&self) -> MutationGuard {
+        self.cache.begin_all_mutation()
+    }
+
+    pub fn invalidate_profile(&self, profile: i64) {
+        self.cache.invalidate_profile(profile);
+    }
+
+    pub fn invalidate_all(&self) {
+        self.cache.invalidate_all();
     }
 }
 

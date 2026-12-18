@@ -35,6 +35,7 @@ export function EpisodeRow({ copy, artwork }: { copy: EpisodeCopy; artwork: stri
       heading: { artwork, name, detail: `${episode_code(copy)} · ${size}` },
       controls: null,
       replace: copy.transfer,
+      episode_id: copy.id,
       deletion: deletion(copy, name),
     }} />;
 }

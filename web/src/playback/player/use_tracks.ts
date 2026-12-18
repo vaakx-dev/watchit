@@ -5,7 +5,7 @@ import { track_option, type TrackOption } from './tracks';
 
 export type TrackMenu = { options: TrackOption[]; selected: number | null; select: (id: number | null) => void };
 
-type Session = { session: PlaybackSession | null; tracks: SessionTracks; restart: (at: number, tracks: SessionTracks) => void };
+type Session = { session: PlaybackSession | null; tracks: SessionTracks; restart: (tracks: SessionTracks) => void };
 
 function native_menus(engine: Engine, state: EngineState): { audio: TrackMenu; subtitles: TrackMenu } {
   return {
@@ -26,11 +26,11 @@ export function use_tracks(engine: Engine | null, state: EngineState, { session,
     const track = subtitle_tracks.find(item => item.index === id);
     if (track && !track.url) {
       set_text_subtitle(null);
-      restart(state.time, { subtitle_track: track.index });
+      restart({ subtitle_track: track.index });
       return;
     }
     set_text_subtitle(id);
-    if (burned !== null) restart(state.time, { subtitle_track: null });
+    if (burned !== null) restart({ subtitle_track: null });
     else engine?.select_subtitle(id);
   }
 
@@ -38,7 +38,7 @@ export function use_tracks(engine: Engine | null, state: EngineState, { session,
     audio: {
       options: audio_tracks.map((track, index) => track_option(track.index, track, index)),
       selected: tracks.audio_track ?? audio_tracks.find(track => track.default)?.index ?? audio_tracks[0]?.index ?? null,
-      select: (id: number | null) => { if (id !== null && id !== tracks.audio_track) restart(state.time, { audio_track: id }); },
+      select: (id: number | null) => { if (id !== null && id !== tracks.audio_track) restart({ audio_track: id }); },
     },
     subtitles: {
       options: subtitle_tracks.map((track, index) => track_option(track.index, { ...track, channels: null }, index)),

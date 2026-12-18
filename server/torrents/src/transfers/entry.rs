@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use librqbit::{TorrentStats, TorrentStatsState};
@@ -7,22 +7,33 @@ use tokio::task::AbortHandle;
 use super::engine_view::EngineView;
 use super::model::Transfer;
 use super::record::{FileRecord, Record};
+use super::store::PendingSave;
 use crate::engine::{Handle, MetadataFile};
 use crate::locations::{LibraryLink, Moving};
-use crate::queue::Slot;
+use crate::queue::{Activity, Slot};
 use crate::readiness::Tracker;
+
+const LEASE_TIMEOUT_SECONDS: i64 = 5 * 60;
 
 pub struct Entry {
     pub record: Record,
+    pub(super) notification_paused: bool,
+    pub(super) saved: Option<(Record, Vec<FileRecord>)>,
     pub files: Vec<FileRecord>,
     pub available: Vec<MetadataFile>,
     pub handle: Option<Handle>,
     pub engine: Option<EngineView>,
     pub resolving: Option<AbortHandle>,
+    pub(super) identity: Arc<()>,
+    leases: HashMap<String, i64>,
+    pub(super) transient_stream: bool,
+    pub(super) replacement_request: std::sync::Weak<()>,
+    pub(super) replacements: BTreeSet<String>,
     pub readers: usize,
     pub live_uploaded: u64,
     pub seeding_millis: u64,
     pub slot: Slot,
+    pub activity: Activity,
     pub queue_rank: i64,
     pub queue_position: Option<u32>,
     pub focus: Option<usize>,
@@ -46,15 +57,23 @@ impl Entry {
     pub fn new(record: Record, files: Vec<FileRecord>) -> Self {
         Self {
             record,
+            notification_paused: false,
+            saved: None,
             files,
             available: Vec::new(),
             handle: None,
             engine: None,
             resolving: None,
+            identity: Arc::new(()),
+            leases: HashMap::new(),
+            transient_stream: false,
+            replacement_request: std::sync::Weak::new(),
+            replacements: BTreeSet::new(),
             readers: 0,
             live_uploaded: 0,
             seeding_millis: 0,
             slot: Slot::default(),
+            activity: Activity::default(),
             queue_rank: 0,
             queue_position: None,
             focus: None,
@@ -68,11 +87,71 @@ impl Entry {
         }
     }
 
+    pub(crate) fn failed(&self) -> bool {
+        (self.handle.is_none() && self.record.error.is_some())
+            || self.engine.as_ref().is_some_and(|view| matches!(view.stats.state, TorrentStatsState::Error))
+    }
+
+    pub(super) fn needs_save(&self) -> bool {
+        self.saved.as_ref().is_none_or(|(record, files)| self.record != *record || self.files != *files)
+    }
+
+    pub(super) fn pending_save(&self) -> PendingSave {
+        let files = self
+            .saved
+            .as_ref()
+            .is_none_or(|(_, files)| *files != self.files)
+            .then(|| self.files.clone());
+        PendingSave {
+            record: self.record.clone(),
+            files,
+            rank: self.saved.is_none().then_some(self.queue_rank),
+        }
+    }
+
+    pub(super) fn mark_saved(&mut self, record: Record, files: Option<Vec<FileRecord>>) {
+        if let Some(files) = files {
+            self.saved = Some((record, files));
+        } else if let Some((saved, _)) = &mut self.saved {
+            *saved = record;
+        }
+    }
+
+    pub(super) fn replacing(&self) -> bool {
+        !self.replacements.is_empty() || self.replacement_request.strong_count() > 0
+    }
+
+    pub(super) fn hold_lease(&mut self, token: String, now: i64) {
+        self.leases.insert(token, now);
+        self.record.last_used_at = now;
+    }
+
+    pub(super) fn release_lease(&mut self, token: &str) -> bool {
+        self.leases.remove(token).is_some()
+    }
+
+    pub(super) fn expire_leases(&mut self, now: i64) -> bool {
+        if self.leases.is_empty() {
+            return false;
+        }
+        self.leases.retain(|_, seen| now.saturating_sub(*seen) < LEASE_TIMEOUT_SECONDS);
+        self.leases.is_empty()
+    }
+
+    pub fn has_leases(&self) -> bool {
+        !self.leases.is_empty()
+    }
+
+    pub fn released(&self) -> bool {
+        self.transient_stream && self.record.kind == super::model::Kind::Stream && !self.record.pinned && !self.has_leases()
+    }
+
     pub fn selected(&self) -> BTreeSet<usize> {
         self.files.iter().map(|file| file.index).collect()
     }
 
     pub fn attach(&mut self, handle: Handle, available: Vec<MetadataFile>) {
+        self.activity = Activity::default();
         self.handle = Some(handle);
         self.available = available;
         self.engine = None;

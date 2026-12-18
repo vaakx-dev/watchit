@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -10,15 +8,11 @@ use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
-use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 use watchit_core::{AppError, AppResult, Background, Context, Db};
 
-use crate::media::{
-    self, DownloadState, PcDownloadProgress, PcDownloadsResponse, PcMediaItem, PcMediaResponse,
-    sanitize_filename,
-};
+use crate::media::{self, PcDownloadProgress, PcDownloadsResponse, PcMediaResponse};
+use crate::offline::{Copies, valid_id};
 use crate::pairing::{self, PairingInfo, PairingPayload, PingResponse, normalize_base_url};
 use crate::state;
 use crate::store::{self, PairedDevice, SyncPeer, Transport};
@@ -26,12 +20,6 @@ use crate::transport::{self, ExchangeRequest, ExchangeResponse};
 
 const BACKGROUND_SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const MEDIA_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Default)]
-struct SyncRuntime {
-    syncing: bool,
-    last_error: Option<String>,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SyncStatus {
@@ -65,18 +53,22 @@ pub struct SyncConfigPatch {
     pub tailscale_url: Option<Option<String>>,
 }
 
+pub type ProfileMutationGuard = Box<dyn Send + 'static>;
+pub type ProfileMutationHook = Arc<dyn Fn() -> ProfileMutationGuard + Send + Sync>;
+
 #[derive(Clone)]
 pub struct SyncService {
     db: Db,
     listen: SocketAddr,
-    offline_dir: PathBuf,
+    tokens: watchit_core::StreamTokens,
     http: reqwest::Client,
-    runtime: Arc<Mutex<SyncRuntime>>,
-    downloads: Arc<Mutex<HashMap<String, PcDownloadProgress>>>,
-    download_cancels: Arc<Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
-    download_updates: tokio::sync::watch::Sender<u64>,
+    operation: Arc<tokio::sync::Mutex<()>>,
+    unpaired: tokio::sync::watch::Sender<()>,
+    last_error: Arc<Mutex<Option<String>>>,
+    copies: Arc<Copies>,
     notify: Arc<Notify>,
     background: Background,
+    on_profile_mutation: Arc<OnceLock<ProfileMutationHook>>,
 }
 
 fn clean_urls(urls: Vec<String>) -> Vec<String> {
@@ -94,12 +86,18 @@ fn clean_urls(urls: Vec<String>) -> Vec<String> {
 fn build_peer_from_request(request: PairRequest) -> AppResult<SyncPeer> {
     if let Some(code) = request.pairing_code.as_deref().filter(|code| !code.trim().is_empty()) {
         let payload = PairingPayload::decode(code)?;
+        let manual = request.lan_urls.is_some() || request.tailscale_url.is_some();
+        let (lan, tailscale) = if manual {
+            (request.lan_urls.unwrap_or_default(), request.tailscale_url)
+        } else {
+            (payload.lan, payload.ts)
+        };
         return Ok(SyncPeer {
             peer_id: payload.id,
             name: payload.name,
             token: payload.token,
-            lan_urls: clean_urls(payload.lan),
-            tailscale_url: payload.ts.as_deref().and_then(normalize_base_url),
+            lan_urls: clean_urls(lan),
+            tailscale_url: tailscale.as_deref().and_then(normalize_base_url),
             prefer_pc_on_lan: request.prefer_pc_on_lan.unwrap_or(true),
             last_synced_at: None,
             active_transport: Transport::Offline,
@@ -125,7 +123,7 @@ fn build_peer_from_request(request: PairRequest) -> AppResult<SyncPeer> {
         .peer_id
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| format!("pc-{}", &store::hash_token(&token)[..12]));
+        .ok_or_else(|| AppError::bad_request("Missing PC ID."))?;
     Ok(SyncPeer {
         peer_id,
         name,
@@ -148,23 +146,37 @@ impl SyncService {
         })?;
         let offline_dir = context.paths.folder("offline_media")?;
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .build()
             .map_err(AppError::internal)?;
         let service = Self {
             db: context.db.clone(),
             listen,
-            offline_dir,
+            tokens: context.tokens.clone(),
             http,
-            runtime: Arc::new(Mutex::new(SyncRuntime::default())),
-            downloads: Arc::new(Mutex::new(HashMap::new())),
-            download_cancels: Arc::new(Mutex::new(HashMap::new())),
-            download_updates: tokio::sync::watch::channel(0).0,
+            operation: Arc::default(),
+            unpaired: tokio::sync::watch::channel(()).0,
+            last_error: Arc::default(),
+            copies: Arc::new(Copies::open(offline_dir)?),
             notify: Arc::new(Notify::new()),
             background: context.background.clone(),
+            on_profile_mutation: Arc::new(OnceLock::new()),
         };
         service.spawn_background_loop();
         Ok(service)
+    }
+
+    pub fn with_profile_mutation_hook(self, hook: ProfileMutationHook) -> Self {
+        let _ = self.on_profile_mutation.set(hook);
+        self
+    }
+
+    fn begin_profile_mutation(&self, records: &[state::SyncRecord]) -> Option<ProfileMutationGuard> {
+        if !state::has_profile_changes(records) {
+            return None;
+        }
+        self.on_profile_mutation.get().map(|hook| hook())
     }
 
     fn spawn_background_loop(&self) {
@@ -224,6 +236,13 @@ impl SyncService {
         self.db.run(move |conn| store::revoke_paired_device(conn, &id)).await
     }
 
+    pub async fn enroll(&self, headers: &HeaderMap, device: pairing::Enrollment) -> AppResult<pairing::Credential> {
+        let code = pairing::extract_bearer(headers)
+            .ok_or_else(|| AppError::unauthorized("Missing pairing code."))?.to_owned();
+        let token = self.db.run(move |conn| store::enroll_device(conn, &code, &device.id, &device.name)).await?;
+        Ok(pairing::Credential { token })
+    }
+
     pub async fn authenticate_peer(
         &self,
         headers: &HeaderMap,
@@ -249,33 +268,68 @@ impl SyncService {
     ) -> AppResult<ExchangeResponse> {
         self.authenticate_peer(headers, Some(request.peer_id.clone()), Some(request.peer_name.clone()))
             .await?;
-        let since_ts = request.since_ts;
-        let incoming = request.changes;
+        let guard = self.begin_profile_mutation(&request.changes);
         self.db
             .run(move |conn| {
-                let (server_ts, changes) = state::exchange_changes(conn, &incoming, since_ts)?;
-                Ok(ExchangeResponse { server_ts, changes })
+                let _guard = guard;
+                let (revision, changes) = state::exchange_changes(conn, &request.changes, request.since_revision)?;
+                Ok(ExchangeResponse {
+                    revision,
+                    acknowledged_revision: request.revision,
+                    changes,
+                })
             })
             .await
     }
 
+    fn accept_exchange(conn: &mut rusqlite::Connection, peer: &mut SyncPeer, response: ExchangeResponse) -> AppResult<()> {
+        state::accept_response(
+            conn,
+            &store::hash_token(&peer.token),
+            response.acknowledged_revision,
+            response.revision,
+            &response.changes,
+        )?;
+        peer.last_synced_at = Some(crate::clock::now_ms());
+        Ok(())
+    }
+
     pub async fn pair(&self, request: PairRequest) -> AppResult<SyncStatus> {
-        let peer = build_peer_from_request(request)?;
-        let probe = transport::probe_peer(&self.http, &peer).await;
-        self.sync_peer(peer, Some(probe)).await
+        let mut peer = build_peer_from_request(request)?;
+        let mut unpaired = self.unpaired.subscribe();
+        let operation = self.operation.clone().lock_owned().await;
+        let response = tokio::select! {
+            biased;
+            _ = unpaired.changed() => return Err(AppError::bad_request("Pairing cancelled.")),
+            result = async {
+                let url = self.probe(&mut peer).await?;
+                peer.token = pairing::enroll(&self.http, &self.db, &url, &peer.token).await?;
+                transport::exchange_with_peer(&self.http, &self.db, &peer, &url).await
+            } => result?,
+        };
+        let guard = self.begin_profile_mutation(&response.changes);
+        let operation = self.db.run(move |conn| {
+            let _guard = guard;
+            Self::accept_exchange(conn, &mut peer, response)?;
+            store::pair_peer(conn, &peer)?;
+            Ok(operation)
+        }).await?;
+        *self.last_error.lock().unwrap() = None;
+        drop(operation);
+        self.status().await
     }
 
     pub async fn unpair(&self) -> AppResult<()> {
+        self.unpaired.send_replace(());
+        let _operation = self.operation.lock().await;
         self.db.run(|conn| store::delete_peer(conn)).await?;
-        let mut runtime = self.runtime.lock().unwrap();
-        runtime.syncing = false;
-        runtime.last_error = None;
+        *self.last_error.lock().unwrap() = None;
         Ok(())
     }
 
     pub async fn status(&self) -> AppResult<SyncStatus> {
         let peer = self.db.run(|conn| store::load_peer(conn)).await?;
-        let runtime = self.runtime.lock().unwrap();
+        let syncing = self.operation.try_lock().is_err();
         Ok(match peer {
             Some(peer) => SyncStatus {
                 paired: true,
@@ -286,8 +340,8 @@ impl SyncService {
                 tailscale_url: peer.tailscale_url,
                 prefer_pc_on_lan: peer.prefer_pc_on_lan,
                 last_synced_at: peer.last_synced_at,
-                syncing: runtime.syncing,
-                last_error: runtime.last_error.clone(),
+                syncing,
+                last_error: self.last_error.lock().unwrap().clone(),
             },
             None => SyncStatus {
                 paired: false,
@@ -305,64 +359,66 @@ impl SyncService {
     }
 
     pub async fn update_config(&self, patch: SyncConfigPatch) -> AppResult<SyncStatus> {
-        let mut peer = self
-            .db
-            .run(|conn| store::load_peer(conn))
-            .await?
-            .ok_or_else(|| AppError::bad_request("Not paired with a PC."))?;
-        if let Some(prefer) = patch.prefer_pc_on_lan {
-            peer.prefer_pc_on_lan = prefer;
-        }
-        if let Some(lan_urls) = patch.lan_urls {
-            peer.lan_urls = clean_urls(lan_urls);
-        }
-        if let Some(tailscale_url) = patch.tailscale_url {
-            peer.tailscale_url = tailscale_url.as_deref().and_then(normalize_base_url);
-        }
-        let saved = peer.clone();
-        self.db.run(move |conn| store::save_peer(conn, &saved)).await?;
+        self.db.run(move |conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let mut peer = store::load_peer(&tx)?.ok_or_else(|| AppError::bad_request("Not paired with a PC."))?;
+            if let Some(prefer) = patch.prefer_pc_on_lan {
+                peer.prefer_pc_on_lan = prefer;
+            }
+            if let Some(lan_urls) = patch.lan_urls {
+                peer.lan_urls = clean_urls(lan_urls);
+                peer.active_url = None;
+            }
+            if let Some(tailscale_url) = patch.tailscale_url {
+                peer.tailscale_url = tailscale_url.as_deref().and_then(normalize_base_url);
+                peer.active_url = None;
+            }
+            store::update_config(&tx, &peer)?;
+            tx.commit()?;
+            Ok(())
+        }).await?;
         self.status().await
     }
 
-    pub async fn sync_now(&self) -> AppResult<SyncStatus> {
-        let Some(peer) = self.db.run(|conn| store::load_peer(conn)).await? else {
-            return self.status().await;
-        };
-        self.sync_peer(peer, None).await
+    async fn probe(&self, peer: &mut SyncPeer) -> AppResult<String> {
+        let probe = transport::probe_peer(&self.http, peer).await;
+        peer.active_transport = probe.transport;
+        peer.active_url = probe.active_url;
+        peer.active_url.clone().ok_or_else(|| AppError::bad_gateway("Could not reach the paired PC. Check the address and connection."))
     }
 
-    async fn sync_peer(&self, mut peer: SyncPeer, preprobed: Option<transport::ProbeOutcome>) -> AppResult<SyncStatus> {
-        {
-            let mut runtime = self.runtime.lock().unwrap();
-            runtime.syncing = true;
-            runtime.last_error = None;
-        }
-
-        let probe = match preprobed {
-            Some(probe) => probe,
-            None => transport::probe_peer(&self.http, &peer).await,
-        };
-        peer.active_transport = probe.transport;
-        peer.active_url = probe.active_url.clone();
-
-        let sync_error = if let Some(active_url) = probe.active_url.as_deref() {
-            match transport::exchange_with_peer(&self.http, &self.db, &peer, active_url).await {
-                Ok(synced_at) => {
-                    peer.last_synced_at = Some(synced_at);
-                    None
+    pub async fn sync_now(&self) -> AppResult<SyncStatus> {
+        let mut unpaired = self.unpaired.subscribe();
+        let operation = self.operation.clone().lock_owned().await;
+        if let Some(mut peer) = self.db.run(|conn| store::load_peer(conn)).await? {
+            let result = tokio::select! {
+                biased;
+                _ = unpaired.changed() => return Err(AppError::bad_request("Sync cancelled.")),
+                result = async {
+                    let url = self.probe(&mut peer).await?;
+                    transport::exchange_with_peer(&self.http, &self.db, &peer, &url).await
+                } => result,
+            };
+            let guard = result
+                .as_ref()
+                .ok()
+                .and_then(|response| self.begin_profile_mutation(&response.changes));
+            let last_error = self.last_error.clone();
+            self.db.run(move |conn| {
+                let _operation = operation;
+                let _guard = guard;
+                let error = match result {
+                    Ok(response) => {
+                        Self::accept_exchange(conn, &mut peer, response)?;
+                        None
+                    }
+                    Err(error) => Some(error.to_string()),
+                };
+                if store::update_connection(conn, &peer)? {
+                    *last_error.lock().unwrap() = error;
                 }
-                Err(error) => Some(error.to_string()),
-            }
-        } else {
-            None
-        };
-
-        let saved = peer.clone();
-        self.db.run(move |conn| store::save_peer(conn, &saved)).await?;
-        {
-            let mut runtime = self.runtime.lock().unwrap();
-            runtime.syncing = false;
-            runtime.last_error = sync_error;
+                Ok(())
+            }).await?;
         }
         self.status().await
     }
@@ -371,8 +427,11 @@ impl SyncService {
         let probe = transport::probe_peer(&self.http, &peer).await;
         peer.active_transport = probe.transport;
         peer.active_url = probe.active_url.clone();
-        let saved = peer.clone();
-        self.db.run(move |conn| store::save_peer(conn, &saved)).await?;
+        let mut saved = peer.clone();
+        saved.last_synced_at = None;
+        if !self.db.run(move |conn| store::update_connection(conn, &saved)).await? {
+            return Ok(None);
+        }
         Ok(probe.active_url.map(|url| (peer, url)))
     }
 
@@ -440,7 +499,9 @@ impl SyncService {
         if !response.status().is_success() {
             return None;
         }
-        response.json::<PcMediaResponse>().await.ok()
+        let mut listing = response.json::<PcMediaResponse>().await.ok()?;
+        listing.items.retain(|item| valid_id(&item.id) && media::is_video(&item.file_name));
+        Some(listing)
     }
 
     pub async fn proxy_pc_media_stream(
@@ -449,6 +510,10 @@ impl SyncService {
         method: Method,
         headers: HeaderMap,
     ) -> AppResult<Response> {
+        if !valid_id(&id) { return Err(AppError::bad_request("Invalid media id.")); }
+        if let Some((path, name)) = self.copies.saved(&id) {
+            return media::serve_file(path, name, method, headers).await;
+        }
         let (peer, active_url) = self
             .resolve_active_peer()
             .await?
@@ -493,181 +558,36 @@ impl SyncService {
             .resolve_active_peer()
             .await?
             .ok_or_else(|| AppError::bad_gateway("Paired PC is currently offline."))?;
-        let item: Option<PcMediaItem> = self
-            .fetch_pc_media(&active_url, &peer.token)
-            .await
-            .and_then(|listing| listing.items.into_iter().find(|entry| entry.id == id));
-        let file_name = item
-            .as_ref()
-            .map(|entry| entry.file_name.clone())
-            .unwrap_or_else(|| format!("{}.bin", sanitize_filename(&id)));
-        let title_id = item.as_ref().map(|entry| entry.title_id.clone()).unwrap_or_default();
-        let total_bytes = item.as_ref().map(|entry| entry.size_bytes).unwrap_or(0);
-
-        let initial = PcDownloadProgress {
-            id: id.clone(),
-            media_id: id.clone(),
-            title_id,
-            file_name: file_name.clone(),
-            state: DownloadState::Queued,
-            downloaded_bytes: 0,
-            total_bytes,
-            progress: 0.0,
-            local_path: None,
-            error: None,
-        };
-        self.downloads.lock().unwrap().insert(id.clone(), initial.clone());
-
-        let http = self.http.clone();
-        let downloads = Arc::clone(&self.downloads);
-        let download_cancels = Arc::clone(&self.download_cancels);
-        let download_updates = self.download_updates.clone();
-        let offline_dir = self.offline_dir.clone();
-        let token = peer.token.clone();
-        let media_id = id.clone();
-        let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
-        download_cancels.lock().unwrap().insert(media_id.clone(), cancel_tx);
-
-        self.background.spawn(async move {
-            let safe_name = format!("{}_{}", sanitize_filename(&media_id), sanitize_filename(&file_name));
-            let final_path = offline_dir.join(&safe_name);
-            let temp_path = offline_dir.join(format!("{safe_name}.part"));
-            let url = format!("{active_url}/api/sync/media/{media_id}/file");
-
-            if let Some(entry) = downloads.lock().unwrap().get_mut(&media_id) {
-                if *cancel_rx.borrow() {
-                    entry.state = DownloadState::Paused;
-                    download_cancels.lock().unwrap().remove(&media_id);
-                    download_updates.send_modify(|rev| *rev = rev.wrapping_add(1));
-                    return;
-                }
-                entry.state = DownloadState::Downloading;
-            }
-
-            let mut paused = false;
-            let result: Result<(u64, PathBuf), String> = async {
-                let response = http
-                    .get(url)
-                    .header(AUTHORIZATION, format!("Bearer {token}"))
-                    .send()
-                    .await
-                    .map_err(|error| format!("Download request failed: {error}"))?;
-                if !response.status().is_success() {
-                    return Err(format!("PC returned HTTP {}", response.status()));
-                }
-                let content_len = response.content_length().unwrap_or(total_bytes);
-                if content_len > 0
-                    && let Some(entry) = downloads.lock().unwrap().get_mut(&media_id)
-                {
-                    entry.total_bytes = content_len;
-                }
-                let mut file = File::create(&temp_path)
-                    .await
-                    .map_err(|error| format!("Could not create local file: {error}"))?;
-                let mut stream = response.bytes_stream();
-                let mut downloaded = 0u64;
-                loop {
-                    let next = tokio::select! {
-                        _ = cancel_rx.changed() => {
-                            if *cancel_rx.borrow() {
-                                paused = true;
-                                return Ok((downloaded, final_path));
-                            }
-                            continue;
-                        }
-                        chunk = stream.next() => chunk,
-                    };
-                    let Some(chunk) = next else {
-                        break;
-                    };
-                    let bytes = chunk.map_err(|error| format!("Stream read error: {error}"))?;
-                    file.write_all(&bytes)
-                        .await
-                        .map_err(|error| format!("Disk write error: {error}"))?;
-                    downloaded += bytes.len() as u64;
-                    if let Some(entry) = downloads.lock().unwrap().get_mut(&media_id) {
-                        entry.downloaded_bytes = downloaded;
-                        if entry.total_bytes > 0 {
-                            entry.progress = (downloaded as f64 / entry.total_bytes as f64).clamp(0.0, 1.0);
-                        }
-                    }
-                }
-                file.flush()
-                    .await
-                    .map_err(|error| format!("Disk flush error: {error}"))?;
-                drop(file);
-                tokio::fs::rename(&temp_path, &final_path)
-                    .await
-                    .map_err(|error| format!("Could not finalize download: {error}"))?;
-                Ok((downloaded, final_path))
-            }
-            .await;
-
-            download_cancels.lock().unwrap().remove(&media_id);
-            let remove_temp = {
-                let mut guard = downloads.lock().unwrap();
-                match guard.get_mut(&media_id) {
-                    Some(entry) if paused => {
-                        entry.state = DownloadState::Paused;
-                        entry.error = None;
-                        true
-                    }
-                    Some(entry) => match result {
-                        Ok((downloaded, path)) => {
-                            entry.state = DownloadState::Completed;
-                            entry.downloaded_bytes = downloaded;
-                            if entry.total_bytes == 0 {
-                                entry.total_bytes = downloaded;
-                            }
-                            entry.progress = 1.0;
-                            entry.local_path = Some(path.to_string_lossy().into_owned());
-                            entry.error = None;
-                            false
-                        }
-                        Err(error) => {
-                            entry.state = DownloadState::Failed;
-                            entry.error = Some(error);
-                            true
-                        }
-                    },
-                    None => paused || result.is_err(),
-                }
-            };
-            if remove_temp {
-                let _ = tokio::fs::remove_file(&temp_path).await;
-            }
-            download_updates.send_modify(|rev| *rev = rev.wrapping_add(1));
-        });
-
-        Ok(initial)
+        let item = self.fetch_pc_media(&active_url, &peer.token).await
+            .and_then(|listing| listing.items.into_iter().find(|entry| entry.id == id))
+            .ok_or_else(|| AppError::not_found("Video is not available on your PC."))?;
+        let (progress, cancel) = self.copies.start(item)?;
+        if let Some(cancel) = cancel {
+            let request = self.http.get(format!("{active_url}/api/sync/media/{id}/file"))
+                .header(AUTHORIZATION, format!("Bearer {}", peer.token));
+            let copies = self.copies.clone();
+            self.background.spawn(async move { copies.run(request, id, cancel).await });
+        }
+        Ok(progress)
     }
 
     pub fn subscribe_downloads(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.download_updates.subscribe()
+        self.copies.subscribe()
     }
 
     pub fn pause_all_downloads(&self) -> usize {
-        let cancels: Vec<tokio::sync::watch::Sender<bool>> = {
-            let mut map = self.download_cancels.lock().unwrap();
-            map.drain().map(|(_, sender)| sender).collect()
-        };
-        for sender in cancels {
-            let _ = sender.send(true);
-        }
-        let mut guard = self.downloads.lock().unwrap();
-        let mut paused = 0usize;
-        for entry in guard.values_mut() {
-            if matches!(entry.state, DownloadState::Queued | DownloadState::Downloading) {
-                entry.state = DownloadState::Paused;
-                paused += 1;
-            }
-        }
-        paused
+        self.copies.pause_all()
     }
 
     pub fn list_pc_media_downloads(&self) -> PcDownloadsResponse {
-        let mut downloads: Vec<PcDownloadProgress> = self.downloads.lock().unwrap().values().cloned().collect();
-        downloads.sort_by(|left, right| left.id.cmp(&right.id));
-        PcDownloadsResponse { downloads }
+        PcDownloadsResponse { downloads: self.copies.list() }
+    }
+
+    pub fn delete_pc_media_download(&self, id: &str) -> AppResult<()> {
+        self.copies.delete(id)
+    }
+
+    pub fn stream_url(&self, profile: i64, id: &str) -> String {
+        self.tokens.url(profile, &format!("/api/sync/pc-media/{id}/stream"))
     }
 }

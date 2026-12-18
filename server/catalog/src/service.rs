@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use rusqlite::Connection;
 use watchit_artwork::{Artwork, ArtworkStatus};
-use watchit_core::{AppError, AppResult, Context, Db};
+use watchit_core::{AppResult, Context, Db};
 
 use crate::attribution::Attribution;
 use crate::model::{CatalogEntry, EpisodeEntry, MediaKind};
@@ -13,12 +13,13 @@ use crate::related::franchises::Franchises;
 use crate::settings::MetadataHours;
 use crate::store::browse::Facets;
 use crate::store::entry::images;
-use crate::store::{episodes, record, schema, titles};
+use crate::store::{episodes, record, schema, search, titles};
 use crate::sync::Sync;
 
 #[derive(Clone)]
 pub struct Catalog {
     pub(crate) inner: Arc<Inner>,
+    personal: Option<Arc<dyn Personal>>,
 }
 
 pub(crate) struct Inner {
@@ -29,7 +30,6 @@ pub(crate) struct Inner {
     pub facets: Arc<Facets>,
     pub metadata: MetadataHours,
     pub providers: Providers,
-    pub personal: OnceLock<Arc<dyn Personal>>,
 }
 
 fn enabled(variable: &str) -> bool {
@@ -41,6 +41,7 @@ impl Catalog {
         let db = context.db.clone();
         let metadata = db.run_blocking(|conn| {
             schema::create(conn)?;
+            search::create(conn)?;
             MetadataHours::load(conn)
         })?;
         let syncing = enabled("WATCHIT_SYNC");
@@ -59,20 +60,20 @@ impl Catalog {
             facets,
             metadata,
             providers,
-            personal: OnceLock::new(),
         };
-        Ok(Self { inner: Arc::new(inner) })
+        Ok(Self {
+            inner: Arc::new(inner),
+            personal: None,
+        })
     }
 
-    pub fn set_personal(&self, personal: Arc<dyn Personal>) -> AppResult<()> {
-        self.inner
-            .personal
-            .set(personal)
-            .map_err(|_| AppError::internal("personal data provider is already set"))
+    pub fn with_personal(mut self, personal: Arc<dyn Personal>) -> Self {
+        self.personal = Some(personal);
+        self
     }
 
-    pub(crate) fn personal(&self) -> Option<&Arc<dyn Personal>> {
-        self.inner.personal.get()
+    pub(crate) fn personal(&self) -> Option<&dyn Personal> {
+        self.personal.as_deref()
     }
 
     pub fn entries(&self, conn: &Connection, ids: &[String]) -> AppResult<(Vec<CatalogEntry>, ArtworkStatus)> {

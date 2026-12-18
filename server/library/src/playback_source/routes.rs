@@ -5,7 +5,7 @@ use watchit_core::{AppResult, JsonBody, Viewer};
 use super::store;
 use super::types::{PlaybackPreference, SourcePatch};
 use crate::Library;
-use crate::ids::{TitleId, series_of};
+use crate::ids::TitleId;
 
 pub async fn update(
     State(library): State<Library>,
@@ -14,7 +14,7 @@ pub async fn update(
     JsonBody(patch): JsonBody<SourcePatch>,
 ) -> AppResult<Json<PlaybackPreference>> {
     library.title(&id).await?;
-    let target = series_of(&id).to_owned();
+    let target = id.clone();
     let source = patch.source;
     let saved = source.clone();
     library

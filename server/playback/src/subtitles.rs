@@ -94,10 +94,13 @@ impl Subtitles {
         self.lock_last_used().insert(path.to_path_buf(), SystemTime::now());
     }
 
+    fn is_in_flight(&self, path: &Path) -> bool {
+        self.lock_in_flight().contains_key(path)
+    }
+
     fn evict_with(&self, limits: Limits, now: SystemTime) {
-        let protected: HashSet<PathBuf> = self.lock_in_flight().keys().cloned().collect();
         let mut last_used = self.lock_last_used();
-        evict_directory(&self.directory, limits, now, &protected, &mut last_used);
+        evict_directory(&self.directory, limits, now, |path| self.is_in_flight(path), &mut last_used);
     }
 
     fn lock_in_flight(&self) -> MutexGuard<'_, HashMap<PathBuf, Arc<OnceCell<PathBuf>>>> {
@@ -250,7 +253,7 @@ fn evict_directory(
     directory: &Path,
     limits: Limits,
     now: SystemTime,
-    protected: &HashSet<PathBuf>,
+    is_protected: impl Fn(&Path) -> bool,
     last_used: &mut HashMap<PathBuf, SystemTime>,
 ) {
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -271,7 +274,7 @@ fn evict_directory(
         if name.ends_with(".vtt.part") {
             let target = path.with_extension("");
             let is_stale = now.duration_since(modified).unwrap_or_default() >= limits.stale_part_age;
-            if is_stale && !protected.contains(&target) {
+            if is_stale && !is_protected(&target) {
                 let _ = std::fs::remove_file(&path);
             }
             continue;
@@ -281,7 +284,7 @@ fn evict_directory(
         }
         let accessed = last_used.get(&path).copied().unwrap_or(modified);
         let expired = now.duration_since(accessed).unwrap_or_default() > limits.max_age;
-        if expired && !protected.contains(&path) {
+        if expired && !is_protected(&path) {
             let _ = std::fs::remove_file(&path);
             continue;
         }
@@ -299,7 +302,7 @@ fn evict_directory(
         if remaining_files <= limits.max_files && total_bytes <= limits.max_bytes {
             break;
         }
-        if protected.contains(&item.path) {
+        if is_protected(&item.path) {
             continue;
         }
         if std::fs::remove_file(&item.path).is_ok() {
@@ -386,7 +389,7 @@ mod tests {
             max_age: Duration::from_secs(3600),
             stale_part_age: Duration::ZERO,
         };
-        evict_directory(&dir.0, limits, now, &protected, &mut last_used);
+        evict_directory(&dir.0, limits, now, |path| protected.contains(path), &mut last_used);
 
         assert!(!stale_part.exists());
         assert!(paths[0].exists());
@@ -420,7 +423,7 @@ mod tests {
                 max_age: Duration::from_secs(600),
                 stale_part_age: Duration::ZERO,
             };
-            evict_directory(&dir.0, limits, now, &HashSet::new(), &mut last_used);
+            evict_directory(&dir.0, limits, now, |_| false, &mut last_used);
 
             let remaining: Vec<_> = std::fs::read_dir(&dir.0)
                 .unwrap()
@@ -448,5 +451,21 @@ mod tests {
         let vtt_path = subtitles.webvtt(&source, &SourceInput::File(srt_path), 0).await.unwrap();
         let contents = std::fs::read_to_string(&vtt_path).unwrap();
         assert_eq!(contents, "WEBVTT\n\n1\n00:00:01.500 --> 00:00:03.250\nCaf\u{00E9}\n");
+    }
+
+    #[test]
+    fn startup_cleanup_preserves_in_flight_partial_files() {
+        let dir = TempDir::new("startup-race");
+        let orphan_part = dir.0.join("orphan-0-0.vtt.part");
+        std::fs::write(&orphan_part, b"orphan").unwrap();
+        let active_target = dir.0.join("active-0-0.vtt");
+        let active_part = dir.0.join("active-0-0.vtt.part");
+        std::fs::write(&active_part, b"active").unwrap();
+
+        let subtitles = Subtitles::new(Tools::in_dir(&dir.0.join("missing-ffmpeg")), dir.0.clone());
+        let _in_flight = subtitles.join_in_flight(&active_target);
+        subtitles.cleanup_startup();
+        assert!(!orphan_part.exists());
+        assert!(active_part.exists());
     }
 }

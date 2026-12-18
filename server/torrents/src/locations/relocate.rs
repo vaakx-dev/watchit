@@ -59,6 +59,7 @@ pub fn busy() -> AppError {
 impl Transfers {
     pub async fn relocate(self: &Arc<Self>, id: &str, target: PathBuf) -> AppResult<Transfer> {
         let info_hash = valid_info_hash(id)?;
+        let _mutation = self.mutation(&info_hash).await;
         let job = {
             let mut entries = self.entries();
             let entry = entries.get_mut(&info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;

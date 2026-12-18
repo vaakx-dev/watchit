@@ -10,6 +10,7 @@ use crate::genres::{GenreOption, is_minor};
 use crate::model::{CatalogKind, CatalogPage, CatalogSort};
 use crate::store::entry::{ENTRY_COLUMNS, PAGE_SIZE, freshness, images, offset, page_rows};
 use crate::store::schema::TOP_RATED_ORDER;
+use crate::store::search::{self, TextFilter};
 
 #[derive(Clone, Debug)]
 pub struct BrowseQuery {
@@ -21,6 +22,9 @@ pub struct BrowseQuery {
 }
 
 const MAX_SEARCH_FACETS: usize = 64;
+const GENRE_INDEX_SCAN_FACTOR: i64 = 4;
+const GENRE_IN_CONDITION: &str = "titles.id IN (SELECT title_id FROM title_genres WHERE genre_id = ?)";
+const GENRE_EXISTS_CONDITION: &str = "EXISTS (SELECT 1 FROM title_genres WHERE title_genres.title_id = titles.id AND title_genres.genre_id = ?)";
 
 pub(crate) fn excluded_condition(excluded: &[String], parameters: &mut Vec<Value>) -> &'static str {
     parameters.push(Value::Text(serde_json::to_string(excluded).unwrap_or_default()));
@@ -49,8 +53,8 @@ impl Facets {
 pub(crate) fn kind_condition(kind: CatalogKind) -> &'static str {
     match kind {
         CatalogKind::All => "titles.kind <> 'episode'",
-        CatalogKind::Movie => "titles.kind = 'movie'",
-        CatalogKind::Series => "titles.kind = 'series'",
+        CatalogKind::Movie => "titles.kind <> 'episode' AND titles.kind = 'movie'",
+        CatalogKind::Series => "titles.kind <> 'episode' AND titles.kind = 'series'",
         CatalogKind::Anime => "titles.kind <> 'episode' AND titles.anime = 1",
     }
 }
@@ -73,8 +77,8 @@ fn order(query: &BrowseQuery, parameters: &mut Vec<Value>) -> String {
         CatalogSort::Relevance => {
             let text = query.query.to_lowercase();
             parameters.push(Value::Text(text.clone()));
-            parameters.push(Value::Text(format!("{}%", escape(&text))));
-            parameters.push(Value::Text(format!("% {}%", escape(&text))));
+            parameters.push(Value::Text(format!("{}%", search::escape_like(&text))));
+            parameters.push(Value::Text(format!("% {}%", search::escape_like(&text))));
             RELEVANCE_ORDER.into()
         }
         CatalogSort::Title => "title COLLATE NOCASE, id".into(),
@@ -84,29 +88,54 @@ fn order(query: &BrowseQuery, parameters: &mut Vec<Value>) -> String {
     }
 }
 
-fn escape(text: &str) -> String {
-    let mut escaped = String::new();
-    for char in text.chars() {
-        if matches!(char, '\\' | '%' | '_') {
-            escaped.push('\\');
-        }
-        escaped.push(char);
+fn from_clause(filter: &TextFilter) -> &'static str {
+    match filter {
+        TextFilter::Fts { .. } => "titles_fts JOIN titles ON titles.rowid = titles_fts.rowid",
+        TextFilter::Like(_) | TextFilter::None => "titles",
     }
-    escaped
 }
 
-fn search_pattern(query: &str) -> String {
-    format!("%{}%", escape(&query.to_lowercase()))
+fn facets_from_clause(filter: &TextFilter) -> &'static str {
+    match filter {
+        TextFilter::Fts { .. } => {
+            "titles_fts CROSS JOIN titles ON titles.rowid = titles_fts.rowid CROSS JOIN title_genres ON title_genres.title_id = titles.id"
+        }
+        TextFilter::Like(_) => "titles CROSS JOIN title_genres ON title_genres.title_id = titles.id",
+        TextFilter::None => "title_genres JOIN titles ON titles.id = title_genres.title_id",
+    }
 }
 
-fn genre_options(conn: &Connection, facets: &Facets, query: &BrowseQuery, conditions: &[&str], parameters: &[Value]) -> AppResult<Vec<GenreOption>> {
-    let facet = (query.kind, query.query.clone());
+fn push_text_filter(filter: &TextFilter, conditions: &mut Vec<&'static str>, parameters: &mut Vec<Value>) {
+    match filter {
+        TextFilter::None => {}
+        TextFilter::Like(pattern) => {
+            conditions.push("titles.search LIKE ? ESCAPE '\\'");
+            parameters.push(Value::Text(pattern.clone()));
+        }
+        TextFilter::Fts { match_query, like_pattern } => {
+            conditions.push("titles_fts MATCH ?");
+            parameters.push(Value::Text(match_query.clone()));
+            conditions.push("titles.search LIKE ? ESCAPE '\\'");
+            parameters.push(Value::Text(like_pattern.clone()));
+        }
+    }
+}
+
+fn genre_options(
+    conn: &Connection,
+    facets: &Facets,
+    query: &BrowseQuery,
+    filter: &TextFilter,
+    conditions: &[&str],
+    parameters: &[Value],
+) -> AppResult<Vec<GenreOption>> {
+    let facet = (query.kind, query.query.to_lowercase());
     if let Some(options) = facets.cache.lock().unwrap().get(&facet) {
         return Ok(options.clone());
     }
+    let from = facets_from_clause(filter);
     let sql = format!(
-        "SELECT title_genres.genre_id, MIN(title_genres.label) FROM title_genres JOIN titles ON titles.id = title_genres.title_id
-         WHERE {} GROUP BY title_genres.genre_id",
+        "SELECT title_genres.genre_id, MIN(title_genres.label) FROM {from} WHERE {} GROUP BY title_genres.genre_id",
         conditions.join(" AND ")
     );
     let mut statement = conn.prepare_cached(&sql)?;
@@ -132,28 +161,51 @@ pub(crate) fn browse(
     excluded: &[String],
     metadata_ms: i64,
 ) -> AppResult<CatalogPage> {
+    let filter = search::text_filter(&query.query);
+    let from = from_clause(&filter);
     let mut conditions = vec![kind_condition(query.kind)];
     let mut parameters = Vec::new();
-    if !query.query.is_empty() {
-        conditions.push("titles.search LIKE ? ESCAPE '\\'");
-        parameters.push(Value::Text(search_pattern(&query.query)));
-    }
-    let genres = genre_options(conn, facets, query, &conditions, &parameters)?;
-    if !query.genre.is_empty() {
-        conditions.push("titles.id IN (SELECT title_id FROM title_genres WHERE genre_id = ?)");
+    push_text_filter(&filter, &mut conditions, &mut parameters);
+    let genres = genre_options(conn, facets, query, &filter, &conditions, &parameters)?;
+    let genre_condition_index = if !query.genre.is_empty() {
+        let index = conditions.len();
+        conditions.push(GENRE_IN_CONDITION);
         parameters.push(Value::Text(query.genre.clone()));
-    }
+        Some(index)
+    } else {
+        None
+    };
     if !excluded.is_empty() {
         conditions.push(excluded_condition(excluded, &mut parameters));
     }
-    let filters = conditions.join(" AND ");
-    let total = conn
-        .prepare_cached(&format!("SELECT COUNT(*) FROM titles WHERE {filters}"))?
+    let count_filters = conditions.join(" AND ");
+    let total: u32 = conn
+        .prepare_cached(&format!("SELECT COUNT(*) FROM {from} WHERE {count_filters}"))?
         .query_row(rusqlite::params_from_iter(&parameters), |row| row.get(0))?;
+    let page_offset = offset(query.page);
+    if total == 0 || page_offset >= i64::from(total) {
+        let images = images(conn, artwork, [])?;
+        return Ok(CatalogPage {
+            items: Vec::new(),
+            page: query.page,
+            has_next: false,
+            total,
+            genres,
+            freshness: freshness(&[], metadata_ms),
+            artwork_status: images.status,
+        });
+    }
+    if let Some(index) = genre_condition_index
+        && matches!(filter, TextFilter::None)
+        && i64::from(total) > (page_offset + PAGE_SIZE as i64) * GENRE_INDEX_SCAN_FACTOR
+    {
+        conditions[index] = GENRE_EXISTS_CONDITION;
+    }
+    let page_filters = conditions.join(" AND ");
     let order = order(query, &mut parameters);
     parameters.push(Value::Integer(PAGE_SIZE as i64 + 1));
-    parameters.push(Value::Integer(offset(query.page)));
-    let sql = format!("SELECT {ENTRY_COLUMNS} FROM titles WHERE {filters} ORDER BY {order} LIMIT ? OFFSET ?");
+    parameters.push(Value::Integer(page_offset));
+    let sql = format!("SELECT {ENTRY_COLUMNS} FROM {from} WHERE {page_filters} ORDER BY {order} LIMIT ? OFFSET ?");
     let (rows, has_next) = page_rows(&mut *conn.prepare_cached(&sql)?, rusqlite::params_from_iter(parameters))?;
     let images = images(conn, artwork, &rows)?;
     Ok(CatalogPage {

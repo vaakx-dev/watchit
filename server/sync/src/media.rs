@@ -25,6 +25,8 @@ pub struct PcMediaItem {
     pub file_name: String,
     pub size_bytes: u64,
     pub ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,9 +52,12 @@ pub struct PcDownloadProgress {
     pub title_id: String,
     pub file_name: String,
     pub state: DownloadState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_url: Option<String>,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub progress: f64,
+    #[serde(skip)]
     pub local_path: Option<String>,
     pub error: Option<String>,
 }
@@ -80,31 +85,26 @@ fn parse_title_parts(title_id: &str) -> (String, Option<u32>, Option<u32>) {
 }
 
 fn parse_media_id(id: &str) -> AppResult<(String, i64)> {
-    let (info_hash, index_raw) = id
-        .split_once(':')
-        .ok_or_else(|| AppError::bad_request("Invalid media id."))?;
-    let file_index = index_raw
-        .parse::<i64>()
-        .map_err(|_| AppError::bad_request("Invalid media file index."))?;
+    let (info_hash, index_raw) = id.split_once(':').ok_or_else(|| AppError::bad_request("Invalid media id."))?;
+    let file_index = index_raw.parse::<i64>().map_err(|_| AppError::bad_request("Invalid media file index."))?;
     Ok((info_hash.to_ascii_lowercase(), file_index))
 }
 
-fn library_link_map(conn: &Connection) -> AppResult<HashMap<(String, i64), PathBuf>> {
+fn library_link_map(conn: &Connection, hash: Option<&str>) -> AppResult<HashMap<(String, i64), PathBuf>> {
     let mut links = HashMap::new();
     if !table_exists(conn, "library_files")? {
         return Ok(links);
     }
-    let mut statement = conn.prepare("SELECT info_hash, file_index, path FROM library_files")?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-        ))
+    let mut statement = conn.prepare_cached("SELECT info_hash, file_index, path FROM library_files WHERE ?1 IS NULL OR lower(info_hash) = ?1")?;
+    let rows = statement.query_map([hash], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
     })?;
     for row in rows {
         let (info_hash, file_index, path) = row?;
-        links.insert((info_hash.to_ascii_lowercase(), file_index), PathBuf::from(path));
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            links.insert((info_hash.to_ascii_lowercase(), file_index), path);
+        }
     }
     Ok(links)
 }
@@ -116,9 +116,7 @@ fn resolve_file_path(
     download_dir: &str,
     file_name: &str,
 ) -> Option<PathBuf> {
-    if let Some(linked) = links.get(&(info_hash.to_ascii_lowercase(), file_index))
-        && linked.is_file()
-    {
+    if let Some(linked) = links.get(&(info_hash.to_ascii_lowercase(), file_index)) {
         return Some(linked.clone());
     }
     let direct = Path::new(download_dir).join(file_name);
@@ -126,17 +124,6 @@ fn resolve_file_path(
         return Some(direct);
     }
     None
-}
-
-fn lookup_library_link(conn: &Connection, info_hash: &str, file_index: i64) -> AppResult<Option<PathBuf>> {
-    if !table_exists(conn, "library_links")? {
-        return Ok(None);
-    }
-    let path: Option<String> = conn
-        .prepare_cached("SELECT path FROM library_links WHERE lower(info_hash) = ?1 AND file_index = ?2 LIMIT 1")?
-        .query_row(params![info_hash, file_index], |row| row.get(0))
-        .optional()?;
-    Ok(path.map(PathBuf::from))
 }
 
 fn title_name_map_for(conn: &Connection, ids: &[String]) -> AppResult<HashMap<String, String>> {
@@ -158,12 +145,13 @@ pub fn list_local_media(conn: &Connection) -> AppResult<Vec<PcMediaItem>> {
     if !table_exists(conn, "transfers")? || !table_exists(conn, "transfer_files")? {
         return Ok(Vec::new());
     }
-    let links = library_link_map(conn)?;
+    let links = library_link_map(conn, None)?;
     let mut statement = conn.prepare(
-        "SELECT f.info_hash, f.file_index, f.name, f.size_bytes, COALESCE(f.title_id, t.title_id), t.name, t.download_dir
+        "SELECT f.info_hash, f.file_index, f.name, f.size_bytes, f.title_id, t.name, t.download_dir
          FROM transfer_files f
          JOIN transfers t ON t.info_hash = f.info_hash
-         ORDER BY t.last_used_at DESC, f.file_index ASC",
+         WHERE f.title_id IS NOT NULL
+         ORDER BY t.last_used_at DESC, f.size_bytes DESC, f.file_index ASC",
     )?;
     let rows = statement
         .query_map([], |row| {
@@ -191,17 +179,16 @@ pub fn list_local_media(conn: &Connection) -> AppResult<Vec<PcMediaItem>> {
 
     let mut items = Vec::new();
     for (info_hash, file_index, file_name, size_bytes, title_id, transfer_name, download_dir) in rows {
+        if !is_video(&file_name) {
+            continue;
+        }
         let Some(path) = resolve_file_path(&links, &info_hash, file_index, &download_dir, &file_name) else {
             continue;
         };
-        let actual_size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(size_bytes);
-        let ready = size_bytes == 0 || actual_size >= size_bytes;
+        let actual_size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        let ready = actual_size > 0 && (size_bytes == 0 || actual_size == size_bytes);
         let (imdb_id, season, episode) = parse_title_parts(&title_id);
-        let title = titles
-            .get(&title_id)
-            .or_else(|| titles.get(&imdb_id))
-            .cloned()
-            .unwrap_or(transfer_name);
+        let title = titles.get(&title_id).or_else(|| titles.get(&imdb_id)).cloned().unwrap_or(transfer_name);
         let display_name = Path::new(&file_name)
             .file_name()
             .and_then(|name| name.to_str())
@@ -217,6 +204,7 @@ pub fn list_local_media(conn: &Connection) -> AppResult<Vec<PcMediaItem>> {
             file_name: display_name,
             size_bytes: actual_size,
             ready,
+            stream_url: None,
         });
     }
     Ok(items)
@@ -232,22 +220,19 @@ pub fn lookup_local_media_file(conn: &Connection, id: &str) -> AppResult<Option<
             "SELECT f.name, t.download_dir
              FROM transfer_files f
              JOIN transfers t ON t.info_hash = f.info_hash
-             WHERE lower(f.info_hash) = ?1 AND f.file_index = ?2",
+             WHERE lower(f.info_hash) = ?1 AND f.file_index = ?2 AND f.title_id IS NOT NULL",
         )?
         .query_row(params![info_hash, file_index], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((file_name, download_dir)) = found else {
         return Ok(None);
     };
-    let path = match lookup_library_link(conn, &info_hash, file_index)? {
-        Some(linked) if linked.is_file() => linked,
-        _ => {
-            let direct = Path::new(&download_dir).join(&file_name);
-            if !direct.is_file() {
-                return Ok(None);
-            }
-            direct
-        }
+    if !is_video(&file_name) {
+        return Ok(None);
+    }
+    let links = library_link_map(conn, Some(&info_hash))?;
+    let Some(path) = resolve_file_path(&links, &info_hash, file_index, &download_dir, &file_name) else {
+        return Ok(None);
     };
     let display_name = Path::new(&file_name)
         .file_name()
@@ -269,8 +254,19 @@ fn content_type(name: &str) -> &'static str {
         Some("avi") => "video/x-msvideo",
         Some("mov") => "video/quicktime",
         Some("ts" | "m2ts") => "video/mp2t",
+        Some("wmv") => "video/x-ms-wmv",
+        Some("mpg" | "mpeg" | "vob") => "video/mpeg",
+        Some("flv") => "video/x-flv",
+        Some("ogv") => "video/ogg",
+        Some("3gp") => "video/3gpp",
+        Some("divx") => "video/divx",
+        Some("rmvb") => "video/vnd.rn-realvideo",
         _ => "application/octet-stream",
     }
+}
+
+pub fn is_video(name: &str) -> bool {
+    content_type(name).starts_with("video/")
 }
 
 enum ByteRange {
@@ -306,16 +302,15 @@ fn parse_range(headers: &HeaderMap, len: u64) -> ByteRange {
     ByteRange::Part { start, end }
 }
 
-pub async fn serve_local_media_file(
-    db: &Db,
-    id: String,
-    method: Method,
-    headers: HeaderMap,
-) -> AppResult<Response> {
+pub async fn serve_local_media_file(db: &Db, id: String, method: Method, headers: HeaderMap) -> AppResult<Response> {
     let found = db.run(move |conn| lookup_local_media_file(conn, &id)).await?;
     let Some((path, name)) = found else {
         return Err(AppError::not_found("Media file not found."));
     };
+    serve_file(path, name, method, headers).await
+}
+
+pub async fn serve_file(path: PathBuf, name: String, method: Method, headers: HeaderMap) -> AppResult<Response> {
     let meta = tokio::fs::metadata(&path)
         .await
         .map_err(|_| AppError::not_found("Media file not found on disk."))?;
@@ -328,8 +323,7 @@ pub async fn serve_local_media_file(
     let (status, start, take) = match parse_range(&headers, len) {
         ByteRange::Whole => (StatusCode::OK, 0, len),
         ByteRange::Part { start, end } => {
-            let value = HeaderValue::from_str(&format!("bytes {start}-{end}/{len}"))
-                .map_err(AppError::internal)?;
+            let value = HeaderValue::from_str(&format!("bytes {start}-{end}/{len}")).map_err(AppError::internal)?;
             out.insert(header::CONTENT_RANGE, value);
             (StatusCode::PARTIAL_CONTENT, start, end - start + 1)
         }
@@ -350,22 +344,4 @@ pub async fn serve_local_media_file(
     }
     let stream = ReaderStream::with_capacity(file.take(take), CHUNK_BYTES);
     Ok((status, out, Body::from_stream(stream)).into_response())
-}
-
-pub fn sanitize_filename(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "media.bin".to_owned()
-    } else {
-        cleaned
-    }
 }

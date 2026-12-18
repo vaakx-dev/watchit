@@ -30,8 +30,8 @@ interface NativePlayerState {
   buffered_ms: number;
   speed: number;
   error: string | null;
-  audio_tracks: NativeAudioTrack[];
-  subtitle_tracks: NativeSubtitleTrack[];
+  audio_tracks?: NativeAudioTrack[];
+  subtitle_tracks?: NativeSubtitleTrack[];
 }
 
 interface NativeLoadOptions {
@@ -50,14 +50,6 @@ interface NativeSubtitleOptions {
   offset_ms?: number;
 }
 
-interface BackgroundActivityOptions {
-  active: boolean;
-  title?: string;
-  subtitle?: string;
-  progress?: number;
-  paused?: boolean;
-}
-
 interface NetworkState {
   connected: boolean;
   wifi: boolean;
@@ -67,14 +59,13 @@ interface NetworkState {
 
 interface MappedNativeState {
   patch: Partial<EngineState>;
-  audio_id_map: Map<number, string>;
-  subtitle_id_map: Map<number, string>;
+  audio_id_map?: Map<number, string>;
+  subtitle_id_map?: Map<number, string>;
 }
 
 const NATIVE_PLAYER_EVENT = 'native-player-state';
 const NETWORK_CHANGED_EVENT = 'network-changed';
 const DEEP_LINK_EVENT = 'deep-link';
-const BACKGROUND_PAUSE_TOGGLE_EVENT = 'background-pause-toggle-requested';
 
 type ResizeMode = 'fit' | 'zoom' | 'fill';
 type HapticKind = 'light' | 'medium' | 'heavy' | 'long_press';
@@ -147,28 +138,33 @@ function map_buffered(buffered_ms: number): TimeRange[] {
 }
 
 function map_native_state(native: NativePlayerState): MappedNativeState {
-  const audio = map_audio_tracks(native.audio_tracks);
-  const subtitle = map_subtitle_tracks(native.subtitle_tracks);
   const duration = native.duration_ms > 0 ? seconds_from_ms(native.duration_ms) : null;
   const speed = Number.isFinite(native.speed) && native.speed > 0 ? native.speed : 1;
-  return {
-    patch: {
-      paused: !native.playing,
-      waiting: native.buffering,
-      ended: native.ended,
-      time: seconds_from_ms(native.position_ms),
-      duration,
-      buffered: map_buffered(native.buffered_ms),
-      speed,
-      error: native.error,
-      audio_tracks: audio.tracks,
-      subtitle_tracks: subtitle.tracks,
-      audio: audio.selected,
-      subtitle: subtitle.selected,
-    },
-    audio_id_map: audio.id_map,
-    subtitle_id_map: subtitle.id_map,
+  const patch: Partial<EngineState> = {
+    paused: !native.playing,
+    waiting: native.buffering,
+    ended: native.ended,
+    time: seconds_from_ms(native.position_ms),
+    duration,
+    buffered: map_buffered(native.buffered_ms),
+    speed,
+    error: native.error,
   };
+  let audio_id_map: Map<number, string> | undefined;
+  if (native.audio_tracks !== undefined) {
+    const audio = map_audio_tracks(native.audio_tracks);
+    patch.audio_tracks = audio.tracks;
+    patch.audio = audio.selected;
+    audio_id_map = audio.id_map;
+  }
+  let subtitle_id_map: Map<number, string> | undefined;
+  if (native.subtitle_tracks !== undefined) {
+    const subtitle = map_subtitle_tracks(native.subtitle_tracks);
+    patch.subtitle_tracks = subtitle.tracks;
+    patch.subtitle = subtitle.selected;
+    subtitle_id_map = subtitle.id_map;
+  }
+  return { patch, audio_id_map, subtitle_id_map };
 }
 
 function native_player_load(options: NativeLoadOptions): Promise<void> {
@@ -240,23 +236,6 @@ function native_player_state(): Promise<NativePlayerState> {
 
 function listen_native_player_state(handler: (state: NativePlayerState) => void): () => void {
   const unlisten = listen<NativePlayerState>(NATIVE_PLAYER_EVENT, event => handler(event.payload));
-  return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
-}
-
-function set_background_activity(options: BackgroundActivityOptions): Promise<void> {
-  if (!IS_ANDROID_TAURI) return Promise.resolve();
-  return invoke<void>('set_background_activity', {
-    active: options.active,
-    title: options.title,
-    subtitle: options.subtitle,
-    progress: options.progress !== undefined ? Math.round(options.progress) : undefined,
-    paused: options.paused,
-  }).catch(() => undefined);
-}
-
-function listen_background_pause_toggle(handler: () => void): () => void {
-  if (!IS_ANDROID_TAURI) return () => undefined;
-  const unlisten = listen<unknown>(BACKGROUND_PAUSE_TOGGLE_EVENT, () => handler());
   return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
 }
 
@@ -366,7 +345,6 @@ function is_tv(): Promise<boolean> {
 export {
   absolute_media_url,
   is_tv,
-  listen_background_pause_toggle,
   listen_deep_link,
   listen_native_player_state,
   listen_network_changed,
@@ -395,7 +373,6 @@ export {
   native_set_shake_to_report,
   native_set_system_bars_theme,
   native_set_volume,
-  set_background_activity,
   take_pending_deep_link,
   type NativePlayerState,
   type NativeSubtitleStyle,

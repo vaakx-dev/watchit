@@ -58,11 +58,11 @@ function Row({ source, sources, title_id, recommended_key }: { source: PlaySourc
   if (source.kind === 'pc') {
     const { item } = source;
     return <SourceRow
-      quality={item.resolution ?? 'PC'}
+      quality={item.resolution ?? (item.offline ? 'Phone' : 'PC')}
       size={item.size_bytes ? bytes(item.size_bytes) : null}
-      speed={{ tone: 'fast', label: 'Ready on your PC' }}
-      pills={[{ label: 'PC', tone: 'ready' }]}
-      recommended={is_recommended ? 'Stream directly from your PC' : null}
+      speed={{ tone: 'fast', label: item.offline ? 'Saved to phone' : 'Ready on your PC' }}
+      pills={[{ label: item.offline ? 'Offline' : 'PC', tone: 'ready' }]}
+      recommended={!item.offline && is_recommended ? 'Stream directly from your PC' : null}
       raw_name={item.name}
       current={current}
       on_play={play}

@@ -174,6 +174,10 @@ impl Artwork {
         Ok(updated)
     }
 
+    pub async fn clear_cache(&self) -> AppResult<u64> {
+        self.inner.cache.clear().await
+    }
+
     pub fn usage(conn: &Connection) -> AppResult<ImageUsage> {
         let (image_count, image_bytes) = records::usage(conn)?;
         Ok(ImageUsage { image_count, image_bytes })

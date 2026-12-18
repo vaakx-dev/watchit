@@ -9,7 +9,7 @@ import { DeleteDialog, type Deletion } from '../menu/delete_dialog';
 import { ReplaceSource } from '../menu/replace_source';
 import { ProgressBar } from './progress_bar';
 
-type RowMenu = { heading: MenuHeading; controls: Transfer | null; replace: Transfer | null; deletion: Deletion };
+type RowMenu = { heading: MenuHeading; controls: Transfer | null; replace: Transfer | null; episode_id?: string; deletion: Deletion };
 export type Reorder = { handle: ReactNode; dragging: boolean };
 export type Run = (work: () => Promise<unknown>) => void;
 
@@ -75,6 +75,6 @@ export function DownloadRow({ lead, name, sub, meta, progress, trailing, menu, r
     </div>
     {anchor && <ActionMenu heading={menu.heading} actions={actions} anchor={anchor} on_close={() => set_anchor(null)} />}
     {dialog === 'delete' && <DeleteDialog deletion={menu.deletion} on_close={() => set_dialog(null)} />}
-    {dialog === 'replace' && menu.replace && <ReplaceSource transfer={menu.replace} heading={menu.heading.name} on_close={() => set_dialog(null)} />}
+    {dialog === 'replace' && menu.replace && <ReplaceSource transfer={menu.replace} episode_id={menu.episode_id} heading={menu.heading.name} on_close={() => set_dialog(null)} />}
   </li>;
 }

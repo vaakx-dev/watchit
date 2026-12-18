@@ -4,7 +4,7 @@ import { DownloadRow, type Reorder } from '../row/download_row';
 import { PinButton } from '../row/pin_button';
 import { Poster } from '../row/poster';
 import { present, StatusText } from '../row/status_text';
-import { use_quality, use_transfer_title } from '../titles';
+import { episode_ids, episode_number, use_quality, use_transfer_title } from '../titles';
 import { ProgressRing } from './progress_ring';
 import { QueueNumber } from '../queue/queue_number';
 import { meta_lines, narrow_parts, wide_parts } from './status_parts';
@@ -29,15 +29,15 @@ export function DownloadingRow({ transfer, place, reorder }: { transfer: Transfe
     trailing={run => {
       const action = transfer.readiness.state === 'ready' && transfer.state !== 'error'
         ? <a className="button primary small download-watch" href={`#/watch/${transfer.title_id}`}>Watch</a>
-        : transfer.state === 'queued' && place !== null
-          ? <QueueNumber place={place} />
+        : transfer.state === 'queued'
+          ? place !== null && <QueueNumber place={place} />
           : <ProgressRing transfer={transfer} name={label} run={run} />;
       return <><PinButton transfer={transfer} />{action}</>;
     }}
     menu={{
       heading: { artwork: title?.artwork ?? '', name: label, detail },
       controls: transfer,
-      replace: transfer,
+      replace: new Set(episode_ids(transfer).map(id => episode_number(id).season)).size > 1 ? null : transfer,
       deletion: { heading: `Delete “${label}”?`, body: 'This stops the download and deletes what has been downloaded so far.', transfers: [transfer] },
     }}
     reorder={reorder} />;

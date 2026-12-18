@@ -38,8 +38,8 @@ function create_android_engine(): Engine {
 
   function apply_native_state(native: NativePlayerState) {
     const mapped = map_native_state(native);
-    audio_ids = mapped.audio_id_map;
-    subtitle_ids = mapped.subtitle_id_map;
+    if (mapped.audio_id_map !== undefined) audio_ids = mapped.audio_id_map;
+    if (mapped.subtitle_id_map !== undefined) subtitle_ids = mapped.subtitle_id_map;
     store.update(mapped.patch);
   }
 
@@ -64,6 +64,8 @@ function create_android_engine(): Engine {
     max_volume: 100,
     load(media: Media) {
       store.reset('volume', 'muted', 'paused', 'speed', 'subtitle_offset');
+      audio_ids = new Map();
+      subtitle_ids = new Map();
       active_sub_track = null;
       active_external_url = null;
       const chosen_sub = media.subtitle !== null

@@ -1,8 +1,7 @@
-import { use_transfers } from '../../torrents/transfer_store';
+import { use_transfer_selector } from '../../torrents/transfer_store';
 import { ReadinessNote } from './readiness_note';
 
 export function RunningNote({ info_hash }: { info_hash: string }) {
-  const { transfers } = use_transfers();
-  const transfer = transfers.find(item => item.info_hash === info_hash);
+  const transfer = use_transfer_selector(state => state.transfers.find(item => item.info_hash === info_hash) ?? null);
   return transfer ? <ReadinessNote transfer={transfer} /> : null;
 }

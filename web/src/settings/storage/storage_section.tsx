@@ -51,7 +51,7 @@ function Usage({ status }: { status: CacheStatus }) {
   const items = [
     { label: 'Posters', value: bytes(status.image_bytes) },
     { label: 'Saved posters', value: status.image_count.toLocaleString() },
-    { label: 'Title records', value: status.metadata_count.toLocaleString() },
+    { label: 'Cached details', value: status.metadata_count.toLocaleString() },
   ];
   return <dl className="setting-usage">
     {items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}
@@ -77,7 +77,7 @@ export function StorageSection() {
 
   function save(key: keyof CacheSettings, value: number) {
     if (!status) return;
-    track(send<CacheStatus>('/api/cache', 'PATCH', { ...status.settings, [key]: value })).then(set_status).catch(() => undefined);
+    track(send<CacheStatus>('/api/cache', 'PATCH', { [key]: value })).then(set_status).catch(() => undefined);
   }
 
   async function clear_cache() {
@@ -128,7 +128,6 @@ export function StorageSection() {
     try {
       await send<unknown>('/api/backup/import', 'POST', pending_import);
       set_pending_import(null);
-      set_attempt(value => value + 1);
       show_toast({ message: 'Backup restored.' });
     } catch (cause) {
       show_toast({ message: error_message(cause) });
@@ -142,8 +141,7 @@ export function StorageSection() {
     try {
       await send<unknown>('/api/settings/reset', 'POST');
       set_confirm_reset(false);
-      set_attempt(value => value + 1);
-      show_toast({ message: 'Settings reset to defaults.' });
+      show_toast({ message: 'Download settings reset.' });
     } catch (cause) {
       show_toast({ message: error_message(cause) });
     } finally {
@@ -164,12 +162,12 @@ export function StorageSection() {
         </SettingRow>
       </SettingGroup>
       <SettingGroup title="Backup & Reset">
-        <SettingRow label="Export backup" hint="Download your library and settings to a file." keywords="export backup download">
+        <SettingRow label="Export backup" hint="Save this profile’s library, watch progress and the server’s download settings." keywords="export backup download">
           <button type="button" className="button secondary small" disabled={busy} onClick={() => void export_backup()}>
             <Download />Export
           </button>
         </SettingRow>
-        <SettingRow label="Import backup" hint="Restore library and settings from a Watchit backup file." keywords="import restore backup">
+        <SettingRow label="Import backup" hint="Merge library and watch progress, and restore download settings." keywords="import restore backup">
           <input ref={file_input} type="file" accept="application/json,.json" hidden onChange={event => {
             const file = event.target.files?.[0];
             event.target.value = '';
@@ -179,7 +177,7 @@ export function StorageSection() {
             <Upload />Import
           </button>
         </SettingRow>
-        <SettingRow label="Reset to defaults" hint="Restore all settings on this server to their starting values." keywords="reset defaults factory">
+        <SettingRow label="Reset download settings" hint="Restore download and speed defaults on this server." keywords="reset defaults factory">
           <button type="button" className="button secondary small setting-destructive" disabled={busy} onClick={() => set_confirm_reset(true)}>
             <RotateCcw />Reset defaults
           </button>
@@ -187,8 +185,8 @@ export function StorageSection() {
       </SettingGroup>
     </> : <Loading error={error} retry={() => { set_error(null); set_attempt(value => value + 1); }} />}
     {confirm_reset && <ConfirmDialog
-      title="Reset settings to defaults?"
-      body="Your playback, quality, download, and cache preferences will return to their starting values. Your library and downloaded files stay intact."
+      title="Reset download settings?"
+      body="Download and speed settings will return to their defaults. Your download folder and other settings won’t change."
       confirm_label="Reset defaults"
       busy={busy}
       on_confirm={() => void run_reset()}
@@ -196,7 +194,7 @@ export function StorageSection() {
     />}
     {pending_import !== null && <ConfirmDialog
       title="Restore this backup?"
-      body="Current settings on this server will be replaced by the backup file. Device-specific server connections remain unchanged."
+      body="Matching library entries and watch progress in this profile will be overwritten. Download settings apply to everyone on this server. Your download folder won’t change."
       confirm_label="Restore backup"
       busy={busy}
       on_confirm={() => void run_import()}

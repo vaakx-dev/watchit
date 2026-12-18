@@ -10,7 +10,9 @@ use bytes::Bytes;
 use futures::{Stream, StreamExt, future};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use ts_rs::TS;
 use watchit_core::{AppError, AppResult, JsonBody, Viewer};
 
@@ -65,6 +67,12 @@ pub struct NewTransfer {
     kind: Kind,
     #[serde(default)]
     #[ts(optional)]
+    stream_lease: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    replaces: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
     notify_when_ready: Option<bool>,
 }
 
@@ -74,6 +82,9 @@ pub struct NewTransfer {
 pub struct SeasonDownload {
     series_id: String,
     season: u32,
+    #[serde(default)]
+    #[ts(optional)]
+    replaces: Option<String>,
     #[serde(default)]
     #[ts(optional)]
     info_hash: Option<String>,
@@ -111,9 +122,28 @@ pub struct PrebufferRequest {
 }
 
 #[derive(Deserialize)]
+pub struct StreamLease {
+    stream_lease: String,
+}
+
+fn validate_lease(token: &str) -> AppResult<()> {
+    if token.trim().is_empty() || token.len() > 128 {
+        return Err(AppError::bad_request("Invalid stream lease."));
+    }
+    Ok(())
+}
+
+pub async fn hold_stream(State(torrents): State<Torrents>, Path(id): Path<String>, JsonBody(body): JsonBody<StreamLease>) -> AppResult<StatusCode> {
+    validate_lease(&body.stream_lease)?;
+    torrents.transfers().await?.hold_stream(&id, body.stream_lease, super::now()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
 pub struct DeleteQuery {
     #[serde(default)]
     delete_files: bool,
+    stream_lease: Option<String>,
 }
 
 pub async fn list(State(torrents): State<Torrents>) -> AppResult<Json<TransferList>> {
@@ -130,16 +160,26 @@ pub async fn create(State(torrents): State<Torrents>, JsonBody(body): JsonBody<N
     if body.file_indexes.as_ref().is_some_and(Vec::is_empty) {
         return Err(AppError::bad_request("Pick at least one file, or send null for the whole torrent."));
     }
+    if body.replaces.is_some() && body.kind != Kind::Download {
+        return Err(AppError::bad_request("Only a download can replace another download."));
+    }
     let fallback = match body.kind {
         Kind::Stream => Choice::Main,
         Kind::Download => Choice::All,
     };
     let pick = Pick::files_or(&title, body.file_indexes, fallback);
     let transfers = torrents.transfers().await?;
-    transfers
-        .add(&body.info_hash, pick, body.kind, body.notify_when_ready.unwrap_or(false))
-        .await
-        .map(Json)
+    if let Some(lease) = body.stream_lease {
+        validate_lease(&lease)?;
+        if body.kind != Kind::Stream {
+            return Err(AppError::bad_request("Invalid stream lease."));
+        }
+        return transfers.acquire_stream(&body.info_hash, pick, lease, body.notify_when_ready.unwrap_or(false)).await.map(Json);
+    }
+    let original = transfers.replacement_origin(body.replaces.as_deref(), &title)?;
+    let added = transfers.add(&body.info_hash, pick, body.kind, body.notify_when_ready.unwrap_or(false)).await?;
+    transfers.register_replacement(original, std::slice::from_ref(&added)).await?;
+    Ok(Json(added))
 }
 
 fn is_raw_torrent(headers: &HeaderMap) -> bool {
@@ -188,13 +228,16 @@ pub async fn add_magnet(State(torrents): State<Torrents>, headers: HeaderMap, bo
 pub async fn season(State(torrents): State<Torrents>, viewer: Viewer, JsonBody(body): JsonBody<SeasonDownload>) -> AppResult<Json<Vec<Transfer>>> {
     let quality = torrents.quality(viewer.profile).await?;
     let transfers = torrents.transfers().await?;
+    let original = transfers.replacement_origin(body.replaces.as_deref(), &body.series_id)?;
     let request = SeasonRequest {
         series: body.series_id,
         season: body.season,
         info_hash: body.info_hash,
         notify_when_ready: body.notify_when_ready.unwrap_or(false),
     };
-    transfers.add_season(request, &quality).await.map(Json)
+    let added = transfers.add_season(request, &quality, body.replaces.as_deref()).await?;
+    transfers.register_replacement(original, &added).await?;
+    Ok(Json(added))
 }
 
 pub async fn update(State(torrents): State<Torrents>, Path(id): Path<String>, JsonBody(body): JsonBody<TransferPatch>) -> AppResult<Json<Transfer>> {
@@ -218,7 +261,12 @@ pub async fn update(State(torrents): State<Torrents>, Path(id): Path<String>, Js
 
 pub async fn remove(State(torrents): State<Torrents>, Path(id): Path<String>, Query(query): Query<DeleteQuery>) -> AppResult<StatusCode> {
     let transfers = torrents.transfers().await?;
-    transfers.remove(&id, query.delete_files).await?;
+    tokio::spawn(async move {
+        match query.stream_lease {
+            Some(lease) => transfers.release_stream(&id, &lease).await,
+            None => transfers.remove(&id, query.delete_files).await,
+        }
+    }).await.map_err(AppError::internal)??;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -270,7 +318,7 @@ pub async fn storage(State(torrents): State<Torrents>) -> AppResult<Json<Storage
 
 pub async fn clean_storage(State(torrents): State<Torrents>) -> AppResult<Json<StorageCleanResult>> {
     let transfers = torrents.transfers().await?;
-    transfers.clean_storage().await.map(Json)
+    tokio::spawn(async move { transfers.clean_storage().await }).await.map_err(AppError::internal)?.map(Json)
 }
 
 fn sse_event(event: TransferEvent) -> Option<Event> {
@@ -282,21 +330,60 @@ fn sse_event(event: TransferEvent) -> Option<Event> {
     }
 }
 
+fn live_sse_event(item: Result<TransferEvent, BroadcastStreamRecvError>) -> Option<Event> {
+    match item {
+        Ok(event) => sse_event(event),
+        Err(BroadcastStreamRecvError::Lagged(skipped)) => Event::default().event("resync").json_data(json!({ "skipped": skipped })).ok(),
+    }
+}
+
+fn events_stream(
+    current: Vec<TransferEvent>,
+    receiver: broadcast::Receiver<TransferEvent>,
+    stopping: impl std::future::Future<Output = ()>,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    let initial = futures::stream::iter(current).filter_map(|event| future::ready(sse_event(event)));
+    let live = BroadcastStream::new(receiver).filter_map(|item| future::ready(live_sse_event(item)));
+    initial.chain(live).map(Ok).take_until(stopping)
+}
+
 pub async fn events(State(torrents): State<Torrents>) -> AppResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let transfers = torrents.transfers().await?;
     let stopping = torrents.stopping();
-    let live = BroadcastStream::new(transfers.subscribe()).filter_map(|event| future::ready(event.ok()));
+    let receiver = transfers.subscribe();
     let speed = TransferEvent::Speed(transfers.bandwidth.status());
-    let current = futures::stream::iter(
-        transfers
-            .all()
-            .into_iter()
-            .map(|transfer| TransferEvent::Changed(Box::new(transfer)))
-            .chain([speed]),
-    );
-    let stream = current
-        .chain(live)
-        .filter_map(|event| future::ready(sse_event(event).map(Ok)))
-        .take_until(stopping);
+    let current: Vec<TransferEvent> = transfers
+        .all()
+        .into_iter()
+        .map(|transfer| TransferEvent::Changed(Box::new(transfer)))
+        .chain([speed])
+        .collect();
+    let stream = events_stream(current, receiver, stopping);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use axum::response::IntoResponse;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn emits_resync_event_when_broadcast_receiver_lags() {
+        let (sender, receiver) = broadcast::channel(2);
+        let _ = sender.send(TransferEvent::Removed { id: "tr-1".into() });
+        let _ = sender.send(TransferEvent::Removed { id: "tr-2".into() });
+        let _ = sender.send(TransferEvent::Removed { id: "tr-3".into() });
+        let _ = sender.send(TransferEvent::Removed { id: "tr-4".into() });
+        drop(sender);
+
+        let response = Sse::new(events_stream(Vec::new(), receiver, future::pending::<()>())).into_response();
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+
+        assert!(text.contains("event: resync\ndata: {\"skipped\":2}\n\n"), "unexpected SSE body: {text}");
+        assert!(text.contains("event: removed\ndata: {\"id\":\"tr-3\"}\n\n"), "unexpected SSE body: {text}");
+        assert!(text.contains("event: removed\ndata: {\"id\":\"tr-4\"}\n\n"), "unexpected SSE body: {text}");
+    }
 }

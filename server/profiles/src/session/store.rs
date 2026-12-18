@@ -18,8 +18,12 @@ pub const TABLE: &str = "
 
 const TOUCH_INTERVAL_MS: i64 = 60_000;
 
+pub(crate) fn token_digest(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
+}
+
 fn token_hash(token: &str) -> String {
-    hex::encode(Sha256::digest(token.as_bytes()))
+    hex::encode(token_digest(token))
 }
 
 pub fn create(conn: &Connection, profile: i64) -> AppResult<String> {
@@ -32,8 +36,8 @@ pub fn create(conn: &Connection, profile: i64) -> AppResult<String> {
     Ok(token)
 }
 
-pub fn viewer(conn: &Connection, token: &str) -> AppResult<Option<Viewer>> {
-    let hash = token_hash(token);
+pub(crate) fn viewer_by_digest(conn: &Connection, digest: &[u8; 32]) -> AppResult<Option<Viewer>> {
+    let hash = hex::encode(digest);
     let mut query = conn.prepare_cached(
         "SELECT s.profile_id, p.is_admin, s.last_used_at
          FROM sessions s
@@ -54,6 +58,11 @@ pub fn viewer(conn: &Connection, token: &str) -> AppResult<Option<Viewer>> {
             .execute(params![now, hash])?;
     }
     Ok(Some(Viewer { profile, admin }))
+}
+
+#[cfg(test)]
+pub fn viewer(conn: &Connection, token: &str) -> AppResult<Option<Viewer>> {
+    viewer_by_digest(conn, &token_digest(token))
 }
 
 pub fn delete(conn: &Connection, token: &str) -> AppResult<()> {

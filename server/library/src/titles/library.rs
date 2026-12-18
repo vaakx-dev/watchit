@@ -7,7 +7,6 @@ use crate::status::Status;
 
 pub const RANKING_ORDER: &str = "rating DESC, position IS NULL, position, opened_at DESC, title COLLATE NOCASE, id";
 pub const RECENT_ORDER: &str = "opened_at DESC, title COLLATE NOCASE, id";
-pub const ADDED_ORDER: &str = "status_changed_at IS NULL, status_changed_at DESC, title COLLATE NOCASE, id";
 
 pub const LIBRARY_TITLES: &str = "
   WITH opened AS (

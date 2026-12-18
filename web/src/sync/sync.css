@@ -36,7 +36,7 @@
 .sync-error { margin: 0; padding: 0 var(--space-4) var(--space-4); color: var(--dropped); font-size: var(--type-meta); font-weight: 600; }
 
 .pc-media-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--s1); }
-.pc-media-copy { display: grid; gap: 2px; min-width: 0; }
+.pc-media-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .pc-media-title { display: inline-flex; align-items: center; gap: 6px; color: var(--t1); font-size: var(--type-card); font-weight: 700; }
 .pc-media-title .lucide { width: 15px; height: 15px; color: var(--accent); }
 .pc-media-meta { color: var(--t2); font-size: var(--type-meta); }

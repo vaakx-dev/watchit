@@ -9,7 +9,7 @@ use serde::Serialize;
 use watchit_core::{AppError, AppResult, JsonBody, Viewer};
 
 use crate::media::{PcDownloadProgress, PcDownloadsResponse, PcMediaResponse};
-use crate::pairing::{PairingInfo, PingResponse};
+use crate::pairing::{Credential, Enrollment, PairingInfo, PingResponse};
 use crate::service::{PairRequest, SyncConfigPatch, SyncService, SyncStatus};
 use crate::store::PairedDevice;
 use crate::transport::{ExchangeRequest, ExchangeResponse};
@@ -49,6 +49,14 @@ async fn revoke_device(
 
 async fn ping(State(sync): State<SyncService>) -> AppResult<Json<PingResponse>> {
     Ok(Json(sync.ping().await?))
+}
+
+async fn enroll(
+    State(sync): State<SyncService>,
+    headers: HeaderMap,
+    JsonBody(device): JsonBody<Enrollment>,
+) -> AppResult<Json<Credential>> {
+    Ok(Json(sync.enroll(&headers, device).await?))
 }
 
 async fn exchange(
@@ -110,8 +118,12 @@ async fn local_media_file(
     sync.serve_local_media_file(headers, id, method).await
 }
 
-async fn pc_media(State(sync): State<SyncService>) -> AppResult<Json<PcMediaResponse>> {
-    Ok(Json(sync.proxy_pc_media().await?))
+async fn pc_media(State(sync): State<SyncService>, viewer: Viewer) -> AppResult<Json<PcMediaResponse>> {
+    let mut listing = sync.proxy_pc_media().await?;
+    for item in &mut listing.items {
+        item.stream_url = Some(sync.stream_url(viewer.profile, &item.id));
+    }
+    Ok(Json(listing))
 }
 
 async fn pc_media_stream(
@@ -130,13 +142,23 @@ async fn pc_media_download(
     Ok(Json(sync.start_pc_media_download(id).await?))
 }
 
-async fn pc_media_downloads(State(sync): State<SyncService>) -> Json<PcDownloadsResponse> {
-    Json(sync.list_pc_media_downloads())
+async fn pc_media_downloads(State(sync): State<SyncService>, viewer: Viewer) -> Json<PcDownloadsResponse> {
+    let mut listing = sync.list_pc_media_downloads();
+    for item in &mut listing.downloads {
+        item.stream_url = Some(sync.stream_url(viewer.profile, &item.id));
+    }
+    Json(listing)
+}
+
+async fn delete_download(State(sync): State<SyncService>, Path(id): Path<String>) -> AppResult<Json<()>> {
+    sync.delete_pc_media_download(&id)?;
+    Ok(Json(()))
 }
 
 pub fn peer_router(sync: SyncService) -> Router {
     Router::new()
         .route("/api/pairing/ping", get(ping))
+        .route("/api/pairing/enroll", post(enroll))
         .route("/api/sync/exchange", post(exchange))
         .route("/api/sync/now", post(sync_now))
         .route("/api/sync/media", get(local_media))
@@ -155,6 +177,6 @@ pub fn router(sync: SyncService) -> Router {
         .route("/api/sync/pc-media", get(pc_media))
         .route("/api/sync/pc-media/downloads", get(pc_media_downloads))
         .route("/api/sync/pc-media/{id}/stream", get(pc_media_stream).head(pc_media_stream))
-        .route("/api/sync/pc-media/{id}/download", post(pc_media_download))
+        .route("/api/sync/pc-media/{id}/download", post(pc_media_download).delete(delete_download))
         .with_state(sync)
 }

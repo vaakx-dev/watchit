@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use tokio::sync::{Notify, broadcast};
-use watchit_core::Db;
+use watchit_core::{AppError, AppResult, Db};
 
 use crate::clock::now_ms;
 use crate::download::{MAX_IMAGE_BYTES, Transport};
@@ -52,13 +52,14 @@ pub(crate) struct Cache {
     slots: Slots,
     requests: Mutex<HashMap<ImageKey, Request>>,
     used: AtomicI64,
-    commits: tokio::sync::Mutex<()>,
+    commits: Arc<tokio::sync::Mutex<()>>,
+    generation: AtomicU64,
     temporary: AtomicU64,
     pub fetched: broadcast::Sender<Fetched>,
 }
 
 async fn file_size(path: &PathBuf) -> Option<i64> {
-    tokio::fs::metadata(path)
+    tokio::fs::symlink_metadata(path)
         .await
         .ok()
         .filter(|meta| meta.is_file())
@@ -77,7 +78,44 @@ fn is_active_temp(path: &std::path::Path, active_pid: u32) -> bool {
     parts.next().and_then(|pid| pid.parse::<u32>().ok()) == Some(active_pid)
 }
 
+fn check_folder(folder: &std::path::Path) -> AppResult<()> {
+    let metadata = std::fs::symlink_metadata(folder)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & REPARSE_POINT != 0 {
+            return Err(AppError::internal("The image cache folder is a link."));
+        }
+    }
+    if !metadata.is_dir() {
+        return Err(AppError::internal("The image cache must be a regular folder."));
+    }
+    Ok(())
+}
+
+fn remove_images(folder: &std::path::Path) -> AppResult<u64> {
+    check_folder(folder)?;
+    let mut freed = 0;
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name().to_str().and_then(ImageKey::parse).is_none() {
+            continue;
+        }
+        let metadata = entry.metadata()?;
+        if !metadata.is_file() {
+            return Err(AppError::internal("An image cache entry is not a regular file."));
+        }
+        std::fs::remove_file(entry.path())?;
+        freed += metadata.len();
+    }
+    Ok(freed)
+}
+
 pub(crate) fn clean_temp_files_except_pid(folder: &std::path::Path, active_pid: Option<u32>) {
+    if check_folder(folder).is_err() {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -104,7 +142,8 @@ impl Cache {
             slots: Slots::new(),
             requests: Mutex::new(HashMap::new()),
             used: AtomicI64::new(used),
-            commits: tokio::sync::Mutex::new(()),
+            commits: Arc::default(),
+            generation: AtomicU64::new(0),
             temporary: AtomicU64::new(0),
             fetched: broadcast::channel(256).0,
         }
@@ -112,6 +151,21 @@ impl Cache {
 
     pub fn settings(&self) -> ImageSettings {
         *self.settings.read().unwrap()
+    }
+
+    pub async fn clear(self: &Arc<Self>) -> AppResult<u64> {
+        let cache = self.clone();
+        let commit = self.commits.clone().lock_owned().await;
+        self.db
+            .run(move |conn| {
+                let _commit = commit;
+                let freed = remove_images(&cache.folder)?;
+                records::clear_all(conn)?;
+                cache.used.store(0, Ordering::Relaxed);
+                cache.generation.fetch_add(1, Ordering::Release);
+                Ok(freed)
+            })
+            .await
     }
 
     pub fn full(&self) -> bool {
@@ -167,6 +221,7 @@ impl Cache {
     }
 
     async fn load(&self, key: &ImageKey, background: &AtomicBool, promoted: &Notify) -> Result<Cached, ImageFailure> {
+        let generation = self.generation.load(Ordering::Acquire);
         let lookup = key.clone();
         let record = self
             .db
@@ -182,9 +237,12 @@ impl Cache {
             return Ok(self.serve(&record, background.load(Ordering::Relaxed), false, None));
         }
         if !resident && record.fetched_at.is_some() {
-            self.forget(vec![(record.key.clone(), record.bytes)]).await?;
+            let _commit = self.commits.lock().await;
+            if self.generation.load(Ordering::Acquire) == generation {
+                self.forget(vec![(record.key.clone(), record.bytes)]).await?;
+            }
         }
-        match self.refresh(&record, resident, background, promoted).await {
+        match self.refresh(&record, resident, background, promoted, generation).await {
             Ok(cached) => Ok(cached),
             Err(failure) => {
                 let within = age.is_some_and(|age| age >= 0 && age <= lifetime + settings.stale_ms());
@@ -217,7 +275,14 @@ impl Cache {
         }
     }
 
-    async fn refresh(&self, record: &ImageRecord, resident: bool, background: &AtomicBool, promoted: &Notify) -> Result<Cached, ImageFailure> {
+    async fn refresh(
+        &self,
+        record: &ImageRecord,
+        resident: bool,
+        background: &AtomicBool,
+        promoted: &Notify,
+        generation: u64,
+    ) -> Result<Cached, ImageFailure> {
         let limit = (self.settings().limit_bytes().max(0) as usize).min(MAX_IMAGE_BYTES);
         let downloaded = {
             let _slot = self.slots.download(background.load(Ordering::Relaxed), promoted).await;
@@ -230,6 +295,9 @@ impl Cache {
                 .map_err(|_| ImageFailure::unavailable("Image encoding stopped"))??
         };
         let _commit = self.commits.lock().await;
+        if self.generation.load(Ordering::Acquire) != generation {
+            return Err(ImageFailure::unavailable("Image cache cleared"));
+        }
         let bytes = encoded.len() as i64;
         let growth = bytes - if resident { record.bytes } else { 0 };
         let background = background.load(Ordering::Relaxed);
@@ -276,6 +344,7 @@ impl Cache {
     }
 
     async fn write(&self, path: &PathBuf, bytes: &[u8]) -> Result<(), ImageFailure> {
+        check_folder(&self.folder)?;
         let suffix = self.temporary.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_extension(format!("{}.{suffix}.tmp", std::process::id()));
         let written = async {
@@ -290,6 +359,7 @@ impl Cache {
     }
 
     async fn evict_to(&self, exclude: Option<&ImageKey>, extra: i64, target: f64) -> Result<(), ImageFailure> {
+        check_folder(&self.folder)?;
         while (self.used.load(Ordering::Relaxed) + extra) as f64 > target {
             let candidates = self.db.run(|conn| records::least_recent(conn, EVICTION_BATCH)).await?;
             let mut excess = (self.used.load(Ordering::Relaxed) + extra) as f64 - target;
@@ -308,7 +378,11 @@ impl Cache {
                 break;
             }
             for (candidate, _) in &evicted {
-                let _ = tokio::fs::remove_file(self.path(candidate)).await;
+                if let Err(error) = tokio::fs::remove_file(self.path(candidate)).await
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(ImageFailure::unavailable(format!("Image could not be removed: {error}")));
+                }
             }
             self.forget(evicted).await?;
         }

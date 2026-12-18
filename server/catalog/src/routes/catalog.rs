@@ -27,7 +27,7 @@ impl Catalog {
 
     fn cache_status(&self, conn: &Connection) -> AppResult<CacheStatus> {
         let images = Artwork::usage(conn)?;
-        let metadata_count = conn.query_row("SELECT COUNT(*) FROM titles", [], |row| row.get(0))?;
+        let metadata_count = conn.query_row("SELECT COUNT(*) FROM titles WHERE updated_at > 0", [], |row| row.get(0))?;
         let ImageSettings {
             images_days,
             max_stale_days,
@@ -89,7 +89,7 @@ pub(crate) async fn trending_list(
     Query(params): Query<Vec<(String, String)>>,
 ) -> AppResult<Response> {
     let params = Params(params);
-    let (kind, page, hide) = (params.kind()?, params.page()?, params.hide()?);
+    let (kind, page, hide, hero) = (params.kind()?, params.page()?, params.hide()?, params.hero()?);
     let response = catalog
         .inner
         .db
@@ -97,7 +97,7 @@ pub(crate) async fn trending_list(
             let catalog = catalog.clone();
             move |conn| {
                 let excluded = catalog.hidden(conn, viewer, &hide)?;
-                let page = trending::page(conn, &catalog.inner.artwork, kind, page, &excluded)?;
+                let page = trending::page(conn, &catalog.inner.artwork, kind, page, &excluded, hero)?;
                 Ok(TrendingResponse {
                     page,
                     imports: catalog.inner.sync.trending(kind),
@@ -110,6 +110,12 @@ pub(crate) async fn trending_list(
 
 pub(crate) async fn imports(State(catalog): State<Catalog>) -> Json<ImportStatus> {
     Json(catalog.inner.sync.status())
+}
+
+pub(crate) async fn clear_cache(State(catalog): State<Catalog>) -> AppResult<Json<Value>> {
+    let freed_bytes = catalog.inner.artwork.clear_cache().await?;
+    catalog.inner.db.run(crate::store::record::clear_details).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "freed_bytes": freed_bytes })))
 }
 
 pub(crate) async fn cache(State(catalog): State<Catalog>) -> AppResult<Json<CacheStatus>> {

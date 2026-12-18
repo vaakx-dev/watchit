@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -8,7 +9,7 @@ use super::Transfers;
 use super::add::valid_info_hash;
 use super::evict::{self, Candidate, STREAM_CACHE_BUDGET_BYTES};
 use super::model::Kind;
-use super::store;
+use super::{store, watched};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export_to = "torrents/")]
@@ -81,27 +82,46 @@ pub fn clean_targets(candidates: &[Candidate]) -> Vec<(String, u64)> {
 }
 
 impl Transfers {
-    pub async fn set_pinned(&self, raw_hash: &str, pinned: bool) -> AppResult<PinStatus> {
-        let info_hash = valid_info_hash(raw_hash)?;
-        {
-            let mut entries = self.entries();
-            let entry = entries
-                .get_mut(&info_hash)
-                .ok_or_else(|| AppError::not_found("Transfer not found."))?;
-            entry.record.pinned = pinned;
+    pub async fn set_pinned(self: &Arc<Self>, raw_hash: &str, pinned: bool) -> AppResult<PinStatus> {
+        let hash = valid_info_hash(raw_hash)?;
+        let mutation = self.mutation(&hash).await;
+        if !self.entries().contains_key(&hash) {
+            return Err(AppError::not_found("Transfer not found."));
         }
-        let hash = info_hash.clone();
-        self.db.run(move |conn| store::set_pinned(conn, &hash, pinned)).await?;
-        self.emit_changes();
-        self.wake();
-        Ok(PinStatus { pinned })
+        let transfers = Arc::clone(self);
+        self.db
+            .run(move |conn| {
+                let _mutation = mutation;
+                store::set_pinned(conn, &hash, pinned)?;
+                if let Some(entry) = transfers.entries().get_mut(&hash) {
+                    entry.record.pinned = pinned;
+                }
+                transfers.emit_changes();
+                transfers.wake();
+                Ok(PinStatus { pinned })
+            })
+            .await
     }
 
-    async fn load_watched_ids(&self) -> HashSet<String> {
-        if self.entries().is_empty() {
+    pub(super) async fn load_watched_ids(&self, include_downloads: bool) -> HashSet<String> {
+        let prebuffering = self.prebuffers.hashes();
+        let mut titles = HashSet::new();
+        for entry in self.entries().values() {
+            if evict::protected(entry, prebuffering.contains(&entry.record.info_hash)) {
+                continue;
+            }
+            if entry.record.kind == Kind::Download && (!include_downloads || !entry.progress().finished()) {
+                continue;
+            }
+            let (is_episode, ids) = evict::watched_titles(entry);
+            if is_episode || entry.record.kind == Kind::Stream {
+                titles.extend(ids);
+            }
+        }
+        if titles.is_empty() {
             return HashSet::new();
         }
-        self.db.run(|conn| store::watched_ids(conn)).await.unwrap_or_default()
+        self.db.run(move |conn| watched::shared(conn, &titles)).await.unwrap_or_default()
     }
 
     fn current_candidates(&self, watched_ids: &HashSet<String>) -> Vec<Candidate> {
@@ -111,13 +131,13 @@ impl Transfers {
     }
 
     pub async fn storage_summary(&self) -> StorageSummary {
-        let watched_ids = self.load_watched_ids().await;
+        let watched_ids = self.load_watched_ids(true).await;
         let candidates = self.current_candidates(&watched_ids);
         summarize(&candidates, STREAM_CACHE_BUDGET_BYTES)
     }
 
     pub async fn clean_storage(&self) -> AppResult<StorageCleanResult> {
-        let watched_ids = self.load_watched_ids().await;
+        let watched_ids = self.load_watched_ids(true).await;
         let targets = clean_targets(&self.current_candidates(&watched_ids));
         let mut removed_count = 0usize;
         let mut freed_bytes = 0u64;

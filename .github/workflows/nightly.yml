@@ -66,6 +66,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Build web bundle
+        env:
+          WATCHIT_PRECOMPRESS: "0"
         run: npm --prefix web ci && npm --prefix web run build
 
       - uses: dtolnay/rust-toolchain@stable

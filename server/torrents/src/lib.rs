@@ -22,6 +22,7 @@ use ts_rs::{Config, ExportError, TS};
 
 pub use media::{MediaSource, TorrentFile};
 pub use service::Torrents;
+pub use transfers::notification::{DownloadAction, DownloadStatus};
 pub use settings::Settings;
 pub use titles::{TitleName, Titles};
 
@@ -52,6 +53,7 @@ pub fn router(torrents: Torrents) -> Router {
         )
         .route("/api/transfers/season", post(transfers::routes::season))
         .route("/api/transfers/speed", patch(bandwidth::routes::update))
+        .route("/api/transfers/{id}/lease", put(transfers::routes::hold_stream))
         .route("/api/transfers/{id}", patch(transfers::routes::update).delete(transfers::routes::remove))
         .route("/api/folders", get(locations::routes::folders))
         .route("/api/titles/{title_id}/files", get(library::routes::files))

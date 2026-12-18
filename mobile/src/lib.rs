@@ -1,5 +1,6 @@
 pub mod android;
-pub mod background;
+#[cfg(target_os = "android")]
+mod background;
 pub mod embedded;
 pub mod network;
 pub mod player;
@@ -87,7 +88,6 @@ pub fn run() {
             system::native_get_shake_to_report,
             system::native_trigger_report_problem,
             system::native_get_diagnostics,
-            background::set_background_activity,
         ])
         .setup(setup)
         .build(tauri::generate_context!())

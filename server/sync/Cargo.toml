@@ -21,3 +21,6 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 tracing = "0.1.44"
 watchit-core = { version = "0.5.3", path = "../core" }
 watchit-remote = { version = "0.5.3", path = "../remote" }
+
+[dev-dependencies]
+watchit-profiles = { version = "0.5.3", path = "../profiles" }

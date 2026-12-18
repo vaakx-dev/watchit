@@ -11,7 +11,7 @@ use librqbit::limits::LimitsConfig;
 use librqbit::{DhtSessionConfig, ListenerMode, ListenerOptions, ManagedTorrentState, Session, SessionOptions, SessionPersistenceConfig};
 
 pub use magnet::parse_magnet;
-pub use metadata::{AddRequest, Metadata, MetadataFile, add_resolved, files_of, parse_torrent_bytes, resolve};
+pub use metadata::{AddRequest, Metadata, MetadataFile, Trackers, add_resolved, cached_metadata, files_of, parse_torrent_bytes, resolve};
 
 pub type Handle = Arc<librqbit::ManagedTorrent>;
 
@@ -37,11 +37,15 @@ const FALLBACK_TRACKERS: [&str; 8] = [
 ];
 
 pub async fn start(folder: &Path, listen_port: Option<u16>, download_dir: &Path, limits: LimitsConfig) -> anyhow::Result<Arc<Session>> {
+    let cache = session_folder(folder);
+    if let Err(error) = tokio::fs::remove_file(cache.join("session.json")).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
     let options = SessionOptions {
         fastresume: true,
-        persistence: Some(SessionPersistenceConfig::Json {
-            folder: Some(session_folder(folder)),
-        }),
+        persistence: Some(SessionPersistenceConfig::Json { folder: Some(cache) }),
         dht: listen_port.map(|_| DhtSessionConfig {
             persistence: Some(DhtPersistenceConfig {
                 dump_interval: Some(DHT_DUMP_INTERVAL),
@@ -57,7 +61,6 @@ pub async fn start(folder: &Path, listen_port: Option<u16>, download_dir: &Path,
         disable_local_service_discovery: listen_port.is_none(),
         runtime_worker_threads: Some(STREAM_WORKER_THREADS),
         ratelimits: limits,
-        trackers: FALLBACK_TRACKERS.iter().map(|tracker| tracker.parse()).collect::<Result<_, _>>()?,
         ..Default::default()
     };
     Session::new_with_opts(download_dir.to_path_buf(), options).await

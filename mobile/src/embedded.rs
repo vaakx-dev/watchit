@@ -45,14 +45,27 @@ impl ManagedServer {
 }
 
 #[cfg(target_os = "android")]
-fn prepare_web_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
-    use jni::objects::JValue;
+fn resolve_web_dir(_app: &AppHandle, data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(Some(data_dir.join("web")))
+}
 
+#[cfg(not(target_os = "android"))]
+fn resolve_web_dir(app: &AppHandle, _data_dir: &Path) -> Result<Option<PathBuf>, String> {
     let dir = app
         .path()
-        .app_data_dir()
+        .resource_dir()
         .map_err(|err| err.to_string())?
         .join("web");
+    Ok(dir.exists().then_some(dir))
+}
+
+#[cfg(target_os = "android")]
+fn prepare_web_dir(web_dir: Option<&Path>) -> Result<(), String> {
+    use jni::objects::JValue;
+
+    let Some(dir) = web_dir else {
+        return Ok(());
+    };
     let target = dir
         .to_str()
         .ok_or_else(|| "Invalid web directory encoding".to_string())?;
@@ -67,18 +80,12 @@ fn prepare_web_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
         )
         .map_err(|err| err.to_string())?;
         Ok(())
-    })?;
-    Ok(Some(dir))
+    })
 }
 
 #[cfg(not(target_os = "android"))]
-fn prepare_web_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
-    let dir = app
-        .path()
-        .resource_dir()
-        .map_err(|err| err.to_string())?
-        .join("web");
-    Ok(dir.exists().then_some(dir))
+fn prepare_web_dir(_web_dir: Option<&Path>) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(target_os = "android")]
@@ -132,22 +139,50 @@ pub fn local_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+pub async fn join_startup<S, FP, FS, Shut, FShut>(
+    prepare: FP,
+    start_server: FS,
+    shutdown: Shut,
+) -> Result<S, String>
+where
+    FP: std::future::Future<Output = Result<(), String>>,
+    FS: std::future::Future<Output = Result<S, String>>,
+    Shut: FnOnce(S) -> FShut,
+    FShut: std::future::Future<Output = ()>,
+{
+    let (prepare_result, server_result) = futures_util::future::join(prepare, start_server).await;
+    match (prepare_result, server_result) {
+        (Ok(()), Ok(server)) => Ok(server),
+        (Err(err), Ok(server)) => {
+            shutdown(server).await;
+            Err(err)
+        }
+        (_, Err(err)) => Err(err),
+    }
+}
+
 async fn start_server_async(app: AppHandle) -> Result<u16, String> {
     let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    let app_for_extract = app.clone();
-    let web_dir = tauri::async_runtime::spawn_blocking(move || prepare_web_dir(&app_for_extract))
+    let web_dir = resolve_web_dir(&app, &data_dir)?;
+    let extract_dir = web_dir.clone();
+    let prepare_handle =
+        tauri::async_runtime::spawn_blocking(move || prepare_web_dir(extract_dir.as_deref()));
+    let prepare_future = async move { prepare_handle.await.map_err(|err| err.to_string())? };
+    let server_future = async move {
+        watchit_server::start_embedded(EmbeddedConfig {
+            data_dir,
+            port: 0,
+            web_dir,
+            ffmpeg_dir: None,
+        })
         .await
-        .map_err(|err| err.to_string())??;
-    let server = watchit_server::start_embedded(EmbeddedConfig {
-        data_dir,
-        port: 0,
-        web_dir,
-        ffmpeg_dir: None,
-    })
-    .await
-    .map_err(|err| err.to_string())?;
+        .map_err(|err| err.to_string())
+    };
+    let server = join_startup(prepare_future, server_future, EmbeddedServer::shutdown).await?;
     let port = server.port();
     android::set_server_port(port);
+    #[cfg(target_os = "android")]
+    app.manage(server.monitor_downloads(crate::background::show));
     app.state::<ManagedServer>().set(server);
     Ok(port)
 }

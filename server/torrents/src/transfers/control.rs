@@ -21,6 +21,16 @@ pub struct Change {
 impl Transfers {
     pub async fn change(self: &Arc<Self>, id: &str, change: Change) -> AppResult<Transfer> {
         let info_hash = valid_info_hash(id)?;
+        let _mutation = self.mutation(&info_hash).await;
+        self.change_locked(info_hash, change, None).await
+    }
+
+    pub(super) async fn change_locked(
+        self: &Arc<Self>,
+        info_hash: String,
+        change: Change,
+        notification: Option<super::notification::DownloadAction>,
+    ) -> AppResult<Transfer> {
         let (refetch, restart) = {
             let mut entries = self.entries();
             let entry = entries.get_mut(&info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
@@ -32,7 +42,12 @@ impl Transfers {
             }
             let resume = change.paused == Some(false);
             if let Some(paused) = change.paused {
+                if entry.notification_paused && notification.is_none() {
+                    entry.sent = None;
+                }
+                entry.notification_paused = notification == Some(super::notification::DownloadAction::Pause);
                 entry.record.paused = paused;
+                entry.activity = Default::default();
             }
             let refetch = resume && entry.handle.is_none() && entry.record.error.is_some();
             let restart = entry
@@ -93,17 +108,50 @@ impl Transfers {
 
     pub async fn remove(&self, id: &str, delete_files: bool) -> AppResult<()> {
         let info_hash = valid_info_hash(id)?;
-        let entry = {
-            let mut entries = self.entries();
-            if entries.get(&info_hash).is_some_and(|entry| entry.relocation.is_some()) {
-                return Err(busy());
-            }
-            entries.remove(&info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?
-        };
-        if entry.record.kind == Kind::Stream && !entry.progress().finished() {
-            self.search.mark_failed(&info_hash);
+        let removed = self
+            .remove_if(&info_hash, delete_files, |entry| {
+                if entry.relocation.is_some() {
+                    return Err(busy());
+                }
+                Ok(true)
+            })
+            .await?;
+        if !removed {
+            return Err(AppError::not_found("Transfer not found."));
         }
-        self.finish_remove(info_hash, entry, delete_files).await
+        Ok(())
+    }
+
+    pub(super) async fn hold_stream(&self, id: &str, lease: String, now: i64) -> AppResult<()> {
+        let hash = valid_info_hash(id)?;
+        let _mutation = self.mutation(&hash).await;
+        let mut entries = self.entries();
+        let entry = entries.get_mut(&hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+        let resume = entry.released();
+        entry.hold_lease(lease, now);
+        if resume {
+            self.wake();
+        }
+        Ok(())
+    }
+
+    pub async fn release_stream(&self, id: &str, lease: &str) -> AppResult<()> {
+        let hash = valid_info_hash(id)?;
+        self.release_unused(&hash, Some(lease)).await
+    }
+
+    pub(super) async fn release_unused(&self, hash: &str, lease: Option<&str>) -> AppResult<()> {
+        self.remove_if(hash, false, |entry| {
+            if let Some(lease) = lease
+                && !entry.release_lease(lease)
+            {
+                return Ok(false);
+            }
+            self.wake();
+            Ok(entry.released() && entry.handle.is_none() && !super::evict::protected(entry, self.prebuffers.contains_hash(hash)))
+        })
+        .await?;
+        Ok(())
     }
 
     pub async fn evict(&self, info_hash: &str, watched_ids: &HashSet<String>) -> AppResult<bool> {
@@ -115,46 +163,69 @@ impl Transfers {
         self.evict_with_watched_policy(info_hash, true, watched_ids).await
     }
 
-    async fn evict_with_watched_policy(
-        &self,
-        info_hash: &str,
-        allow_watched_downloads: bool,
-        watched_ids: &HashSet<String>,
-    ) -> AppResult<bool> {
-        let protected = self.prebuffers.contains_hash(info_hash);
-        let entry = {
-            let mut entries = self.entries();
-            if !entries
-                .get(info_hash)
-                .is_some_and(|entry| is_evictable(entry, protected, allow_watched_downloads, watched_ids))
-            {
-                return Ok(false);
-            }
-            entries.remove(info_hash)
-        };
-        let Some(entry) = entry else { return Ok(false) };
-        self.finish_remove(info_hash.to_owned(), entry, true).await?;
-        Ok(true)
+    async fn evict_with_watched_policy(&self, info_hash: &str, allow_watched_downloads: bool, watched_ids: &HashSet<String>) -> AppResult<bool> {
+        self.remove_if(info_hash, true, |entry| {
+            Ok(is_evictable(
+                entry,
+                self.prebuffers.contains_hash(info_hash),
+                allow_watched_downloads,
+                watched_ids,
+            ))
+        })
+        .await
     }
 
-    async fn finish_remove(&self, info_hash: String, entry: Entry, delete_files: bool) -> AppResult<()> {
-        if let Some(task) = &entry.resolving {
+    pub(super) async fn remove_if(
+        &self,
+        info_hash: &str,
+        delete_files: bool,
+        eligible: impl FnOnce(&mut Entry) -> AppResult<bool>,
+    ) -> AppResult<bool> {
+        let _mutation = self.mutation(info_hash).await;
+        self.remove_locked(info_hash, delete_files, |entries| match entries.get_mut(info_hash) {
+            Some(entry) => eligible(entry),
+            None => Ok(false),
+        })
+        .await
+    }
+
+    pub(super) async fn remove_locked(
+        &self,
+        info_hash: &str,
+        delete_files: bool,
+        eligible: impl FnOnce(&mut std::collections::HashMap<String, Entry>) -> AppResult<bool>,
+    ) -> AppResult<bool> {
+        let persistence = self.persistence.lock().await;
+        if !eligible(&mut self.entries())? {
+            return Ok(false);
+        }
+        let hash = info_hash.to_owned();
+        self.db.run(move |conn| super::store::delete(conn, &hash)).await?;
+        let entry = {
+            let mut entries = self.entries();
+            let Some(entry) = entries.remove(info_hash) else { return Ok(false) };
+            for other in entries.values_mut() {
+                other.replacements.remove(info_hash);
+            }
+            entry
+        };
+        drop(persistence);
+        if let Some(task) = entry.resolving {
             task.abort();
         }
-        let hash = info_hash.clone();
-        self.db.run(move |conn| super::store::delete(conn, &hash)).await?;
-        if let Some(handle) = &entry.handle {
+        self.resolved.notify_waiters();
+        self.emit_removed(info_hash);
+        self.wake();
+        if let Some(handle) = entry.handle {
             self.session
                 .delete(handle.id().into(), delete_files)
                 .await
-                .map_err(|error| AppError::internal(format!("{error:#}")))?;
+                .map_err(|error| AppError::internal(format!("Transfer removed, but engine cleanup failed: {error:#}")))?;
         }
         if delete_files {
             Transfers::unlink_library(entry.library, self.settings().download_dir()).await;
         }
-        self.emit_removed(&info_hash);
-        self.wake();
-        Ok(())
+        Ok(true)
     }
 
     pub async fn resume_for_playback(self: &Arc<Self>, info_hash: &str) -> AppResult<()> {

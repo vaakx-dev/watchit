@@ -17,7 +17,10 @@ const MAX_BROWSER_VOLUME = 200;
 let hls_loader: Promise<typeof import('hls.js')> | null = null;
 
 function load_hls() {
-  hls_loader ??= import('hls.js');
+  hls_loader ??= import('hls.js').catch(error => {
+    hls_loader = null;
+    throw error;
+  });
   return hls_loader;
 }
 
@@ -29,11 +32,11 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   let audio_ctx: AudioContext | null = null;
   let gain_node: GainNode | null = null;
   let loading = 0;
+  let pending_seek: number | null = null;
   let current_speed = 1;
   let current_offset = 0;
   let current_volume = saved_volume();
   video.volume = Math.min(current_volume, 100) / 100;
-  if (!video.canPlayType('application/vnd.apple.mpegurl')) void load_hls();
 
   function apply_gain(volume: number) {
     if (volume <= 100) {
@@ -69,8 +72,27 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   const events = ['play', 'pause', 'timeupdate', 'durationchange', 'progress', 'volumechange', 'ended', 'seeked', 'loadedmetadata'];
   for (const name of events) video.addEventListener(name, sync);
   video.addEventListener('waiting', () => store.update({ waiting: true }));
-  video.addEventListener('playing', () => store.update({ waiting: false }));
-  video.addEventListener('canplay', () => store.update({ waiting: false }));
+  function resume_native_stream() {
+    if (pending_seek === null || !video.readyState) return;
+    const ranges = video.seekable;
+    for (let index = 0; index < ranges.length; index++) {
+      if (pending_seek < ranges.start(index) || pending_seek > ranges.end(index)) continue;
+      video.currentTime = pending_seek;
+      pending_seek = null;
+      sync();
+      return;
+    }
+  }
+  function ready() {
+    resume_native_stream();
+    if (pending_seek === null && !video.seeking) {
+      sync();
+      store.update({ waiting: false });
+    }
+  }
+  for (const name of ['loadedmetadata', 'durationchange', 'progress', 'timeupdate']) video.addEventListener(name, resume_native_stream);
+  video.addEventListener('playing', ready);
+  video.addEventListener('canplay', ready);
   video.addEventListener('seeking', () => store.update({ waiting: true, time: video.currentTime }));
   video.addEventListener('error', () => store.update({ error: video.error?.message || 'This video could not be played.', waiting: false }));
 
@@ -103,6 +125,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   }
 
   function release() {
+    pending_seek = null;
     load_abort?.abort();
     load_abort = null;
     hls?.destroy();
@@ -113,6 +136,7 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
 
   async function attach(media: Media, attempt: number) {
     if (media.protocol === 'file' || video.canPlayType('application/vnd.apple.mpegurl')) {
+      if (media.protocol === 'hls' && media.start > 0) pending_seek = media.start;
       video.src = media.url;
       return;
     }
@@ -146,7 +170,10 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     },
     play: () => { void video.play().catch(() => sync()); },
     pause: () => video.pause(),
-    seek: seconds => { video.currentTime = Math.max(0, seconds); },
+    seek: seconds => {
+      pending_seek = null;
+      video.currentTime = Math.max(0, seconds);
+    },
     set_volume: volume => {
       const clamped = Math.min(Math.max(Math.round(volume), 0), MAX_BROWSER_VOLUME);
       current_volume = clamped;

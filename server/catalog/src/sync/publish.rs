@@ -117,7 +117,13 @@ impl Inner {
         }
         self.facets.clear();
         self.attribution.enqueue(changed);
-        let count = self.db.run(|conn| record::browsable_count(conn)).await?;
+        let count = self
+            .db
+            .run(|conn| {
+                watchit_core::Db::optimize_connection(conn)?;
+                record::browsable_count(conn)
+            })
+            .await?;
         self.imported.store(count, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }

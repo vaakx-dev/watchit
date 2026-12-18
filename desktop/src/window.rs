@@ -84,7 +84,7 @@ pub fn create(app: &AppHandle, port: u16, hidden: bool) -> anyhow::Result<()> {
     title_bar::attach(&window)?;
     app.manage(Taskbar::start());
     app.manage(MediaControls::start(app.clone(), wid));
-    app.manage(Player::start(app.clone(), webview, wid, !hidden));
+    app.manage(Player::new(app.clone(), webview, wid, !hidden));
     Ok(())
 }
 

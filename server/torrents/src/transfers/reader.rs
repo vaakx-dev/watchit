@@ -29,11 +29,14 @@ pub struct OpenedFile {
 pub struct ReaderGuard {
     transfers: Arc<Transfers>,
     info_hash: String,
+    identity: Arc<()>,
 }
 
 impl Drop for ReaderGuard {
     fn drop(&mut self) {
-        if let Some(entry) = self.transfers.entries().get_mut(&self.info_hash) {
+        if let Some(entry) = self.transfers.entries().get_mut(&self.info_hash)
+            && Arc::ptr_eq(&entry.identity, &self.identity)
+        {
             entry.readers = entry.readers.saturating_sub(1);
             entry.record.last_used_at = now();
         }
@@ -66,6 +69,7 @@ struct ReadStart {
 
 impl Transfers {
     pub async fn wait_for_metadata(&self, info_hash: &str, timeout: Duration) -> AppResult<Handle> {
+        let mut identity = None;
         let waiting = tokio::time::timeout(timeout, async {
             loop {
                 let resolved = self.resolved.notified();
@@ -74,6 +78,10 @@ impl Transfers {
                 {
                     let entries = self.entries();
                     let entry = entries.get(info_hash).ok_or_else(|| AppError::not_found("Transfer not found."))?;
+                    let original = identity.get_or_insert_with(|| Arc::clone(&entry.identity));
+                    if !Arc::ptr_eq(original, &entry.identity) {
+                        return Err(AppError::not_found("Transfer was removed."));
+                    }
                     if let Some(handle) = &entry.handle {
                         return Ok(handle.clone());
                     }
@@ -84,10 +92,9 @@ impl Transfers {
                 resolved.await;
             }
         });
-        waiting.await.map_err(|_| {
-            self.search.mark_failed(info_hash);
-            AppError::new(StatusCode::GATEWAY_TIMEOUT, "Torrent metadata did not arrive in time.").retry_after(5)
-        })?
+        waiting
+            .await
+            .map_err(|_| AppError::new(StatusCode::GATEWAY_TIMEOUT, "Torrent metadata did not arrive in time.").retry_after(5))?
     }
 
     pub async fn ready_handle(&self, info_hash: &str) -> AppResult<Handle> {
@@ -156,7 +163,7 @@ impl Transfers {
 
     fn start_reading(self: &Arc<Self>, info_hash: &str, index: usize) -> AppResult<ReadStart> {
         let (file, changed) = self.select_file(info_hash, index)?;
-        let sync_files = {
+        let (sync_files, identity) = {
             let mut entries = self.entries();
             let Some(entry) = entries.get_mut(info_hash) else {
                 return Err(AppError::not_found("Transfer not found."));
@@ -169,7 +176,10 @@ impl Transfers {
                 .as_ref()
                 .and_then(|view| view.only_files.as_ref())
                 .is_none_or(|only| !only.contains(&index));
-            (changed || missing_in_engine).then(|| wanted.into_iter().collect())
+            (
+                (changed || missing_in_engine).then(|| wanted.into_iter().collect()),
+                Arc::clone(&entry.identity),
+            )
         };
         Ok(ReadStart {
             name: file.path,
@@ -177,6 +187,7 @@ impl Transfers {
             guard: ReaderGuard {
                 transfers: Arc::clone(self),
                 info_hash: info_hash.to_owned(),
+                identity,
             },
             changed,
             sync_files,
@@ -197,6 +208,10 @@ impl Transfers {
 
     pub async fn open_file(self: &Arc<Self>, info_hash: &str, index: usize) -> AppResult<OpenedFile> {
         let handle = self.ready_handle(info_hash).await?;
+        let mutation = self.mutation(info_hash).await;
+        if !self.entries().get(info_hash).and_then(|entry| entry.handle.as_ref()).is_some_and(|current| Arc::ptr_eq(current, &handle)) {
+            return Err(AppError::not_found("Transfer was removed."));
+        }
         let ReadStart {
             name,
             len,
@@ -204,6 +219,7 @@ impl Transfers {
             changed,
             sync_files,
         } = self.start_reading(info_hash, index)?;
+        drop(mutation);
         if changed {
             let _ = self.persist(info_hash).await;
         }

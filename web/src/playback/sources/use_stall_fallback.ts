@@ -18,14 +18,14 @@ export function stall_delay_ms(transfer: Transfer | null): number | null {
   return STALL_SECONDS * 1000;
 }
 
-export function use_stall_fallback(active: boolean, transfer: Transfer | null, on_stall: () => void) {
+export function use_stall_fallback(source: string | null, transfer: Transfer | null, on_stall: () => void, error: string | null) {
   const callback = useRef(on_stall);
   callback.current = on_stall;
-  const delay_ms = active ? stall_delay_ms(transfer) : null;
+  const delay_ms = error ? 0 : stall_delay_ms(transfer);
 
   useEffect(() => {
-    if (delay_ms === null) return;
+    if (source === null || delay_ms === null) return;
     const timer = window.setTimeout(() => callback.current(), delay_ms);
     return () => window.clearTimeout(timer);
-  }, [delay_ms]);
+  }, [source, delay_ms]);
 }

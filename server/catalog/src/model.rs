@@ -210,6 +210,12 @@ pub struct TrendingEntry {
     #[serde(flatten)]
     pub entry: CatalogEntry,
     pub rank: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backdrop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub synopsis: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

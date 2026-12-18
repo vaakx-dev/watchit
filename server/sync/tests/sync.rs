@@ -181,6 +181,26 @@ fn pairing_payload_roundtrip_and_validation() {
 }
 
 #[test]
+fn upgrading_retires_shared_credentials_without_losing_new_pairings() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    store::create_tables(&conn).unwrap();
+    let old = store::ensure_device(&conn).unwrap().pairing_token;
+    conn.execute(
+        "INSERT INTO paired_devices (id, name, token_hash, lan_urls_json, created_at, last_seen_at)
+         VALUES ('shared', 'Phone', ?1, '[]', 1, 1)",
+        [store::hash_token(&old)],
+    ).unwrap();
+    store::create_tables(&conn).unwrap();
+    assert!(store::authenticate_peer_token(&conn, &old, None, None).unwrap().is_none());
+    assert!(store::enroll_device(&mut conn, &old, "shared", "Phone").is_err());
+    let code = store::ensure_device(&conn).unwrap().pairing_token;
+    let credential = store::enroll_device(&mut conn, &code, "first", "Phone").unwrap();
+    store::create_tables(&conn).unwrap();
+    let id = store::authenticate_peer_token(&conn, &credential, None, None).unwrap();
+    assert_eq!(id.as_deref(), Some("first"));
+}
+
+#[test]
 fn token_auth_and_revocation_rotates_token() {
     let dir = temp_dir("token-auth");
     let db = Db::open(&dir.join("watchit.sqlite")).unwrap();
@@ -191,9 +211,12 @@ fn token_auth_and_revocation_rotates_token() {
 
         assert!(store::authenticate_peer_token(conn, "wrong-token", None, None)?.is_none());
 
+        assert!(store::authenticate_peer_token(conn, &initial_token, None, None)?.is_none());
+        let credential = store::enroll_device(conn, &initial_token, "android-1", "Pixel")?;
+        assert!(store::authenticate_peer_token(conn, &credential, Some("android-2"), Some("Other"))?.is_none());
         let authed = store::authenticate_peer_token(
             conn,
-            &initial_token,
+            &credential,
             Some("android-1"),
             Some("Pixel"),
         )?;
@@ -208,12 +231,127 @@ fn token_auth_and_revocation_rotates_token() {
         assert!(!store::revoke_paired_device(conn, "android-1")?);
         assert!(store::authenticate_peer_token(conn, &initial_token, None, None)?.is_none());
 
+        assert!(store::authenticate_peer_token(conn, &credential, None, None)?.is_none());
+        assert!(store::enroll_device(conn, &initial_token, "android-1", "Pixel").is_err());
         let rotated = store::ensure_device(conn)?;
         assert_ne!(rotated.pairing_token, initial_token);
         Ok(())
     })
     .unwrap();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn two_phones_share_an_invitation_but_not_access() {
+    let (dir, pc, service, addr) = spawn_peer_server("pair-pc").await;
+    let (first_dir, first, phone, _) = spawn_peer_server("pair-first").await;
+    let (second_dir, second, other, _) = spawn_peer_server("pair-second").await;
+    let device = pc.db.run_blocking(|conn| store::ensure_device(conn)).unwrap();
+    let code = PairingPayload {
+        v: 1,
+        id: device.device_id,
+        name: "PC".into(),
+        token: device.pairing_token,
+        lan: vec![],
+        ts: None,
+    }.encode().unwrap();
+    let request: PairRequest = serde_json::from_value(serde_json::json!({
+        "pairing_code": code, "lan_urls": [format!("http://{addr}")]
+    })).unwrap();
+    assert!(phone.pair(request.clone()).await.unwrap().paired);
+    assert!(other.pair(request.clone()).await.unwrap().paired);
+    assert_eq!(service.list_paired_devices().await.unwrap().len(), 2);
+    let id = phone.ping().await.unwrap().device_id;
+    assert!(service.revoke_paired_device(id).await.unwrap());
+    assert!(phone.sync_now().await.unwrap().last_error.is_some());
+    assert!(other.sync_now().await.unwrap().last_error.is_none());
+    phone.unpair().await.unwrap();
+    assert!(phone.pair(request).await.is_err());
+    assert!(!phone.status().await.unwrap().paired);
+    assert_eq!(service.list_paired_devices().await.unwrap().len(), 1);
+    for context in [&pc, &first, &second] {
+        context.background.stop();
+    }
+    drop((service, phone, other, pc, first, second));
+    for path in [dir, first_dir, second_dir] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+#[tokio::test]
+async fn delayed_probe_cannot_change_preferences_or_restore_pairing() {
+    let (dir, pc, service, _) = spawn_peer_server("probe-pc").await;
+    let (phone_dir, context, phone, _) = spawn_peer_server("probe-phone").await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (arrived, mut requests) = tokio::sync::mpsc::channel(1);
+    let app = peer_router(service).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let arrived = arrived.clone();
+            async move {
+                if request.uri().path() == "/api/pairing/ping" {
+                    let (resume, wait) = tokio::sync::oneshot::channel::<()>();
+                    arrived.send(resume).await.unwrap();
+                    let _ = wait.await;
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let device = pc.db.run_blocking(|conn| store::ensure_device(conn)).unwrap();
+    context.db.run_blocking(|conn| store::pair_peer(conn, &SyncPeer {
+        peer_id: device.device_id,
+        name: device.device_name,
+        token: "old".into(),
+        lan_urls: vec![format!("http://{addr}")],
+        tailscale_url: None,
+        prefer_pc_on_lan: true,
+        last_synced_at: None,
+        active_transport: Transport::Offline,
+        active_url: None,
+    })).unwrap();
+    let probe = tokio::spawn({
+        let phone = phone.clone();
+        async move { phone.proxy_pc_media().await.unwrap() }
+    });
+    let resume = tokio::time::timeout(Duration::from_secs(5), requests.recv()).await.unwrap().unwrap();
+    phone.update_config(watchit_sync::service::SyncConfigPatch {
+        prefer_pc_on_lan: Some(false), lan_urls: None, tailscale_url: None,
+    }).await.unwrap();
+    resume.send(()).unwrap();
+    let retry = tokio::time::timeout(Duration::from_secs(5), requests.recv()).await.unwrap().unwrap();
+    assert!(!phone.status().await.unwrap().prefer_pc_on_lan);
+    phone.unpair().await.unwrap();
+    retry.send(()).unwrap();
+    assert!(!probe.await.unwrap().available);
+    assert!(!phone.status().await.unwrap().paired);
+    let pair = tokio::spawn({
+        let phone = phone.clone();
+        let device = pc.db.run_blocking(|conn| store::ensure_device(conn)).unwrap();
+        async move {
+            phone.pair(PairRequest {
+                pairing_code: None,
+                peer_id: Some(device.device_id),
+                name: Some(device.device_name),
+                token: Some(device.pairing_token),
+                lan_urls: Some(vec![format!("http://{addr}")]),
+                tailscale_url: None,
+                prefer_pc_on_lan: None,
+            }).await
+        }
+    });
+    let pending = tokio::time::timeout(Duration::from_secs(5), requests.recv()).await.unwrap().unwrap();
+    phone.unpair().await.unwrap();
+    drop(pending);
+    assert!(pair.await.unwrap().is_err());
+    assert!(!phone.status().await.unwrap().paired);
+    server.abort();
+    pc.background.stop();
+    context.background.stop();
+    drop((pc, context, phone));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(phone_dir);
 }
 
 #[test]
@@ -269,11 +407,12 @@ fn bidirectional_lww_sync_conflict_resolution_and_tombstones() {
         })
         .unwrap();
 
-    let (_, pc_initial) = pc_db.run_blocking(|conn| state::export_changes(conn, 0)).unwrap();
+    let (pc_revision, pc_initial) = pc_db.run_blocking(|conn| state::export_changes(conn, 0)).unwrap();
     let applied = mobile_db
         .run_blocking(|conn| state::apply_changes(conn, &pc_initial))
         .unwrap();
     assert!(applied >= 6);
+    let (mobile_revision, _) = mobile_db.run_blocking(|conn| state::export_changes(conn, 0)).unwrap();
 
     mobile_db
         .run_blocking(|conn| {
@@ -322,45 +461,8 @@ fn bidirectional_lww_sync_conflict_resolution_and_tombstones() {
         })
         .unwrap();
 
-    let mobile_changes = mobile_db
-        .run_blocking(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT entity_type, entity_key, payload_json, updated_at, deleted_at FROM sync_state WHERE updated_at >= 3000",
-            )?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok(state::SyncRecord {
-                        entity_type: row.get(0)?,
-                        entity_key: row.get(1)?,
-                        payload_json: row.get(2)?,
-                        updated_at: row.get(3)?,
-                        deleted_at: row.get(4)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .unwrap();
-
-    let pc_changes = pc_db
-        .run_blocking(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT entity_type, entity_key, payload_json, updated_at, deleted_at FROM sync_state WHERE updated_at >= 2000",
-            )?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok(state::SyncRecord {
-                        entity_type: row.get(0)?,
-                        entity_key: row.get(1)?,
-                        payload_json: row.get(2)?,
-                        updated_at: row.get(3)?,
-                        deleted_at: row.get(4)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .unwrap();
+    let (_, mobile_changes) = mobile_db.run_blocking(|conn| state::export_changes(conn, mobile_revision)).unwrap();
+    let (_, pc_changes) = pc_db.run_blocking(|conn| state::export_changes(conn, pc_revision)).unwrap();
 
     pc_db
         .run_blocking(|conn| {
@@ -412,6 +514,104 @@ fn bidirectional_lww_sync_conflict_resolution_and_tombstones() {
     let _ = std::fs::remove_dir_all(mobile_dir);
 }
 
+#[tokio::test]
+async fn edits_during_exchange_survive_restart_and_skewed_clocks() {
+    let pc_dir = temp_dir("revision-pc");
+    let pc = Context::open(pc_dir.clone()).unwrap();
+    pc.db.run_blocking(|conn| {
+        create_app_tables(conn);
+        Ok(())
+    }).unwrap();
+    let phone_dir = temp_dir("revision-phone");
+    let phone = Context::open(phone_dir.clone()).unwrap();
+    phone.db.run_blocking(|conn| {
+        create_app_tables(conn);
+        conn.execute_batch(
+            "INSERT INTO profiles VALUES (1, 'Sam', '2026-01-01', 1, 1);
+             INSERT INTO watch_progress VALUES (1, 'first', 120, 900, '2026-01-01');
+             INSERT INTO watch_progress VALUES (1, 'second', 60, 900, '2026-01-01');",
+        )?;
+        Ok(())
+    }).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let service = SyncService::open(&pc, address).unwrap();
+    let phone_service = SyncService::open(&phone, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let device = pc.db.run_blocking(|conn| store::ensure_device(conn)).unwrap();
+    let editing = phone.paths.database();
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let app = peer_router(service).layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let editing = editing.clone();
+            let attempts = attempts.clone();
+            async move {
+                if request.uri().path() != "/api/sync/exchange" {
+                    return next.run(request).await;
+                }
+                let attempt = attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if attempt == 1 {
+                    return axum::response::IntoResponse::into_response(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                let response = next.run(request).await;
+                if attempt == 0 {
+                    Connection::open(editing).unwrap().execute_batch(
+                        "UPDATE watch_progress SET position_seconds = 250 WHERE id = 'first' AND position_seconds = 120;
+                         DELETE FROM watch_progress WHERE id = 'second';",
+                    ).unwrap();
+                }
+                response
+            }
+        },
+    ));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let status = phone_service.pair(PairRequest {
+        pairing_code: None,
+        peer_id: Some(device.device_id),
+        name: Some(device.device_name),
+        token: Some(device.pairing_token),
+        lan_urls: Some(vec![format!("http://{address}")]),
+        tailscale_url: None,
+        prefer_pc_on_lan: None,
+    }).await.unwrap();
+    assert_eq!(status.last_error, None);
+    phone.background.stop();
+    drop((phone_service, phone));
+    let reopened = Context::open(phone_dir.clone()).unwrap();
+    let service = SyncService::open(&reopened, "127.0.0.1:0".parse().unwrap()).unwrap();
+    assert!(service.sync_now().await.unwrap().last_error.is_some());
+    assert_eq!(service.sync_now().await.unwrap().last_error, None);
+    pc.db.run_blocking(|conn| {
+        let positions = conn.prepare("SELECT position_seconds FROM watch_progress ORDER BY id")?
+            .query_map([], |row| row.get::<_, f64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(positions, vec![250.0]);
+        conn.execute("UPDATE watch_progress SET position_seconds = 300", [])?;
+        state::refresh_local_state(conn, 4_102_444_800_000)
+    }).unwrap();
+    reopened.db.run_blocking(|conn| {
+        conn.execute("UPDATE sync_peers SET last_synced_at = 4102444800000", [])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(service.sync_now().await.unwrap().last_error, None);
+    reopened.db.run_blocking(|conn| {
+        let position: f64 = conn.query_row("SELECT position_seconds FROM watch_progress", [], |row| row.get(0))?;
+        assert_eq!(position, 300.0);
+        conn.execute("DELETE FROM watch_progress", [])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(service.sync_now().await.unwrap().last_error, None);
+    pc.db.run_blocking(|conn| {
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM watch_progress", [], |row| row.get(0))?;
+        assert_eq!(count, 0);
+        Ok(())
+    }).unwrap();
+    server.abort();
+    reopened.background.stop();
+    pc.background.stop();
+    drop((service, reopened, pc));
+    let _ = std::fs::remove_dir_all(phone_dir);
+    let _ = std::fs::remove_dir_all(pc_dir);
+}
+
 #[test]
 fn dismiss_continue_watching_propagates_tombstones_across_sync() {
     let pc_dir = temp_dir("dismiss-pc");
@@ -452,6 +652,7 @@ fn dismiss_continue_watching_propagates_tombstones_across_sync() {
 
     let (_, initial) = pc_db.run_blocking(|conn| state::export_changes(conn, 0)).unwrap();
     mobile_db.run_blocking(|conn| state::apply_changes(conn, &initial)).unwrap();
+    let (before_dismiss, _) = mobile_db.run_blocking(|conn| state::export_changes(conn, 0)).unwrap();
 
     mobile_db
         .run_blocking(|conn| {
@@ -462,7 +663,7 @@ fn dismiss_continue_watching_propagates_tombstones_across_sync() {
         })
         .unwrap();
 
-    let (_, tombstones) = mobile_db.run_blocking(|conn| state::export_changes(conn, 1500)).unwrap();
+    let (_, tombstones) = mobile_db.run_blocking(|conn| state::export_changes(conn, before_dismiss)).unwrap();
     assert!(tombstones.iter().any(|record| record.entity_type == "watch_progress" && record.deleted_at.is_some()));
     assert!(tombstones.iter().any(|record| record.entity_type == "library_entry" && record.deleted_at.is_some()));
 
@@ -499,7 +700,7 @@ async fn lan_first_tailscale_fallback_and_offline_degradation() {
     let dead_url = format!("http://{dead_addr}");
 
     let both_reachable = SyncPeer {
-        peer_id: "pc-1".to_owned(),
+        peer_id: _lan_svc.ping().await.unwrap().device_id,
         name: "PC".to_owned(),
         token: "tok".to_owned(),
         lan_urls: vec![lan_url.clone()],
@@ -514,7 +715,8 @@ async fn lan_first_tailscale_fallback_and_offline_degradation() {
     assert_eq!(outcome.active_url.as_deref(), Some(lan_url.as_str()));
 
     let fallback_peer = SyncPeer {
-        lan_urls: vec![dead_url.clone()],
+        peer_id: _ts_svc.ping().await.unwrap().device_id,
+        lan_urls: vec![lan_url, dead_url.clone()],
         tailscale_url: Some(ts_url.clone()),
         ..both_reachable.clone()
     };
@@ -548,7 +750,8 @@ async fn pc_media_listing_range_streaming_and_client_download() {
     let download_dir = pc_dir.join("downloads");
     std::fs::create_dir_all(&download_dir).unwrap();
     let content = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let file_path = download_dir.join("sample.mkv");
+    let file_path = pc_dir.join("library.mkv");
+    std::fs::write(download_dir.join("sample.srt"), b"1").unwrap();
     std::fs::write(&file_path, content).unwrap();
 
     let info_hash = "0123456789abcdef0123456789abcdef01234567";
@@ -563,9 +766,11 @@ async fn pc_media_listing_range_streaming_and_client_download() {
             )?;
             conn.execute(
                 "INSERT INTO transfer_files (info_hash, file_index, name, size_bytes, title_id)
-                 VALUES (?1, 0, 'sample.mkv', ?2, 'tt1234567:1:2')",
+                 VALUES (?1, 0, 'sample.mkv', ?2, 'tt1234567:1:2'), (?1, 1, 'sample.srt', 1, NULL)",
                 rusqlite::params![info_hash, content.len() as i64],
             )?;
+            conn.execute_batch("CREATE TABLE library_files (info_hash TEXT, file_index INTEGER, path TEXT)")?;
+            conn.execute("INSERT INTO library_files VALUES (?1, 0, ?2)", rusqlite::params![info_hash, file_path.to_string_lossy()])?;
             store::ensure_device(conn)
         })
         .unwrap();
@@ -577,9 +782,12 @@ async fn pc_media_listing_range_streaming_and_client_download() {
     let unauth = http.get(format!("{pc_url}/api/sync/media")).send().await.unwrap();
     assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
 
+    let media_token = pc_ctx.db.run_blocking(|conn| {
+        store::enroll_device(conn, &pc_device.pairing_token, "viewer", "Viewer")
+    }).unwrap();
     let list_resp = http
         .get(format!("{pc_url}/api/sync/media"))
-        .header(header::AUTHORIZATION, format!("Bearer {}", pc_device.pairing_token))
+        .header(header::AUTHORIZATION, format!("Bearer {media_token}"))
         .send()
         .await
         .unwrap();
@@ -596,7 +804,7 @@ async fn pc_media_listing_range_streaming_and_client_download() {
 
     let range_resp = http
         .get(format!("{pc_url}/api/sync/media/{media_id}/file"))
-        .header(header::AUTHORIZATION, format!("Bearer {}", pc_device.pairing_token))
+        .header(header::AUTHORIZATION, format!("Bearer {media_token}"))
         .header(header::RANGE, "bytes=4-11")
         .send()
         .await
@@ -639,6 +847,13 @@ async fn pc_media_listing_range_streaming_and_client_download() {
 
     let mut changes = client_svc.subscribe_downloads();
     client_svc.start_pc_media_download(media_id.clone()).await.unwrap();
+    assert_eq!(client_svc.pause_all_downloads(), 1);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while client_svc.list_pc_media_downloads().downloads[0].state != DownloadState::Paused {
+            changes.changed().await.unwrap();
+        }
+    }).await.expect("Copy did not pause");
+    client_svc.start_pc_media_download(media_id.clone()).await.unwrap();
     let completed_path = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let downloads = client_svc.list_pc_media_downloads().downloads;
@@ -656,8 +871,293 @@ async fn pc_media_listing_range_streaming_and_client_download() {
     let saved_bytes = std::fs::read(&saved_path).unwrap();
     assert_eq!(saved_bytes.as_slice(), content);
 
+    let client_svc = SyncService::open(&client_ctx, _client_addr).unwrap();
+    assert_eq!(client_svc.list_pc_media_downloads().downloads[0].state, DownloadState::Completed);
+    client_svc.delete_pc_media_download(&media_id).unwrap();
+    let original = client_ctx.paths.folder("offline_media").unwrap().join(format!("{info_hash}_0_sample.mkv"));
+    std::fs::write(original, content).unwrap();
+    let recovered = client_svc.start_pc_media_download(media_id.clone()).await.unwrap();
+    assert_eq!(recovered.state, DownloadState::Completed);
+    client_svc.unpair().await.unwrap();
+    let reopened = SyncService::open(&client_ctx, _client_addr).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let phone = format!("http://{}", listener.local_addr().unwrap());
+    let app = watchit_sync::router(reopened).layer(axum::Extension(watchit_core::Viewer { profile: 7, admin: false }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let offline = http.get(format!("{phone}/api/sync/pc-media/downloads"))
+        .send().await.unwrap().json::<watchit_sync::PcDownloadsResponse>().await.unwrap().downloads;
+    assert_eq!(offline.len(), 1);
+    assert_eq!(offline[0].state, DownloadState::Completed);
+    let url = offline[0].stream_url.as_ref().unwrap();
+    let (path, token) = url.split_once("?token=").unwrap();
+    assert_eq!(client_ctx.tokens.verify(token, path), Some(7));
+    let response = http.get(format!("{phone}{url}")).header(header::RANGE, "bytes=5-8").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), &content[5..9]);
+    http.delete(format!("{phone}/api/sync/pc-media/{media_id}/download"))
+        .send().await.unwrap().error_for_status().unwrap();
+    server.abort();
+    let reopened = SyncService::open(&client_ctx, _client_addr).unwrap();
+    assert!(reopened.list_pc_media_downloads().downloads.is_empty());
+    assert!(reopened.proxy_pc_media_stream(media_id, axum::http::Method::GET, HeaderMap::new()).await.is_err());
+
     pc_ctx.background.stop();
     client_ctx.background.stop();
     let _ = std::fs::remove_dir_all(pc_dir);
     let _ = std::fs::remove_dir_all(client_dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn synced_profile_demotion_and_deletion_invalidate_warmed_caches_immediately_under_concurrent_reads() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::Router;
+    use tokio::net::TcpListener;
+    use watchit_profiles::Profiles;
+
+    fn seed_session(conn: &rusqlite::Connection, profile_id: i64, raw_token: &str) {
+        use sha2::{Digest, Sha256};
+
+        let hash = hex::encode(Sha256::digest(raw_token.as_bytes()));
+        conn.execute(
+            "INSERT INTO sessions (token_hash, profile_id, created_at, last_used_at) VALUES (?1, ?2, 1000, 1000)",
+            rusqlite::params![hash, profile_id],
+        )
+        .unwrap();
+    }
+
+    let pc_dir = temp_dir("sync-cache-pc");
+    let phone_dir = temp_dir("sync-cache-phone");
+    let pc_ctx = Context::open(pc_dir.clone()).unwrap();
+    let phone_ctx = Context::open(phone_dir.clone()).unwrap();
+
+    let pc_profiles = Profiles::open(&pc_ctx).unwrap();
+    let phone_profiles = Profiles::open(&phone_ctx).unwrap();
+
+    let pc_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pc_addr = pc_listener.local_addr().unwrap();
+    let pc_sync = SyncService::open(&pc_ctx, pc_addr)
+        .unwrap()
+        .with_profile_mutation_hook(Arc::new({
+            let profiles = pc_profiles.clone();
+            move || Box::new(profiles.begin_all_mutation())
+        }));
+    let pc_app: Router = watchit_sync::peer_router(pc_sync.clone());
+    let pc_server = tokio::spawn(async move {
+        axum::serve(pc_listener, pc_app).await.unwrap();
+    });
+
+    let phone_sync = SyncService::open(&phone_ctx, "127.0.0.1:0".parse().unwrap())
+        .unwrap()
+        .with_profile_mutation_hook(Arc::new({
+            let profiles = phone_profiles.clone();
+            move || Box::new(profiles.begin_all_mutation())
+        }));
+
+    pc_ctx
+        .db
+        .run_blocking(|conn| {
+            conn.execute(
+                "INSERT INTO profiles (name, created_at, is_admin, avatar_seed) VALUES
+                 ('Alice', '2026-01-01T00:00:00Z', 1, 1),
+                 ('Bob', '2026-01-01T00:00:01Z', 1, 2),
+                 ('Carol', '2026-01-01T00:00:02Z', 1, 3)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let pairing = pc_sync.pairing_info().await.unwrap();
+    let status = phone_sync
+        .pair(PairRequest {
+            pairing_code: Some(pairing.pairing_code),
+            peer_id: None,
+            name: None,
+            token: None,
+            lan_urls: Some(vec![format!("http://{pc_addr}")]),
+            tailscale_url: None,
+            prefer_pc_on_lan: Some(true),
+        })
+        .await
+        .unwrap();
+    assert!(status.paired);
+    assert_eq!(status.last_error, None);
+
+    let phone_bob_id: i64 = phone_ctx
+        .db
+        .run_blocking(|conn| {
+            let id: i64 = conn.query_row("SELECT id FROM profiles WHERE name = 'Bob'", [], |row| row.get(0))?;
+            seed_session(conn, id, "phone-bob-token");
+            Ok(id)
+        })
+        .unwrap();
+
+    let pc_carol_id: i64 = pc_ctx
+        .db
+        .run_blocking(|conn| {
+            let id: i64 = conn.query_row("SELECT id FROM profiles WHERE name = 'Carol'", [], |row| row.get(0))?;
+            seed_session(conn, id, "pc-carol-token");
+            Ok(id)
+        })
+        .unwrap();
+
+    assert_eq!(
+        phone_profiles.session_viewer("phone-bob-token").await.unwrap().map(|v| (v.profile, v.admin)),
+        Some((phone_bob_id, true))
+    );
+    assert_eq!(
+        phone_profiles.viewer(phone_bob_id).await.unwrap().map(|v| (v.profile, v.admin)),
+        Some((phone_bob_id, true))
+    );
+    assert_eq!(
+        pc_profiles.session_viewer("pc-carol-token").await.unwrap().map(|v| (v.profile, v.admin)),
+        Some((pc_carol_id, true))
+    );
+    assert_eq!(
+        pc_profiles.viewer(pc_carol_id).await.unwrap().map(|v| (v.profile, v.admin)),
+        Some((pc_carol_id, true))
+    );
+
+    pc_ctx
+        .db
+        .run_blocking(|conn| {
+            conn.execute("UPDATE profiles SET is_admin = 0 WHERE name = 'Bob'", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let profiles = phone_profiles.clone();
+        let stop = Arc::clone(&stop);
+        readers.push(tokio::spawn(async move {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = profiles.session_viewer("phone-bob-token").await.unwrap();
+                let _ = profiles.viewer(phone_bob_id).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        }));
+    }
+
+    let status = phone_sync.sync_now().await.unwrap();
+    assert_eq!(status.last_error, None);
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.await.unwrap();
+    }
+
+    assert_eq!(
+        phone_profiles.session_viewer("phone-bob-token").await.unwrap().map(|v| v.admin),
+        Some(false)
+    );
+    assert_eq!(phone_profiles.viewer(phone_bob_id).await.unwrap().map(|v| v.admin), Some(false));
+
+    pc_ctx
+        .db
+        .run_blocking(|conn| {
+            conn.execute("DELETE FROM profiles WHERE name = 'Bob'", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let profiles = phone_profiles.clone();
+        let stop = Arc::clone(&stop);
+        readers.push(tokio::spawn(async move {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = profiles.session_viewer("phone-bob-token").await.unwrap();
+                let _ = profiles.viewer(phone_bob_id).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        }));
+    }
+
+    let status = phone_sync.sync_now().await.unwrap();
+    assert_eq!(status.last_error, None);
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.await.unwrap();
+    }
+
+    assert!(phone_profiles.session_viewer("phone-bob-token").await.unwrap().is_none());
+    assert!(phone_profiles.viewer(phone_bob_id).await.unwrap().is_none());
+
+    phone_ctx
+        .db
+        .run_blocking(|conn| {
+            conn.execute("UPDATE profiles SET is_admin = 0 WHERE name = 'Carol'", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let profiles = pc_profiles.clone();
+        let stop = Arc::clone(&stop);
+        readers.push(tokio::spawn(async move {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = profiles.session_viewer("pc-carol-token").await.unwrap();
+                let _ = profiles.viewer(pc_carol_id).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        }));
+    }
+
+    let status = phone_sync.sync_now().await.unwrap();
+    assert_eq!(status.last_error, None);
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.await.unwrap();
+    }
+
+    assert_eq!(
+        pc_profiles.session_viewer("pc-carol-token").await.unwrap().map(|v| v.admin),
+        Some(false)
+    );
+    assert_eq!(pc_profiles.viewer(pc_carol_id).await.unwrap().map(|v| v.admin), Some(false));
+
+    phone_ctx
+        .db
+        .run_blocking(|conn| {
+            conn.execute("DELETE FROM profiles WHERE name = 'Carol'", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let profiles = pc_profiles.clone();
+        let stop = Arc::clone(&stop);
+        readers.push(tokio::spawn(async move {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = profiles.session_viewer("pc-carol-token").await.unwrap();
+                let _ = profiles.viewer(pc_carol_id).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        }));
+    }
+
+    let status = phone_sync.sync_now().await.unwrap();
+    assert_eq!(status.last_error, None);
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.await.unwrap();
+    }
+
+    assert!(pc_profiles.session_viewer("pc-carol-token").await.unwrap().is_none());
+    assert!(pc_profiles.viewer(pc_carol_id).await.unwrap().is_none());
+
+    pc_server.abort();
+    pc_ctx.background.stop();
+    phone_ctx.background.stop();
+    drop((pc_sync, phone_sync, pc_profiles, phone_profiles, pc_ctx, phone_ctx));
+    let _ = std::fs::remove_dir_all(pc_dir);
+    let _ = std::fs::remove_dir_all(phone_dir);
 }

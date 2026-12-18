@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use watchit_core::{AppError, AppResult, Background, Context, Db, StreamTokens, Viewer};
 
 use crate::bandwidth::{self, Bandwidth};
@@ -17,7 +17,9 @@ use crate::search::Search;
 use crate::settings::{self, Settings};
 use crate::titles::Titles;
 use crate::transfers::{self, Transfers};
+use crate::{DownloadAction, DownloadStatus};
 
+const STARTUP_WAIT: Duration = Duration::from_secs(5);
 const DEFAULT_LISTEN_PORT: u16 = 4240;
 const LISTEN_PORT_VARIABLE: &str = "WATCHIT_TORRENT_PORT";
 
@@ -85,6 +87,9 @@ async fn launch(launch: Launch) {
     );
     if let Err(error) = transfers.restore().await {
         tracing::error!(%error, "could not restore transfers");
+        let _ = ready.send(Startup::Failed("Could not restore transfers.".to_owned()));
+        session.stop().await;
+        return;
     }
     let _ = ready.send(Startup::Ready(Arc::clone(&transfers)));
     let followed_task = followed::sync::run_loop(Arc::clone(&transfers), context.background.stopping());
@@ -108,10 +113,7 @@ impl Torrents {
         })?;
         let folder = std::path::absolute(context.paths.folder("torrents")?)?;
         let default_download_dir = std::path::absolute(context.paths.folder("downloads")?)?;
-        let settings = context
-            .db
-            .run_blocking(|conn| settings::load(conn))?
-            .unwrap_or_else(|| Settings::defaults(default_download_dir));
+        let settings = context.db.run_blocking(|conn| settings::load(conn, default_download_dir))?;
         let alternative = context.db.run_blocking(|conn| bandwidth::load(conn))?;
         std::fs::create_dir_all(settings.download_dir())?;
         let http = reqwest::Client::builder()
@@ -169,16 +171,38 @@ impl Torrents {
 
     pub async fn transfers(&self) -> AppResult<Arc<Transfers>> {
         let mut startup = self.startup.clone();
-        let state = startup
-            .wait_for(|state| !matches!(state, Startup::Starting))
-            .await
-            .map_err(|_| AppError::new(StatusCode::SERVICE_UNAVAILABLE, "The torrent engine is stopping."))?
-            .clone();
+        let ready = startup.wait_for(|state| !matches!(state, Startup::Starting));
+        let state = match tokio::time::timeout(STARTUP_WAIT, ready).await {
+            Ok(Ok(state)) => state.clone(),
+            Ok(Err(_)) => return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "The torrent engine is stopping.")),
+            Err(_) => Startup::Starting,
+        };
         match state {
             Startup::Ready(transfers) => Ok(transfers),
             Startup::Failed(message) => Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, message)),
             Startup::Starting => Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "The torrent engine is starting.").retry_after(2)),
         }
+    }
+
+    pub fn monitor_downloads(
+        &self,
+        mut publish: impl FnMut(Option<DownloadStatus>) + Send + 'static,
+    ) -> mpsc::UnboundedSender<DownloadAction> {
+        let (send, receive) = mpsc::unbounded_channel();
+        let mut startup = self.startup.clone();
+        let stopping = self.stopping();
+        self.background.spawn(async move {
+            tokio::select! {
+                () = stopping => {},
+                () = async {
+                    let ready = startup.wait_for(|state| !matches!(state, Startup::Starting)).await;
+                    let Some(Startup::Ready(transfers)) = ready.ok().map(|state| state.clone()) else { return };
+                    transfers.monitor_downloads(receive, &mut publish).await;
+                } => {},
+            }
+            publish(None);
+        });
+        send
     }
 
     pub async fn pause_all(&self) -> AppResult<usize> {

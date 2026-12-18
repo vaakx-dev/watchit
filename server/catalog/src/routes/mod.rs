@@ -3,7 +3,7 @@ mod params;
 mod titles;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{get, post};
 
 use crate::service::Catalog;
 
@@ -13,6 +13,7 @@ pub fn router(catalog: Catalog) -> Router {
         .route("/api/trending", get(catalog::trending_list))
         .route("/api/imports", get(catalog::imports))
         .route("/api/cache", get(catalog::cache).patch(catalog::update_cache))
+        .route("/api/cache/clear", post(catalog::clear_cache))
         .route("/api/titles/{id}", get(titles::title))
         .route("/api/titles/{id}/episodes", get(titles::episode_list))
         .route("/api/titles/{id}/navigation", get(titles::navigation))

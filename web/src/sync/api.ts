@@ -1,4 +1,4 @@
-import { read, send } from '../catalog/client';
+import { read, request, send } from '../catalog/client';
 import { normalize_server_url } from '../platform/platform';
 
 export interface PairingInfo {
@@ -8,7 +8,6 @@ export interface PairingInfo {
   lan_url: string | null;
   lan_urls: string[];
   tailscale_url: string | null;
-  token: string | null;
   expires_at: string | null;
 }
 
@@ -36,10 +35,9 @@ export interface SyncStatus {
 }
 
 export interface PairRequest {
-  pairing_code?: string;
+  pairing_code: string;
   lan_urls?: string[];
   tailscale_url?: string;
-  token?: string;
 }
 
 export type PairInputResult =
@@ -53,13 +51,17 @@ export interface PcMediaItem {
   resolution: string | null;
   size_bytes: number | null;
   ready: boolean;
+  offline?: boolean;
+  stream_url?: string;
 }
 
 export interface PcDownloadProgress {
   id: string;
   media_id: string;
   title_id: string | null;
-  state: 'queued' | 'downloading' | 'completed' | 'failed';
+  file_name: string;
+  stream_url?: string;
+  state: 'queued' | 'downloading' | 'paused' | 'completed' | 'failed';
   progress: number;
   downloaded_bytes: number;
   total_bytes: number;
@@ -109,7 +111,6 @@ export function normalize_pairing_info(raw: RawRecord): PairingInfo {
     lan_url,
     lan_urls: lan_urls.length > 0 ? lan_urls : (lan_url ? [lan_url] : []),
     tailscale_url: as_string(raw.tailscale_url),
-    token: as_string(raw.token),
     expires_at: as_timestamp(raw.expires_at),
   };
 }
@@ -180,6 +181,7 @@ export function normalize_pc_media(raw: unknown): PcMediaItem[] {
       resolution: as_string(entry.resolution) ?? as_string(entry.quality),
       size_bytes: as_number(entry.size_bytes),
       ready: as_bool(entry.ready) ?? true,
+      stream_url: as_string(entry.stream_url) ?? undefined,
     }))
     .filter(item => item.id.length > 0 && item.title_id.length > 0);
 }
@@ -195,7 +197,8 @@ export function normalize_pc_downloads(raw: unknown): PcDownloadProgress[] {
     .map(entry => {
       const raw_state = (as_string(entry.state) ?? as_string(entry.status) ?? 'downloading').toLowerCase();
       const state: PcDownloadProgress['state'] =
-        raw_state === 'queued' || raw_state === 'pending' ? 'queued'
+        raw_state === 'paused' ? 'paused'
+          : raw_state === 'queued' || raw_state === 'pending' ? 'queued'
           : raw_state === 'completed' || raw_state === 'done' || raw_state === 'ready' ? 'completed'
             : raw_state === 'failed' || raw_state === 'error' ? 'failed'
               : 'downloading';
@@ -209,6 +212,8 @@ export function normalize_pc_downloads(raw: unknown): PcDownloadProgress[] {
         id: as_string(entry.id) ?? as_string(entry.media_id) ?? '',
         media_id: as_string(entry.media_id) ?? as_string(entry.id) ?? '',
         title_id: as_string(entry.title_id),
+        file_name: as_string(entry.file_name) ?? 'Video',
+        stream_url: as_string(entry.stream_url) ?? undefined,
         state,
         progress,
         downloaded_bytes: downloaded,
@@ -225,16 +230,14 @@ export function build_code_pair_request(raw_code: string): PairInputResult {
   return { ok: true, payload: { pairing_code } };
 }
 
-export function build_manual_pair_request(input: { lan_url: string; tailscale_url: string; token: string }): PairInputResult {
+export function build_manual_pair_request(input: { lan_url: string; tailscale_url: string; pairing_code: string }): PairInputResult {
   const lan_raw = input.lan_url.trim();
   const tailscale_raw = input.tailscale_url.trim();
-  const token = input.token.trim();
+  const code = build_code_pair_request(input.pairing_code);
+  if (!code.ok) return code;
 
   if (!lan_raw && !tailscale_raw) {
     return { ok: false, error: 'Enter at least a Home Wi-Fi or Tailscale URL.' };
-  }
-  if (!token) {
-    return { ok: false, error: 'Enter the pairing token from your PC.' };
   }
 
   const lan_urls: string[] = [];
@@ -251,7 +254,7 @@ export function build_manual_pair_request(input: { lan_url: string; tailscale_ur
     tailscale_url = check.url;
   }
 
-  return { ok: true, payload: { lan_urls, tailscale_url, token } };
+  return { ok: true, payload: { ...code.payload, lan_urls, tailscale_url } };
 }
 
 export function connection_pill(status: SyncStatus): { label: string; tone: 'lan' | 'tailscale' | 'offline' } {
@@ -280,11 +283,11 @@ export function pc_media_stream_url(id: string): string {
 }
 
 export async function fetch_pairing_info(signal?: AbortSignal): Promise<PairingInfo> {
-  return normalize_pairing_info(await read<RawRecord>('/api/pairing/info', signal));
+  return normalize_pairing_info(await request<RawRecord>('/api/pairing/info', { signal, cache: 'no-store' }));
 }
 
 export async function fetch_paired_devices(signal?: AbortSignal): Promise<PairedDevice[]> {
-  return normalize_paired_devices(await read<RawRecord>('/api/pairing/devices', signal));
+  return normalize_paired_devices(await request<RawRecord>('/api/pairing/devices', { signal, cache: 'no-store' }));
 }
 
 export function unpair_device(id: string): Promise<unknown> {
@@ -292,7 +295,7 @@ export function unpair_device(id: string): Promise<unknown> {
 }
 
 export async function fetch_sync_status(signal?: AbortSignal): Promise<SyncStatus> {
-  return normalize_sync_status(await read<RawRecord>('/api/sync/status', signal));
+  return normalize_sync_status(await request<RawRecord>('/api/sync/status', { signal, cache: 'no-store' }));
 }
 
 export async function pair_with_pc(payload: PairRequest): Promise<SyncStatus> {
@@ -315,10 +318,14 @@ export async function fetch_pc_media(signal?: AbortSignal): Promise<PcMediaItem[
   return normalize_pc_media(await read<RawRecord>('/api/sync/pc-media', signal));
 }
 
+export function delete_pc_media_download(id: string): Promise<unknown> {
+  return send(`/api/sync/pc-media/${encodeURIComponent(id)}/download`, 'DELETE');
+}
+
 export function start_pc_media_download(id: string): Promise<unknown> {
   return send(`/api/sync/pc-media/${encodeURIComponent(id)}/download`, 'POST');
 }
 
 export async function fetch_pc_media_downloads(signal?: AbortSignal): Promise<PcDownloadProgress[]> {
-  return normalize_pc_downloads(await read<RawRecord>('/api/sync/pc-media/downloads', signal));
+  return normalize_pc_downloads(await request<RawRecord>('/api/sync/pc-media/downloads', { signal }));
 }

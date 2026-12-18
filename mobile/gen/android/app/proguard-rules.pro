@@ -51,8 +51,7 @@
 
 -keep class app.watchit.mobile.WatchitTorrentService {
     public static void setActivity(android.content.Context, boolean, java.lang.String, java.lang.String, int, boolean);
-    private static native void onStopRequested();
-    private static native void onPauseToggleRequested();
+    private static native boolean onDownloadAction(java.lang.String);
 }
 
 -keep class app.watchit.mobile.NetworkMonitor {

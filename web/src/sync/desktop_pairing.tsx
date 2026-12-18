@@ -28,7 +28,7 @@ export function DesktopPairing() {
     try {
       const [next_info, next_devices] = await Promise.all([
         fetch_pairing_info(),
-        fetch_paired_devices().catch(() => [] as PairedDevice[]),
+        fetch_paired_devices(),
       ]);
       set_info(next_info);
       set_devices(next_devices);
@@ -60,6 +60,9 @@ export function DesktopPairing() {
     try {
       await unpair_device(id);
       set_devices(current => current.filter(device => device.id !== id));
+      set_info(null);
+      set_copied(false);
+      await load();
     } catch (cause) {
       set_error(error_message(cause));
     } finally {
@@ -71,6 +74,7 @@ export function DesktopPairing() {
     <SettingGroup title="Pair Android device" intro="Scan or copy this pairing code on Watchit for Android to sync your library, watch progress, and PC downloads.">
       {loading && !info && <p className="sync-muted">Loading pairing details…</p>}
       {error && <p className="sync-error" role="alert">{error}</p>}
+      {!info && !loading && <button type="button" className="button secondary small" onClick={() => void load()}>Retry</button>}
       {info && <div className="sync-pair-card">
         {info.qr_payload && <div className="sync-qr-frame">
           <QrCode value={info.qr_payload} label="Watchit Android pairing QR code" />
@@ -80,10 +84,10 @@ export function DesktopPairing() {
             <span className="sync-label">Pairing code</span>
             <div className="sync-code-row">
               <code className="sync-code">{info.code || 'Unavailable'}</code>
-              {info.code && <button type="button" className="button secondary small" onClick={() => void copy_code()}>
+              {info.code && <button type="button" className="button secondary small" disabled={loading || removing !== null} onClick={() => void copy_code()}>
                 {copied ? <><Check />Copied</> : <><Copy />Copy</>}
               </button>}
-              <button type="button" className="button ghost small" onClick={() => void load()} disabled={loading} aria-label="Refresh pairing code">
+              <button type="button" className="button ghost small" onClick={() => void load()} disabled={loading || removing !== null} aria-label="Refresh pairing code">
                 <RefreshCw />
               </button>
             </div>
@@ -114,7 +118,7 @@ export function DesktopPairing() {
             <button
               type="button"
               className="button ghost small"
-              disabled={removing === device.id}
+              disabled={loading || removing !== null}
               onClick={() => void remove(device.id)}
             >
               <Trash2 />{removing === device.id ? 'Unpairing…' : 'Unpair'}

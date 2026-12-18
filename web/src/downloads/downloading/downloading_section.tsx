@@ -7,13 +7,7 @@ import { use_drag_order } from '../queue/use_drag_order';
 import { DownloadingRow } from './downloading_row';
 import '../queue/queue.css';
 
-function waiting_places(transfers: readonly Transfer[]) {
-  const places = new Map<string, number>();
-  for (const transfer of transfers) if (transfer.state === 'queued') places.set(transfer.id, places.size + 1);
-  return places;
-}
-
-export function DownloadingSection({ transfers }: { transfers: Transfer[] }) {
+export function DownloadingSection({ transfers, places }: { transfers: Transfer[]; places: ReadonlyMap<string, number> }) {
   const [editing, set_editing] = useState(false);
   const [pending, set_pending] = useState<string[] | null>(null);
   const [failure, set_failure] = useState('');
@@ -33,7 +27,6 @@ export function DownloadingSection({ transfers }: { transfers: Transfer[] }) {
   const { list, drag, handle } = use_drag_order(move);
   const order = drag ? moved(transfers, drag.from, drag.to)
     : pending ? pending.flatMap(id => transfers.filter(transfer => transfer.id === id)) : transfers;
-  const places = waiting_places(transfers);
   if (!transfers.length) return null;
 
   return <section className="downloads-section" aria-labelledby="downloading-heading">

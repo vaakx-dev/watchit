@@ -9,6 +9,7 @@ mod torrent_titles;
 mod web;
 
 pub use watchit_playback::SOURCE_FFMPEG_DIR;
+pub use watchit_torrents::{DownloadAction, DownloadStatus};
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -26,6 +27,9 @@ fn start_checkpointing(context: &Context) {
     let stopping = context.background.stopping();
     context.background.spawn(async move {
         let mut stopping = std::pin::pin!(stopping);
+        if let Err(error) = db.optimize().await {
+            tracing::warn!(%error, "initial database optimize failed");
+        }
         let mut interval = tokio::time::interval(CHECKPOINT_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         interval.tick().await;
@@ -55,6 +59,7 @@ pub struct Config {
 }
 
 pub struct Server {
+    torrents: watchit_torrents::Torrents,
     addr: SocketAddr,
     background: Background,
     http: JoinHandle<()>,
@@ -100,6 +105,13 @@ pub struct EmbeddedServer {
 }
 
 impl EmbeddedServer {
+    pub fn monitor_downloads(
+        &self,
+        publish: impl FnMut(Option<DownloadStatus>) + Send + 'static,
+    ) -> tokio::sync::mpsc::UnboundedSender<DownloadAction> {
+        self.server.torrents.monitor_downloads(publish)
+    }
+
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -140,14 +152,17 @@ pub async fn start_embedded(config: EmbeddedConfig) -> anyhow::Result<EmbeddedSe
 
 pub async fn start(config: Config) -> anyhow::Result<Server> {
     let context = Context::open(config.data_dir)?;
-    start_checkpointing(&context);
     let listener = TcpListener::bind(config.listen).await?;
     let addr = listener.local_addr()?;
-    let mut router = api::router(&context, addr, &config.ffmpeg_dir)?;
+    let (mut router, torrents) = api::router(&context, addr, &config.ffmpeg_dir)?;
+    start_checkpointing(&context);
     if let Some(web_dir) = &config.web_dir {
         router = router.merge(web::router(web_dir));
     }
-    let app = router.layer(compression::layer()).into_make_service_with_connect_info::<SocketAddr>();
+    let app = router
+        .layer(axum::middleware::from_fn(compression::mark_loopback))
+        .layer(compression::layer())
+        .into_make_service_with_connect_info::<SocketAddr>();
     let stopping = context.background.stopping();
     let http = tokio::spawn(async move {
         if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(stopping).await {
@@ -155,6 +170,7 @@ pub async fn start(config: Config) -> anyhow::Result<Server> {
         }
     });
     Ok(Server {
+        torrents,
         addr,
         background: context.background,
         http,

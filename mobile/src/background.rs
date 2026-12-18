@@ -1,115 +1,85 @@
-#[cfg(target_os = "android")]
+use jni::objects::JValue;
+use tauri::Manager;
+use tokio::sync::mpsc::UnboundedSender;
+use watchit_server::{DownloadAction, DownloadStatus};
+
+use crate::android::{app_handle, load_class, with_env};
+
 const SERVICE_CLASS: &str = "app.watchit.mobile.WatchitTorrentService";
 
-#[cfg(target_os = "android")]
-const STOP_EVENT: &str = "background-stop-requested";
+fn subtitle(status: &DownloadStatus) -> String {
+    let name = status.name.clone().unwrap_or_else(|| format!("{} downloads", status.count));
+    if status.paused {
+        return format!("{name} • Paused");
+    }
+    let mut parts = vec![name];
+    if let Some(percent) = status.percent {
+        parts.push(format!("{percent}%"));
+    }
+    let speed = status.bytes_per_second;
+    if speed > 0 {
+        parts.push(match speed {
+            1..1024 => format!("{speed} B/s"),
+            1024..1048576 => format!("{:.0} KB/s", speed as f64 / 1024.0),
+            _ => format!("{:.1} MB/s", speed as f64 / 1048576.0),
+        });
+    }
+    if let Some(seconds) = status.eta_seconds.filter(|value| *value > 0) {
+        let minutes = seconds.div_ceil(60);
+        parts.push(match seconds {
+            1..60 => format!("{seconds}s left"),
+            60..3600 => format!("{minutes}m left"),
+            _ => format!("{}h {}m left", minutes / 60, minutes % 60),
+        });
+    }
+    parts.join(" • ")
+}
 
-#[cfg(target_os = "android")]
-const PAUSE_TOGGLE_EVENT: &str = "background-pause-toggle-requested";
-
-#[cfg(target_os = "android")]
-fn update_service(
-    active: bool,
-    title: &str,
-    subtitle: &str,
-    progress: i32,
-    paused: bool,
-) -> Result<(), String> {
-    use jni::objects::JValue;
-
-    use crate::android::{load_class, with_env};
-
-    with_env(|env, context| {
+pub fn show(status: Option<DownloadStatus>) {
+    let status = status.as_ref();
+    let progress = status.and_then(|item| item.percent).map_or(-1, i32::from);
+    let paused = status.is_some_and(|item| item.paused);
+    let text = status.map(subtitle).unwrap_or_default();
+    let result = with_env(|env, context| {
         let class = load_class(env, context, SERVICE_CLASS)?;
-        let title_arg = env.new_string(title).map_err(|err| err.to_string())?;
-        let subtitle_arg = env.new_string(subtitle).map_err(|err| err.to_string())?;
+        let title = env.new_string("Watchit Downloads").map_err(|err| err.to_string())?;
+        let subtitle = env.new_string(text).map_err(|err| err.to_string())?;
         env.call_static_method(
             class,
             "setActivity",
             "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;IZ)V",
             &[
                 JValue::Object(context),
-                JValue::Bool(u8::from(active)),
-                JValue::Object(&title_arg),
-                JValue::Object(&subtitle_arg),
+                JValue::Bool(u8::from(status.is_some())),
+                JValue::Object(&title),
+                JValue::Object(&subtitle),
                 JValue::Int(progress),
                 JValue::Bool(u8::from(paused)),
             ],
         )
         .map_err(|err| err.to_string())?;
         Ok(())
-    })
-}
-
-#[cfg(not(target_os = "android"))]
-fn update_service(
-    _active: bool,
-    _title: &str,
-    _subtitle: &str,
-    _progress: i32,
-    _paused: bool,
-) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-fn pause_local_transfers() {
-    let port = crate::android::server_port();
-    if port == 0 {
-        return;
-    }
-    let url = format!("http://127.0.0.1:{port}/api/transfers/pause-all");
-    tauri::async_runtime::spawn(async move {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build();
-        if let Ok(client) = client {
-            let _ = client.post(url).send().await;
-        }
     });
-}
-
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_watchit_mobile_WatchitTorrentService_onStopRequested(
-    _env: jni::JNIEnv,
-    _class: jni::objects::JClass,
-) {
-    use tauri::Emitter;
-
-    if let Some(app) = crate::android::app_handle() {
-        let _ = app.emit(STOP_EVENT, ());
-    }
-    pause_local_transfers();
-}
-
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_watchit_mobile_WatchitTorrentService_onPauseToggleRequested(
-    _env: jni::JNIEnv,
-    _class: jni::objects::JClass,
-) {
-    use tauri::Emitter;
-
-    if let Some(app) = crate::android::app_handle() {
-        let _ = app.emit(PAUSE_TOGGLE_EVENT, ());
+    if let Err(error) = result {
+        eprintln!("Failed to update the download notification: {error}");
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub fn set_background_activity(
-    active: bool,
-    title: Option<String>,
-    subtitle: Option<String>,
-    progress: Option<i32>,
-    paused: Option<bool>,
-) -> Result<(), String> {
-    let clamped_progress = progress.map_or(-1, |value| value.clamp(0, 100));
-    update_service(
-        active,
-        title.as_deref().unwrap_or(""),
-        subtitle.as_deref().unwrap_or(""),
-        clamped_progress,
-        paused.unwrap_or(false),
-    )
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_watchit_mobile_WatchitTorrentService_onDownloadAction(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    action: jni::objects::JString,
+) -> jni::sys::jboolean {
+    let Ok(action) = env.get_string(&action) else {
+        return 0;
+    };
+    let action = match String::from(action).as_str() {
+        "pause" => DownloadAction::Pause,
+        "resume" => DownloadAction::Resume,
+        "stop" => DownloadAction::Stop,
+        _ => return 0,
+    };
+    let sender = app_handle().and_then(|app| app.try_state::<UnboundedSender<DownloadAction>>());
+    u8::from(sender.is_some_and(|sender| sender.send(action).is_ok()))
 }

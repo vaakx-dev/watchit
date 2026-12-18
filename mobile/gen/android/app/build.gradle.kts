@@ -72,6 +72,9 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!*.br:!*.gz"
+    }
 }
 
 rust {

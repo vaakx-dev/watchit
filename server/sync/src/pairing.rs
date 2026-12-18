@@ -65,6 +65,34 @@ pub struct PingResponse {
     pub version: String,
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct Enrollment {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Credential {
+    pub token: String,
+}
+
+pub async fn enroll(client: &reqwest::Client, db: &Db, url: &str, code: &str) -> AppResult<String> {
+    let device = db.run(|conn| store::ensure_device(conn)).await?;
+    let response = client.post(format!("{url}/api/pairing/enroll"))
+        .bearer_auth(code)
+        .json(&Enrollment { id: device.device_id, name: device.device_name })
+        .timeout(Duration::from_secs(10))
+        .send().await.map_err(|_| AppError::bad_gateway("Could not reach the PC to pair."))?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(AppError::bad_request("The PC rejected this pairing code. Copy a new code from PC Settings."));
+    }
+    if !response.status().is_success() {
+        return Err(AppError::bad_gateway("Could not pair. Check that Watchit is up to date on the PC."));
+    }
+    let credential: Credential = response.json().await.map_err(|_| AppError::bad_gateway("Invalid pairing response."))?;
+    Ok(credential.token)
+}
+
 pub fn detect_lan_urls(listen: SocketAddr) -> Vec<String> {
     let port = listen.port();
     let probe_addr = SocketAddr::from(([0, 0, 0, 0], port));

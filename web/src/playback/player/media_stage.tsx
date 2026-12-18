@@ -14,7 +14,6 @@ import {
   native_set_brightness,
   native_set_orientation_lock,
   native_set_volume,
-  set_background_activity,
   type ResizeMode,
 } from '../../platform/android_player';
 import { set_always_on_top } from '../../platform/desktop_bridge';
@@ -89,25 +88,29 @@ function use_transparent_window(active: boolean) {
 
 export function MediaStage({ title, source, start, position, next, library, panel, party, has_episodes, fullscreen, switched_from, on_stall, on_panel }: Props) {
   const video = useRef<HTMLVideoElement>(null);
-  const { engine, state } = use_engine(video);
-  const pip = use_pip(video);
-  const show_prefs = use_show_prefs(title.series?.id ?? title.id, engine);
   const { style: subtitle_style, update: update_subtitle_style } = use_subtitle_style();
-  const { file, transfer, error: source_error } = use_file_source(title.id, source);
+  const { file, transfer, error: source_error, retry: retry_source } = use_file_source(title.id, source);
   const playback = use_session(title.id, source.kind === 'pc' ? null : file, start);
-  const pc_session = useMemo(() => source.kind !== 'pc' ? null : {
-    id: `pc:${source.item.id}`,
+  const pc_id = source.kind === 'pc' ? source.item.id : null;
+  const stream_url = source.kind === 'pc' ? source.item.stream_url : null;
+  const pc_session = useMemo(() => pc_id === null ? null : {
+    id: `pc:${pc_id}`,
     mode: 'direct' as const,
     protocol: 'file' as const,
-    url: pc_media_stream_url(source.item.id),
+    url: stream_url || pc_media_stream_url(pc_id),
     duration_seconds: null,
     video: null,
     audio_tracks: [],
     subtitle_tracks: [],
-  }, [source]);
+  }, [pc_id]);
   const session = pc_session ?? playback.session;
-  const effective_playback = pc_session ? { ...playback, session: pc_session, start } : playback;
-  const { audio, subtitles, text_subtitle } = use_tracks(engine, state, effective_playback);
+  const { engine, state } = use_engine(video, session);
+  const video_key = session ? JSON.stringify([session.id, session.url]) : undefined;
+  const pip = use_pip(video, video_key);
+  const show_prefs = use_show_prefs(title.series?.id ?? title.id, engine);
+  const load_start = pc_session ? start : playback.start;
+  const restart = (tracks: typeof playback.tracks) => playback.restart(position.current, tracks);
+  const { audio, subtitles, text_subtitle } = use_tracks(engine, state, { session, tracks: playback.tracks, restart });
   const [menu, set_menu] = useState<SettingsMenuPage | null>(null);
   const [bezel, set_bezel] = useState<{ paused: boolean; count: number } | null>(null);
   const [seek_ripple, set_seek_ripple] = useState<{ zone: 'left' | 'right'; delta: number; count: number } | null>(null);
@@ -198,7 +201,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     idle.leave_region('snap-button');
   }, [captioned, idle.leave_region]);
   const go_next = () => { if (next) window.location.hash = `#/watch/${next.id}`; };
-  const playing_ready = session !== null && !state.waiting;
+  const playing_ready = engine !== null && !state.waiting && !state.error;
   const next_id = next?.id ?? null;
   const preload = use_next_preload({
     next_id,
@@ -280,19 +283,10 @@ export function MediaStage({ title, source, start, position, next, library, pane
     return true;
   }), [locked, menu, on_panel, panel, shortcuts_open, title]);
 
-  useEffect(() => {
-    if (!IS_ANDROID_TAURI) return;
-    if (session && !state.paused && !state.ended) {
-      void set_background_activity({ active: true, title: stage_title, subtitle: 'Playing' });
-      return;
-    }
-    void set_background_activity({ active: false });
-  }, [session, stage_title, state.ended, state.paused]);
-  useEffect(() => () => {
-    if (IS_ANDROID_TAURI) void set_background_activity({ active: false });
-  }, []);
-  use_stall_fallback(on_stall !== null && session === null, transfer, () => on_stall?.());
-  use_stage_load(engine, session, effective_playback.start, text_subtitle, {
+  const active_source_key = source_key(source);
+  const stalled_source = on_stall !== null && !session ? JSON.stringify([title.id, active_source_key]) : null;
+  use_stall_fallback(stalled_source, transfer, () => on_stall?.(), source_error);
+  use_stage_load(engine, session, load_start, text_subtitle, {
     title: stage_title,
     subtitle_text: stage_subtitle,
     artwork_url: stage_artwork,
@@ -307,13 +301,13 @@ export function MediaStage({ title, source, start, position, next, library, pane
     duration,
     user_speed: holding_speed ? HOLD_SPEED : show_prefs.speed,
   });
-  use_progress_report(title.id, { time: state.time, duration, paused: state.paused, ready: session !== null && !state.waiting }, saved => {
+  use_progress_report(title.id, { time: state.time, duration, paused: state.paused, ready: playing_ready }, saved => {
     if (saved.entry.status !== (library.entries[title.id]?.status ?? null)) library.refresh();
   });
-  useEffect(() => { if (session) position.current = state.time; }, [position, session, state.time]);
+  useEffect(() => { if (playing_ready) position.current = state.time; }, [position, playing_ready, state.time]);
 
   useEffect(() => {
-    if (!session || !show_prefs.audio_lang || applied_audio.current === session.id) return;
+    if (!engine || !session || !show_prefs.audio_lang || applied_audio.current === session.id) return;
     const lang = show_prefs.audio_lang.toLowerCase();
     const native_match = native_engine ? state.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
     const web_match = !native_engine ? session.audio_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
@@ -324,7 +318,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
   }, [audio, native_engine, session, show_prefs.audio_lang, state.audio_tracks]);
 
   useEffect(() => {
-    if (!session || !show_prefs.subtitle_lang || applied_sub.current === session.id) return;
+    if (!engine || !session || !show_prefs.subtitle_lang || applied_sub.current === session.id) return;
     const lang = show_prefs.subtitle_lang.toLowerCase();
     const native_match = native_engine ? state.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.id : undefined;
     const web_match = !native_engine ? session.subtitle_tracks.find(track => track.language?.toLowerCase() === lang)?.index : undefined;
@@ -530,7 +524,6 @@ export function MediaStage({ title, source, start, position, next, library, pane
     on_panel(next_panel);
   }, [on_panel]);
 
-  const active_source_key = source_key(source);
   useEffect(() => {
     set_menu(null);
     set_dismissed(false);
@@ -562,13 +555,13 @@ export function MediaStage({ title, source, start, position, next, library, pane
       if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, [role="dialog"]')) return;
       engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume));
     }}>
-    {!desktop && !IS_ANDROID_TAURI && <video ref={video} className="stage-video" data-resize={resize_mode} playsInline aria-label={`${title.title} video`} />}
+    {!desktop && !IS_ANDROID_TAURI && <video key={video_key} ref={video} className="stage-video" data-resize={resize_mode} playsInline aria-label={`${title.title} video`} />}
     <div className="stage-surface" {...clicks} onPointerDown={event => { set_menu(null); clicks.onPointerDown(event); }} />
     {loading.show_status_card && <StageStatus message={loading.message} error={error} transfer={transfer}
       switched={switched_note}
       starting={loading.message !== null}
       on_sources={() => open_panel('sources')}
-      on_retry={source.kind === 'pc' ? undefined : () => playback.restart(state.time, playback.tracks)} />}
+      on_retry={source.kind === 'pc' ? undefined : source_error ? retry_source : () => restart({})} />}
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
     {holding_speed && <div className="speed-hold-pill" role="status" aria-live="polite">
       <FastForward aria-hidden="true" />

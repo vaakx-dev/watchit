@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { PROVIDERS } from '../providers';
 import { local_sources, select_source, torrent_sources, type EmbedSource } from './selection';
-import { source_key, TORRENT_PREFERENCE } from './types';
+import { preference, source_key } from './types';
+
+const TORRENT_PREFERENCE = 'torrent';
 
 function local_file(info_hash: string, progress: number, file_index = 0): LocalFile {
   return {
@@ -110,6 +112,20 @@ describe('select_source', () => {
     });
     expect(selected).toBe(torrents[0]);
     expect(automatic_pick).toBe(true);
+  });
+
+  it('reopens the chosen file within a pack and falls back if that file disappears or stalls', () => {
+    const local = local_sources([local_file('local', 1), local_file('local', 1, 2)]);
+    const torrents = torrent_sources([torrent_result('pack', 1), torrent_result('pack', 2)]);
+    const input = {
+      local, torrents, embeds: embeds_list(), chosen: null, stalled: [], files_loading: false, search_loading: false,
+      remembered: preference(torrents[1]!),
+    };
+    expect(select_source({ ...input, torrents: [], search_loading: true }).selected).toBeUndefined();
+    expect(select_source(input).selected).toBe(torrents[1]);
+    expect(select_source({ ...input, stalled: [source_key(torrents[1]!)] }).selected).toBe(local[0]);
+    expect(select_source({ ...input, torrents: [] }).selected).toBe(local[0]);
+    expect(select_source({ ...input, remembered: preference(local[1]!) }).selected).toBe(local[1]);
   });
 
   it('skips stalled torrents and falls back to embed when all torrents stall', () => {

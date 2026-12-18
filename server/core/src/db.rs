@@ -16,7 +16,7 @@ impl Db {
         Connection::open(file)?.execute_batch("PRAGMA journal_mode = WAL;")?;
         let manager = SqliteConnectionManager::file(file).with_init(|conn| {
             conn.execute_batch(
-                "PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000;",
+                "PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000; PRAGMA analysis_limit = 400;",
             )
         });
         let pool = Pool::builder()
@@ -46,7 +46,21 @@ impl Db {
         work(&mut conn)
     }
 
+    pub fn optimize_connection(conn: &Connection) -> Result<(), AppError> {
+        conn.execute_batch("PRAGMA optimize(0x10002);")?;
+        Ok(())
+    }
+
+    pub async fn optimize(&self) -> Result<(), AppError> {
+        self.run(|conn| Self::optimize_connection(conn)).await
+    }
+
     pub async fn checkpoint(&self) -> Result<(), AppError> {
-        self.run(|conn| Ok(conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?)).await
+        self.run(|conn| {
+            Self::optimize_connection(conn)?;
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Ok(())
+        })
+        .await
     }
 }

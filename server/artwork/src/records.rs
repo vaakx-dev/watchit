@@ -79,6 +79,14 @@ pub(crate) fn stored(conn: &Connection, key: &ImageKey, bytes: i64, fetched_at: 
     Ok(())
 }
 
+pub(crate) fn clear_all(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "UPDATE images SET bytes = 0, fetched_at = NULL, accessed_at = 0, retry_at = 0, failures = 0, error = NULL",
+        [],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn clear(conn: &Connection, keys: &[ImageKey]) -> AppResult<()> {
     let mut statement = conn.prepare_cached("UPDATE images SET bytes = 0, fetched_at = NULL WHERE key = ?1")?;
     for key in keys {

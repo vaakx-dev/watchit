@@ -4,7 +4,7 @@ import { IS_DESKTOP } from '../../platform/platform';
 
 export type MpvValue = string | number | boolean;
 
-type MpvMessage =
+export type MpvMessage =
   | ['mpv-command', string[]]
   | ['mpv-set-prop', [string, MpvValue]]
   | ['mpv-observe-prop', string];
@@ -16,10 +16,9 @@ type MpvEvent =
 export const desktop = IS_DESKTOP;
 
 export function mpv_send(msg: MpvMessage) {
-  void invoke('mpv_message', { msg }).catch((cause: unknown) => console.error('mpv', cause));
+  return invoke<void>('mpv_message', { msg });
 }
 
 export function mpv_listen(handler: (event: MpvEvent) => void) {
-  const unlisten = listen<MpvEvent>('mpv', event => handler(event.payload));
-  return () => { void unlisten.then(stop => stop()); };
+  return listen<MpvEvent>('mpv', event => handler(event.payload));
 }

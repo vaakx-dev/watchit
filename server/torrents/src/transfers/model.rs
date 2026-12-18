@@ -29,6 +29,7 @@ impl Kind {
 #[ts(export_to = "torrents/", rename = "TransferState")]
 pub enum State {
     Metadata,
+    Verifying,
     Queued,
     Downloading,
     Paused,
@@ -62,6 +63,9 @@ pub struct Transfer {
     pub size_bytes: u64,
     pub downloaded_bytes: u64,
     pub progress: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub verification_progress: Option<f64>,
     pub download_bps: u64,
     pub upload_bps: u64,
     pub peers: u32,

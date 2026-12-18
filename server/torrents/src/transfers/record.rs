@@ -29,7 +29,7 @@ impl Pick {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub info_hash: String,
     pub name: String,
@@ -40,15 +40,37 @@ pub struct Record {
     pub last_used_at: i64,
     pub uploaded_bytes: u64,
     pub seeded_seconds: u64,
-    pub trackers: Vec<String>,
+    pub trackers: crate::engine::Trackers,
     pub error: Option<String>,
     pub picks: Vec<Pick>,
     pub notify_when_ready: bool,
     pub pinned: bool,
     pub download_dir: PathBuf,
+    pub isolated: bool,
 }
 
-#[derive(Clone, Debug)]
+fn legacy_folder_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() { "torrent".to_owned() } else { trimmed.to_owned() }
+}
+
+impl Record {
+    pub fn output_folder(&self, metadata: &crate::engine::Metadata) -> PathBuf {
+        if self.isolated {
+            return self.download_dir.join(&self.info_hash);
+        }
+        if metadata.files.len() > 1 {
+            return self.download_dir.join(legacy_folder_name(&metadata.name));
+        }
+        self.download_dir.clone()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRecord {
     pub index: usize,
     pub name: String,

@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use rusqlite::types::Value;
 use rusqlite::{Connection, params};
-use watchit_artwork::Artwork;
+use watchit_artwork::{Artwork, ImageSet, backdrop_url};
 use watchit_core::AppResult;
 
 use crate::clock::{DAY_MS, day, now_ms};
@@ -9,6 +11,13 @@ use crate::store::browse::{excluded_condition, kind_condition, trending_column};
 use crate::store::entry::{ENTRY_COLUMNS, ENTRY_WIDTH, EntryRow, PAGE_SIZE, images, offset};
 
 const HISTORY_DAYS: i64 = 30;
+const HERO_PICKS: usize = 5;
+
+fn resolve_backdrop(background: Option<&str>, fallback: &str) -> String {
+    background
+        .and_then(|source| backdrop_url(source).ok())
+        .unwrap_or_else(|| fallback.to_owned())
+}
 
 pub(crate) fn save(conn: &Connection, kind: CatalogKind, ids: &[String]) -> AppResult<()> {
     let column = trending_column(kind);
@@ -35,7 +44,42 @@ pub(crate) fn save(conn: &Connection, kind: CatalogKind, ids: &[String]) -> AppR
     Ok(())
 }
 
-pub(crate) fn page(conn: &Connection, artwork: &Artwork, kind: CatalogKind, page: u32, excluded: &[String]) -> AppResult<TrendingPage> {
+pub(crate) struct TrendingRow {
+    pub entry: EntryRow,
+    pub rank: i64,
+    pub hero: Option<(Option<String>, String)>,
+}
+
+fn load_hero_details(conn: &Connection, ids: &[&str]) -> AppResult<HashMap<String, (Option<String>, String)>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let list = serde_json::to_string(ids).unwrap_or_default();
+    let mut statement = conn.prepare_cached(
+        "SELECT titles.id,
+                json_extract(titles.detail, '$.background'),
+                json_extract(titles.detail, '$.synopsis')
+         FROM json_each(?1) AS wanted
+         JOIN titles ON titles.id = wanted.value",
+    )?;
+    let rows = statement
+        .query_map([list], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?.unwrap_or_default()),
+            ))
+        })?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn query_rows(
+    conn: &Connection,
+    kind: CatalogKind,
+    page: u32,
+    excluded: &[String],
+    hero: bool,
+) -> AppResult<(Vec<TrendingRow>, bool)> {
     let column = trending_column(kind);
     let mut parameters = Vec::new();
     let hidden = if excluded.is_empty() {
@@ -46,19 +90,62 @@ pub(crate) fn page(conn: &Connection, artwork: &Artwork, kind: CatalogKind, page
     parameters.push(Value::Integer(PAGE_SIZE as i64 + 1));
     parameters.push(Value::Integer(offset(page)));
     let sql = format!(
-        "SELECT {ENTRY_COLUMNS}, titles.{column} FROM titles WHERE titles.{column} IS NOT NULL AND {} AND {hidden}
+        "SELECT {ENTRY_COLUMNS}, titles.{column}
+         FROM titles WHERE titles.{column} IS NOT NULL AND {} AND {hidden}
          ORDER BY titles.{column}, titles.kind DESC, titles.id LIMIT ? OFFSET ?",
         kind_condition(kind)
     );
     let mut statement = conn.prepare_cached(&sql)?;
-    let mut rows: Vec<(EntryRow, i64)> = statement
+    let mut rows: Vec<TrendingRow> = statement
         .query_map(rusqlite::params_from_iter(parameters), |row| {
-            Ok((EntryRow::read(row)?, row.get(ENTRY_WIDTH)?))
+            Ok(TrendingRow {
+                entry: EntryRow::read(row)?,
+                rank: row.get(ENTRY_WIDTH)?,
+                hero: None,
+            })
         })?
         .collect::<rusqlite::Result<_>>()?;
     let has_next = rows.len() > PAGE_SIZE;
     rows.truncate(PAGE_SIZE);
-    let images = images(conn, artwork, rows.iter().map(|(row, _)| row))?;
+    if hero && page == 1 && !rows.is_empty() {
+        let hero_count = rows.len().min(HERO_PICKS);
+        let ids: Vec<&str> = rows[..hero_count].iter().map(|row| row.entry.id.as_str()).collect();
+        let mut details = load_hero_details(conn, &ids)?;
+        for row in &mut rows[..hero_count] {
+            row.hero = details.remove(&row.entry.id);
+        }
+    }
+    Ok((rows, has_next))
+}
+
+pub(crate) fn into_entries(rows: Vec<TrendingRow>, images: &ImageSet) -> Vec<TrendingEntry> {
+    rows.into_iter()
+        .map(|row| {
+            let entry = row.entry.entry(images);
+            let (backdrop, synopsis) = match row.hero {
+                Some((background, synopsis)) => (Some(resolve_backdrop(background.as_deref(), &entry.artwork)), Some(synopsis)),
+                None => (None, None),
+            };
+            TrendingEntry {
+                entry,
+                rank: row.rank,
+                backdrop,
+                synopsis,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn page(
+    conn: &Connection,
+    artwork: &Artwork,
+    kind: CatalogKind,
+    page: u32,
+    excluded: &[String],
+    hero: bool,
+) -> AppResult<TrendingPage> {
+    let (rows, has_next) = query_rows(conn, kind, page, excluded, hero)?;
+    let images = images(conn, artwork, rows.iter().map(|row| &row.entry))?;
     let kinds: &[&str] = if kind == CatalogKind::All {
         &["movie", "series"]
     } else {
@@ -72,13 +159,7 @@ pub(crate) fn page(conn: &Connection, artwork: &Artwork, kind: CatalogKind, page
         latest = latest.max(day);
     }
     Ok(TrendingPage {
-        items: rows
-            .iter()
-            .map(|(row, rank)| TrendingEntry {
-                entry: row.entry(&images),
-                rank: *rank,
-            })
-            .collect(),
+        items: into_entries(rows, &images),
         page,
         has_next,
         day: latest,

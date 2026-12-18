@@ -7,7 +7,6 @@ import { register_service_worker } from './pwa/register';
 import { mark_frame } from './title_bar/frame';
 import { init_accent_theme } from './styles/theme';
 import { ErrorBoundary } from './ui/error_boundary';
-import '@fontsource-variable/archivo/wdth.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/scrollbar.css';

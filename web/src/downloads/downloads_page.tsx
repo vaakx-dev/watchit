@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Download, Search } from 'lucide-react';
 import { discover_route } from '../navigation/route';
-import { refresh_transfers, use_transfers } from '../torrents/transfer_store';
+import { PhoneCopy } from '../sync/pc_media_bar';
+import { use_pc_media } from '../sync/use_pc_media';
+import { refresh_transfers, use_disk_polling, use_transfers } from '../torrents/transfer_store';
 import { Choices } from '../ui/choices';
 import { EmptyState } from '../ui/empty_state';
 import { PullToRefresh } from '../ui/pull_to_refresh';
@@ -10,7 +12,7 @@ import { DownloadedSection } from './downloaded/downloaded_section';
 import { DownloadingSection } from './downloading/downloading_section';
 import { filter_and_sort_transfers, type DownloadsFilter, type DownloadsSort } from './filter';
 import { ShowScreen } from './show/show_screen';
-import { sections } from './states';
+import { sections, waiting_places } from './states';
 import { StatusLine } from './status_line';
 import './downloads.css';
 
@@ -28,12 +30,23 @@ function Notice({ live, error }: { live: boolean; error: string | null }) {
 }
 
 function DownloadsList() {
+  use_disk_polling();
   const { transfers, disks, live, error } = use_transfers();
   const [query, set_query] = useState('');
   const [filter, set_filter] = useState<DownloadsFilter>('all');
   const [sort, set_sort] = useState<DownloadsSort>('recent');
   const base = useMemo(() => sections(transfers), [transfers]);
-  const has_downloads = base.downloading.length > 0 || base.downloaded.length > 0;
+  const phone = use_pc_media();
+  const copies = phone.downloads.filter(copy => {
+    const ready = copy.state === 'completed';
+    const episode = copy.title_id?.includes(':');
+    if (filter === 'downloading' && ready || filter === 'downloaded' && !ready) return false;
+    if (filter === 'movies' && episode || filter === 'shows' && !episode) return false;
+    return `${copy.file_name} ${copy.title_id}`.toLowerCase().includes(query.trim().toLowerCase());
+  });
+  if (sort === 'name') copies.sort((left, right) => left.file_name.localeCompare(right.file_name));
+  if (sort === 'size') copies.sort((left, right) => right.total_bytes - left.total_bytes);
+  const has_downloads = base.downloading.length > 0 || base.downloaded.length > 0 || phone.downloads.length > 0;
   const filtered_downloads = useMemo(
     () => filter_and_sort_transfers([...base.downloading, ...base.downloaded], { query, filter, sort }),
     [base.downloaded, base.downloading, filter, query, sort],
@@ -64,8 +77,10 @@ function DownloadsList() {
         </label>
       </div>}
       {has_downloads ? (
-        shown.downloading.length || shown.downloaded.length ? <>
-          <DownloadingSection transfers={shown.downloading} />
+        shown.downloading.length || shown.downloaded.length || copies.length ? <>
+          {phone.error && <p className="downloads-notice" role="alert">{phone.error}</p>}
+          {copies.map(copy => <PhoneCopy key={copy.id} copy={copy} download={phone.download} remove={phone.remove} />)}
+          <DownloadingSection transfers={shown.downloading} places={waiting_places(base.downloading)} />
           <DownloadedSection transfers={shown.downloaded} />
         </> : <EmptyState icon={Search} title="No matching downloads">
           <p>Try a different search or filter.</p>

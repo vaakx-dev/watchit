@@ -23,17 +23,19 @@ type Props = {
   heading: string;
   url: (unfiltered: boolean) => string;
   season: boolean;
+  exclude_hash?: string;
   start: StartDownload;
   on_close: () => void;
 };
 
-export function SourcePicker({ heading, url, season, start, on_close }: Props) {
+export function SourcePicker({ heading, url, season, start, on_close, exclude_hash }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [unfiltered, set_unfiltered] = useState(false);
   const [quick, set_quick] = useState<QuickSourceFilter>('all');
   const { resource, retry } = use_resource<TorrentSearch>(url(unfiltered), { cache: false });
   const hidden = resource.status === 'ready' && !unfiltered ? resource.data.hidden : 0;
-  const results = resource.status === 'ready' ? resource.data.results : NO_RESULTS;
+  const found = resource.status === 'ready' ? resource.data.results : NO_RESULTS;
+  const results = useMemo(() => found.filter(result => result.info_hash !== exclude_hash), [found, exclude_hash]);
   const quick_results = useMemo(() => filter_quick_sources(results, quick), [results, quick]);
   const filters = use_torrent_filters(quick_results, season);
   const [filters_open, set_filters_open] = useState(false);

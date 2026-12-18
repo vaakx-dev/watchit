@@ -35,6 +35,6 @@ export type CatalogQuery = {
   hide?: Status[];
 };
 
-export type TrendingQuery = { kind: CatalogKind; page: number; hide: Status[] };
+export type TrendingQuery = { kind: CatalogKind; page: number; hide: Status[]; hero?: boolean };
 
 export type ApiError = { error: string };

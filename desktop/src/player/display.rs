@@ -36,6 +36,7 @@ enum OutputMode {
 
 struct DisplayWake {
     visible: bool,
+    active: bool,
     dirty: bool,
     stop: bool,
 }
@@ -47,16 +48,30 @@ pub struct DisplayMonitor {
 
 impl DisplayMonitor {
     pub fn spawn(mpv: Arc<Mpv>, wid: isize, visible: bool) -> Self {
+        Self::spawn_with(
+            visible,
+            VISIBLE_RECHECK_INTERVAL,
+            move || current_mode(HWND(wid as _)),
+            move |mode| apply(&mpv, mode),
+        )
+    }
+
+    fn spawn_with<C, A>(visible: bool, recheck_interval: Duration, mut check: C, mut apply: A) -> Self
+    where
+        C: FnMut() -> OutputMode + Send + 'static,
+        A: FnMut(OutputMode) + Send + 'static,
+    {
         let state = Arc::new((
             Mutex::new(DisplayWake {
                 visible,
+                active: false,
                 dirty: visible,
                 stop: false,
             }),
             Condvar::new(),
         ));
         let shared = Arc::clone(&state);
-        let handle = thread::spawn(move || run_watcher(mpv, wid, shared));
+        let handle = thread::spawn(move || run_watcher(shared, recheck_interval, &mut check, &mut apply));
         Self {
             state,
             thread: Mutex::new(Some(handle)),
@@ -67,7 +82,18 @@ impl DisplayMonitor {
         let (lock, condvar) = &*self.state;
         let mut wake = lock.lock().unwrap();
         wake.visible = visible;
-        if visible {
+        if visible && wake.active {
+            wake.dirty = true;
+        }
+        condvar.notify_all();
+    }
+
+    pub fn set_active(&self, active: bool) {
+        let (lock, condvar) = &*self.state;
+        let mut wake = lock.lock().unwrap();
+        let became_active = !wake.active && active;
+        wake.active = active;
+        if became_active && wake.visible {
             wake.dirty = true;
         }
         condvar.notify_all();
@@ -92,13 +118,17 @@ impl DisplayMonitor {
     }
 }
 
-fn run_watcher(mpv: Arc<Mpv>, wid: isize, state: Arc<(Mutex<DisplayWake>, Condvar)>) {
+fn run_watcher<C, A>(state: Arc<(Mutex<DisplayWake>, Condvar)>, recheck_interval: Duration, check: &mut C, apply: &mut A)
+where
+    C: FnMut() -> OutputMode,
+    A: FnMut(OutputMode),
+{
     let mut last = None;
     let (lock, condvar) = &*state;
     loop {
         let should_check = {
             let mut wake = lock.lock().unwrap();
-            while !wake.stop && !wake.visible {
+            while !wake.stop && (!wake.visible || (!wake.active && !wake.dirty)) {
                 wake = condvar.wait(wake).unwrap();
             }
             if wake.stop {
@@ -108,20 +138,25 @@ fn run_watcher(mpv: Arc<Mpv>, wid: isize, state: Arc<(Mutex<DisplayWake>, Condva
                 wake.dirty = false;
                 true
             } else {
-                let (next, _) = condvar.wait_timeout(wake, VISIBLE_RECHECK_INTERVAL).unwrap();
+                let (mut next, _) = condvar.wait_timeout(wake, recheck_interval).unwrap();
                 if next.stop {
                     break;
                 }
-                next.visible
+                if next.dirty {
+                    next.dirty = false;
+                    next.visible
+                } else {
+                    next.visible && next.active
+                }
             }
         };
         if !should_check {
             continue;
         }
-        let mode = current_mode(HWND(wid as _));
+        let mode = check();
         if last != Some(mode) {
             logging::log("display", format!("output mode {mode:?}"));
-            apply(&mpv, mode);
+            apply(mode);
             last = Some(mode);
         }
     }
@@ -224,4 +259,75 @@ fn hdr_active(path: &DISPLAYCONFIG_PATH_INFO) -> Option<bool> {
     };
     let status = unsafe { DisplayConfigGetDeviceInfo(&mut info.header) };
     (status == 0).then_some(info.active_color_mode == ADVANCED_COLOR_MODE_HDR)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::{DisplayMonitor, OutputMode};
+
+    fn wait_for_at_least(counter: &AtomicUsize, target: usize, timeout: Duration) -> usize {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let value = counter.load(Ordering::SeqCst);
+            if value >= target || Instant::now() >= deadline {
+                return value;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn pauses_polling_while_idle_and_polls_while_active() {
+        let checks = Arc::new(AtomicUsize::new(0));
+        let applied = Arc::new(AtomicUsize::new(0));
+        let checks_ref = Arc::clone(&checks);
+        let applied_ref = Arc::clone(&applied);
+        let interval = Duration::from_millis(25);
+        let monitor = DisplayMonitor::spawn_with(
+            true,
+            interval,
+            move || {
+                checks_ref.fetch_add(1, Ordering::SeqCst);
+                OutputMode::Sdr
+            },
+            move |_| {
+                applied_ref.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+
+        assert_eq!(wait_for_at_least(&checks, 1, Duration::from_millis(200)), 1);
+        assert_eq!(wait_for_at_least(&applied, 1, Duration::from_millis(200)), 1);
+
+        thread::sleep(interval * 4);
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+
+        monitor.notify_changed();
+        assert_eq!(wait_for_at_least(&checks, 2, Duration::from_millis(200)), 2);
+        thread::sleep(interval * 4);
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+
+        monitor.set_active(true);
+        assert!(wait_for_at_least(&checks, 4, Duration::from_millis(400)) >= 4);
+
+        monitor.set_active(false);
+        thread::sleep(interval * 2);
+        let after_idle = checks.load(Ordering::SeqCst);
+        thread::sleep(interval * 4);
+        assert_eq!(checks.load(Ordering::SeqCst), after_idle);
+
+        monitor.set_active(true);
+        assert!(wait_for_at_least(&checks, after_idle + 2, Duration::from_millis(400)) >= after_idle + 2);
+        monitor.set_visible(false);
+        thread::sleep(interval * 2);
+        let after_hidden = checks.load(Ordering::SeqCst);
+        thread::sleep(interval * 4);
+        assert_eq!(checks.load(Ordering::SeqCst), after_hidden);
+
+        monitor.stop();
+    }
 }

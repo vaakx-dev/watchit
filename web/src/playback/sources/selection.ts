@@ -1,7 +1,7 @@
 import type { PcMediaItem } from '../../sync/api';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { pick_provider } from '../providers';
-import { source_key, TORRENT_PREFERENCE, type PlaySource } from './types';
+import { preference, source_key, type PlaySource } from './types';
 
 export type EmbedSource = Extract<PlaySource, { kind: 'embed' }>;
 export type PcSource = Extract<PlaySource, { kind: 'pc' }>;
@@ -48,10 +48,12 @@ export function select_source(input: SourceSelectionInput): SourceSelection {
   const explicit = chosen !== null ? all.find(source => source_key(source) === chosen) : undefined;
   if (explicit) return { selected: explicit, automatic_pick: false };
 
-  const wanted_embed = remembered === TORRENT_PREFERENCE
-    ? undefined
-    : embeds.find(embed => embed.provider.id === remembered);
-  if (wanted_embed) return { selected: wanted_embed, automatic_pick: false };
+  const preferred = all.find(source => preference(source) === remembered);
+  if (preferred && !stalled.includes(source_key(preferred))) {
+    return { selected: preferred, automatic_pick: preferred.kind === 'torrent' };
+  }
+  if (remembered?.startsWith('torrent:') && search_loading) return { selected: undefined, automatic_pick: false };
+  if (remembered?.startsWith('local:') && files_loading) return { selected: undefined, automatic_pick: false };
 
   if (local[0]) return { selected: local[0], automatic_pick: false };
   if (input.prefer_pc && pc[0]) return { selected: pc[0], automatic_pick: false };

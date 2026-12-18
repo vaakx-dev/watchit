@@ -40,7 +40,7 @@ function ContinueCard({ item, ready, library, on_removed }: { item: LibraryItem;
   </article>;
 }
 
-export function ContinueRow({ library, only_ids }: { library: Library; only_ids?: Set<string> | null }) {
+export function ContinueRow({ library, only_ids }: { library: Library; only_ids?: ReadonlySet<string> | null }) {
   const { resource, retry } = use_continue(library);
   const all_items = resource.status === 'ready' ? resource.data.items : [];
   const items = only_ids ? all_items.filter(item => only_ids.has(item.title.id)) : all_items;

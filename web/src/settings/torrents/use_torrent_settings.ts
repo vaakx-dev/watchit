@@ -26,7 +26,7 @@ export function use_torrent_settings() {
     const next = { ...previous, ...patch };
     current.current = next;
     set_settings(next);
-    track(save_settings(next))
+    track(save_settings(patch))
       .then(saved => { if (current.current === next) { current.current = saved; set_settings(saved); } })
       .catch(() => { if (current.current === next) { current.current = previous; set_settings(previous); } });
   }, [track]);

@@ -15,7 +15,7 @@ export interface PipState {
   toggle: () => void;
 }
 
-export function use_pip(video_ref: RefObject<HTMLVideoElement | null>): PipState {
+export function use_pip(video_ref: RefObject<HTMLVideoElement | null>, video_key: string | undefined): PipState {
   const [active, set_active] = useState(false);
   const video = video_ref.current as SafariPipVideo | null;
   const standard_supported = !desktop && typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled);
@@ -25,6 +25,7 @@ export function use_pip(video_ref: RefObject<HTMLVideoElement | null>): PipState
   useEffect(() => {
     const element = video_ref.current as SafariPipVideo | null;
     if (!element || desktop || IS_ANDROID_TAURI) return;
+    set_active(false);
     const on_enter = () => set_active(true);
     const on_leave = () => set_active(false);
     const on_safari = () => set_active(element.webkitPresentationMode === 'picture-in-picture');
@@ -36,7 +37,7 @@ export function use_pip(video_ref: RefObject<HTMLVideoElement | null>): PipState
       element.removeEventListener('leavepictureinpicture', on_leave);
       element.removeEventListener('webkitpresentationmodechanged', on_safari);
     };
-  }, [video_ref]);
+  }, [video_ref, video_key]);
 
   const toggle = useCallback(() => {
     if (IS_ANDROID_TAURI) {

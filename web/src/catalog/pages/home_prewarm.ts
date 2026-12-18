@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { LibraryItem } from '../../library/types';
 import { use_binge_preferences } from '../../playback/binge/preferences';
 import { read_prebuffer, start_prebuffer, type PrebufferStatus } from '../../playback/binge/preload_api';
-import { transfers_for, use_transfers } from '../../torrents/transfer_store';
+import { find_transfer_for, use_transfer_selector } from '../../torrents/transfer_store';
 
 const PREWARM_DELAY_MS = 2000;
 const PREWARM_POLL_MS = 2500;
@@ -30,12 +30,14 @@ export function should_prewarm(input: PrewarmCheck): boolean {
 
 export function use_home_prewarm(items: readonly LibraryItem[]): string | null {
   const { pre_download_next } = use_binge_preferences();
-  const { transfers } = use_transfers();
   const target_id = top_prewarm_target(items);
-  const existing = target_id ? (transfers_for(transfers, target_id)[0] ?? null) : null;
-  const already_downloaded = Boolean(
-    existing && (existing.state === 'completed' || existing.state === 'seeding' || existing.progress >= 1 || existing.readiness.state === 'ready'),
-  );
+  const already_downloaded = use_transfer_selector(state => {
+    if (!target_id) return false;
+    const existing = find_transfer_for(state.transfers, target_id);
+    return Boolean(
+      existing && (existing.state === 'completed' || existing.state === 'seeding' || existing.progress >= 1 || existing.readiness.state === 'ready'),
+    );
+  });
   const [status, set_status] = useState<PrebufferStatus | null>(null);
 
   useEffect(() => {

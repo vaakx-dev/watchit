@@ -17,6 +17,8 @@ use crate::opensubtitles::RemoteSubtitlesResponse;
 use crate::segments::SkipSegmentsResponse;
 use crate::service::Playback;
 
+const STREAM_CHUNK_BYTES: usize = 256 * 1024;
+
 #[derive(Deserialize)]
 struct SegmentsQuery {
     session_id: Option<String>,
@@ -132,5 +134,6 @@ fn stream_response(file: tokio::fs::File, length: u64, content_type: &'static st
         (header::CONTENT_LENGTH, length.to_string()),
         (header::CACHE_CONTROL, "no-cache".to_owned()),
     ];
-    (headers, Body::from_stream(ReaderStream::new(file))).into_response()
+    let capacity = usize::try_from(length).unwrap_or(STREAM_CHUNK_BYTES).clamp(1, STREAM_CHUNK_BYTES);
+    (headers, Body::from_stream(ReaderStream::with_capacity(file, capacity))).into_response()
 }

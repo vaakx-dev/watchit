@@ -38,7 +38,7 @@ pub fn screenshot_directory() -> PathBuf {
     base.join("Pictures").join("Watchit")
 }
 
-pub fn create(wid: isize) -> Mpv {
+pub fn create(wid: isize) -> Result<Mpv, String> {
     let screenshots = screenshot_directory().to_string_lossy().into_owned();
     Mpv::with_initializer(|init| {
         init.set_property("wid", wid as i64)?;
@@ -55,5 +55,5 @@ pub fn create(wid: isize) -> Mpv {
         }
         Ok(())
     })
-    .expect("cannot build mpv")
+    .map_err(|error| format!("cannot build mpv: {error:?}"))
 }

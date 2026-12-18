@@ -1,4 +1,5 @@
 import { request, send } from '../catalog/client';
+import type { NewTransfer } from '../generated/torrents/NewTransfer';
 import type {
   FollowedShow,
   FollowedShows,
@@ -9,7 +10,6 @@ import type {
   StorageSummary,
   TorrentSettings,
   Transfer,
-  TransferKind,
   TransferList,
   TransferPatch,
 } from './types';
@@ -29,8 +29,17 @@ export function list_transfers(signal?: AbortSignal) {
   return request<TransferList>('/api/transfers', { signal });
 }
 
-export function add_transfer(info_hash: string, file_indexes: number[] | null, title_id: string, kind: TransferKind, notify_when_ready = false) {
-  return send<Transfer>('/api/transfers', 'POST', { info_hash, file_indexes, title_id, kind, notify_when_ready });
+export function add_transfer(request: NewTransfer) {
+  return send<Transfer>('/api/transfers', 'POST', request);
+}
+
+export function hold_stream(info_hash: string, stream_lease: string) {
+  return send<void>(`/api/transfers/${id_path(info_hash)}/lease`, 'PUT', { stream_lease }, { signal: AbortSignal.timeout(15_000) });
+}
+
+export function release_stream(info_hash: string, stream_lease: string) {
+  const query = new URLSearchParams({ stream_lease });
+  return send<void>(`/api/transfers/${id_path(info_hash)}?${query}`, 'DELETE', undefined, { keepalive: true });
 }
 
 export function add_season(series_id: string, season: number, choice: Omit<SeasonDownload, 'series_id' | 'season'>) {
@@ -49,7 +58,7 @@ export function read_settings(signal?: AbortSignal) {
   return request<TorrentSettings>('/api/torrents/settings', { signal });
 }
 
-export function save_settings(settings: TorrentSettings) {
+export function save_settings(settings: Partial<TorrentSettings>) {
   return send<TorrentSettings>('/api/torrents/settings', 'PATCH', settings);
 }
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { Transfer } from '../../torrents/types';
-import { cleanup_stalled_stream } from './use_sources';
 import { is_stalled, MIN_STREAM_BPS, STALL_SECONDS, stall_delay_ms } from './use_stall_fallback';
 
 function make_transfer(overrides: Partial<Transfer> = {}): Transfer {
@@ -84,47 +83,5 @@ describe('stall detection', () => {
         }
       }
     }
-  });
-});
-
-describe('cleanup_stalled_stream', () => {
-  it('cancels only matching stream transfers and preserves user downloads', () => {
-    const removed: string[] = [];
-    const transfers = [
-      make_transfer({ id: 'stream-1', info_hash: 'hash-stream', kind: 'stream' }),
-      make_transfer({ id: 'dl-1', info_hash: 'hash-download', kind: 'download' }),
-    ];
-
-    const stream_source = {
-      kind: 'torrent' as const,
-      result: {
-        info_hash: 'hash-stream',
-        file_index: 0,
-        filename: 'a.mkv',
-        name: 'a',
-        size_bytes: 100,
-        seeders: 1,
-        resolution: '1080p' as const,
-        hdr: [],
-        video_codec: null,
-        audio: null,
-        languages: [],
-        site: null,
-        season_pack: false,
-        quality_label: '1080p',
-        health: 'slow' as const,
-        summary: '1080p · Slow',
-        recommended_reason: null,
-        tags: [],
-      },
-    };
-    const download_source = {
-      kind: 'torrent' as const,
-      result: { ...stream_source.result, info_hash: 'hash-download' },
-    };
-
-    expect(cleanup_stalled_stream(stream_source, transfers, id => removed.push(id))).toBe(true);
-    expect(cleanup_stalled_stream(download_source, transfers, id => removed.push(id))).toBe(false);
-    expect(removed).toEqual(['stream-1']);
   });
 });

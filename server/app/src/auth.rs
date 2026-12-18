@@ -18,15 +18,16 @@ fn stream_token(request: &Request) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
-enum Credential {
-    Session(String),
+enum Credential<'a> {
+    Session(&'a str),
     StreamToken(i64),
 }
 
 impl Auth {
-    fn credential(&self, request: &Request) -> Option<Credential> {
+    fn credential<'a>(&self, request: &'a Request) -> Option<Credential<'a>> {
         if let Some(session) = request.headers().get(SESSION_HEADER) {
-            return Some(Credential::Session(session.to_str().ok()?.to_owned()));
+            let token = session.to_str().ok()?;
+            return (!token.is_empty()).then_some(Credential::Session(token));
         }
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return None;
@@ -35,7 +36,7 @@ impl Auth {
         self.tokens.verify(&token, request.uri().path()).map(Credential::StreamToken)
     }
 
-    async fn viewer(&self, credential: Credential) -> AppResult<Option<Viewer>> {
+    async fn viewer(&self, credential: Credential<'_>) -> AppResult<Option<Viewer>> {
         match credential {
             Credential::Session(token) => self.profiles.session_viewer(token).await,
             Credential::StreamToken(profile) => self.profiles.viewer(profile).await,
@@ -44,10 +45,13 @@ impl Auth {
 }
 
 pub async fn authenticate(State(auth): State<Auth>, mut request: Request, next: Next) -> Response {
-    let Some(credential) = auth.credential(&request) else {
-        return next.run(request).await;
+    let viewer = {
+        let Some(credential) = auth.credential(&request) else {
+            return next.run(request).await;
+        };
+        auth.viewer(credential).await
     };
-    match auth.viewer(credential).await {
+    match viewer {
         Ok(Some(viewer)) => {
             request.extensions_mut().insert(viewer);
         }

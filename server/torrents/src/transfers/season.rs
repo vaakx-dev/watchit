@@ -19,16 +19,17 @@ pub struct SeasonRequest {
     pub notify_when_ready: bool,
 }
 
-fn best_pack<'a>(found: &'a [Candidate], search: &crate::search::Search) -> Option<&'a Candidate> {
+fn best_pack<'a>(found: &'a [Candidate], search: &crate::search::Search, replaces: Option<&str>) -> Option<&'a Candidate> {
     found
         .iter()
         .filter(|candidate| candidate.result.seeders.is_none_or(|seeders| seeders > 0))
+        .filter(|candidate| Some(candidate.result.info_hash.as_str()) != replaces)
         .filter(|candidate| !search.is_failed(&candidate.result.info_hash))
         .find(|candidate| candidate.result.season_pack)
 }
 
 impl Transfers {
-    pub async fn add_season(self: &Arc<Self>, request: SeasonRequest, quality: &Quality) -> AppResult<Vec<Transfer>> {
+    pub async fn add_season(self: &Arc<Self>, request: SeasonRequest, quality: &Quality, replaces: Option<&str>) -> AppResult<Vec<Transfer>> {
         let TitleId::Title(series) = TitleId::parse(&request.series)? else {
             return Err(AppError::bad_request("A season download needs a series id."));
         };
@@ -47,12 +48,15 @@ impl Transfers {
             }
         };
         if let Some(info_hash) = request.info_hash {
+            if replaces.is_some_and(|original| original.eq_ignore_ascii_case(&info_hash)) {
+                return Err(AppError::bad_request("Choose a different source."));
+            }
             return pack(info_hash).await;
         }
         let episodes = self.titles.season_episodes(&series, season).await;
         let first = episodes.first().copied().unwrap_or(1);
         let found = self.search.ranked(&TitleId::episode(&series, season, first), quality).await?.candidates;
-        if let Some(best) = best_pack(&found, &self.search) {
+        if let Some(best) = best_pack(&found, &self.search, replaces) {
             return pack(best.result.info_hash.clone()).await;
         }
         if episodes.is_empty() {
@@ -78,9 +82,10 @@ impl Transfers {
             .collect()
             .await;
 
-        let mut added = Vec::new();
+        let mut planned = Vec::new();
         for outcome in searched {
-            let (title, results) = outcome?;
+            let (title, mut results) = outcome?;
+            results.retain(|candidate| Some(candidate.result.info_hash.as_str()) != replaces);
             let Some(best) = results
                 .iter()
                 .find(|candidate| {
@@ -90,10 +95,19 @@ impl Transfers {
                 })
                 .or_else(|| results.first())
             else {
+                if replaces.is_some() {
+                    return Err(AppError::not_found(
+                        "No alternate source covers every episode. The original pack was kept.",
+                    ));
+                }
                 continue;
             };
             let pick = Pick::files_or(&title.to_string(), best.result.file_index.map(|index| vec![index]), Choice::Main);
-            added.push(self.add(&best.result.info_hash, pick, Kind::Download, notify_when_ready).await?);
+            planned.push((best.result.info_hash.clone(), pick));
+        }
+        let mut added = Vec::new();
+        for (hash, pick) in planned {
+            added.push(self.add(&hash, pick, Kind::Download, notify_when_ready).await?);
         }
         if added.is_empty() {
             return Err(AppError::not_found("No torrents were found for this season."));

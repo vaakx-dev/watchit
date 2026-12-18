@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { add_season, search_url } from '../../torrents/api';
-import { use_transfers } from '../../torrents/transfer_store';
+import { use_transfer_selector } from '../../torrents/transfer_store';
 import { use_add_download } from '../../torrents/use_add_download';
 import { notify_wanted } from '../notify/notify_choice';
 import { SourcePicker, type StartDownload } from '../picker/source_picker';
 
 export function use_season_download(series: { id: string; title: string }, season: number) {
-  const { transfers } = use_transfers();
   const [picking, set_picking] = useState(false);
   const prefix = `${series.id}:${season}:`;
-  const downloading = transfers.some(transfer => transfer.kind === 'download'
-    && (transfer.title_id.startsWith(prefix) || transfer.files.some(file => file.title_id?.startsWith(prefix))));
+  const downloading = use_transfer_selector(state => state.transfers.some(transfer => transfer.kind === 'download'
+    && (transfer.title_id.startsWith(prefix) || transfer.files.some(file => file.title_id?.startsWith(prefix)))));
 
   const start: StartDownload = (result, notify_when_ready) =>
     add_season(series.id, season, { info_hash: result?.info_hash, notify_when_ready });

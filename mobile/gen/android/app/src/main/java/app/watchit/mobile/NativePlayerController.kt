@@ -53,6 +53,9 @@ object NativePlayerController {
   private const val MAX_BUFFER_MS = 50_000
   private const val START_BUFFER_MS = 1_000
   private const val REBUFFER_MS = 2_000
+  private const val EMPTY_TRACKS_JSON = "\"audio_tracks\":[],\"subtitle_tracks\":[]"
+
+  private data class CachedSnapshot(val baseJson: String, val tracksJson: String)
 
   private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -76,14 +79,13 @@ object NativePlayerController {
   private var resizeMode = "fit"
   private var volumeLevel = 1.0f
   private var muted = false
-  private var cachedAudioTracks = JSONArray()
-  private var cachedSubtitleTracks = JSONArray()
+  private var cachedTracksJson = EMPTY_TRACKS_JSON
 
   @Volatile
   private var subtitleOffsetMs = 0L
 
   @Volatile
-  private var cachedSnapshot: String = emptySnapshotJson()
+  private var latestSnapshot = CachedSnapshot(emptyBaseSnapshotJson(), EMPTY_TRACKS_JSON)
 
   @JvmStatic
   private external fun onStateChanged(stateJson: String)
@@ -123,9 +125,8 @@ object NativePlayerController {
     }
 
     override fun onTracksChanged(tracks: Tracks) {
-      cachedAudioTracks = collectTracks(tracks, C.TRACK_TYPE_AUDIO)
-      cachedSubtitleTracks = collectTracks(tracks, C.TRACK_TYPE_TEXT)
-      publishState()
+      cachedTracksJson = buildTracksJson(tracks)
+      publishState(includeTracks = true)
     }
 
     override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -172,8 +173,7 @@ object NativePlayerController {
       lastError = null
       lastErrorWasNetwork = false
       retriedAfterNetworkError = false
-      cachedAudioTracks = JSONArray()
-      cachedSubtitleTracks = JSONArray()
+      cachedTracksJson = EMPTY_TRACKS_JSON
       active = true
 
       ensurePlayer(appContext, headers)
@@ -201,7 +201,7 @@ object NativePlayerController {
       updateKeepScreenOn()
       updatePipParams()
       syncTicking()
-      publishState()
+      publishState(includeTracks = true)
     }
   }
 
@@ -335,15 +335,14 @@ object NativePlayerController {
       lastErrorWasNetwork = false
       retriedAfterNetworkError = false
       currentSubtitleUrl = ""
-      cachedAudioTracks = JSONArray()
-      cachedSubtitleTracks = JSONArray()
+      cachedTracksJson = EMPTY_TRACKS_JSON
       stopTicking()
       player?.stop()
       player?.clearMediaItems()
       appContextRef?.let { WatchitPlaybackService.stop(it) }
       MainActivity.current?.setVideoLayerActive(false)
       updatePipParams()
-      publishState()
+      publishState(includeTracks = true)
     }
   }
 
@@ -365,7 +364,10 @@ object NativePlayerController {
   }
 
   @JvmStatic
-  fun stateJson(): String = cachedSnapshot
+  fun stateJson(): String {
+    val snapshot = latestSnapshot
+    return mergeSnapshotJson(snapshot.baseJson, snapshot.tracksJson)
+  }
 
   fun currentMediaSession(): MediaSession? = mediaSession
 
@@ -429,9 +431,8 @@ object NativePlayerController {
       stopTicking()
       appContextRef?.let { WatchitPlaybackService.stop(it) }
       releasePlayerInternal()
-      cachedAudioTracks = JSONArray()
-      cachedSubtitleTracks = JSONArray()
-      cachedSnapshot = emptySnapshotJson()
+      cachedTracksJson = EMPTY_TRACKS_JSON
+      latestSnapshot = CachedSnapshot(emptyBaseSnapshotJson(), EMPTY_TRACKS_JSON)
     }
   }
 
@@ -682,19 +683,20 @@ object NativePlayerController {
     mainHandler.removeCallbacks(tickRunnable)
   }
 
-  private fun publishState() {
-    val json = buildSnapshotJson()
-    cachedSnapshot = json
+  private fun publishState(includeTracks: Boolean = false) {
+    val baseJson = buildBaseSnapshotJson()
+    latestSnapshot = CachedSnapshot(baseJson, cachedTracksJson)
+    val payload = if (includeTracks) mergeSnapshotJson(baseJson, cachedTracksJson) else baseJson
     try {
-      onStateChanged(json)
+      onStateChanged(payload)
     } catch (_: UnsatisfiedLinkError) {
     }
   }
 
-  private fun buildSnapshotJson(): String {
+  private fun buildBaseSnapshotJson(): String {
     val exo = player
     if (!active || exo == null) {
-      return emptySnapshotJson()
+      return emptyBaseSnapshotJson()
     }
     val duration = if (exo.duration == C.TIME_UNSET) 0L else exo.duration.coerceAtLeast(0L)
     val root = JSONObject()
@@ -709,9 +711,17 @@ object NativePlayerController {
     root.put("subtitle_offset_ms", subtitleOffsetMs)
     root.put("resize_mode", resizeMode)
     root.put("error", lastError ?: JSONObject.NULL)
-    root.put("audio_tracks", cachedAudioTracks)
-    root.put("subtitle_tracks", cachedSubtitleTracks)
     return root.toString()
+  }
+
+  private fun buildTracksJson(tracks: Tracks): String {
+    val audio = collectTracks(tracks, C.TRACK_TYPE_AUDIO).toString()
+    val subtitle = collectTracks(tracks, C.TRACK_TYPE_TEXT).toString()
+    return "\"audio_tracks\":$audio,\"subtitle_tracks\":$subtitle"
+  }
+
+  private fun mergeSnapshotJson(baseJson: String, tracksJson: String): String {
+    return baseJson.dropLast(1) + "," + tracksJson + "}"
   }
 
   private fun collectTracks(tracks: Tracks, trackType: Int): JSONArray {
@@ -758,7 +768,7 @@ object NativePlayerController {
     return Rational((clamped * 1000).toInt(), 1000)
   }
 
-  private fun emptySnapshotJson(): String {
+  private fun emptyBaseSnapshotJson(): String {
     val root = JSONObject()
     root.put("active", false)
     root.put("playing", false)
@@ -771,8 +781,6 @@ object NativePlayerController {
     root.put("subtitle_offset_ms", 0L)
     root.put("resize_mode", resizeMode)
     root.put("error", lastError ?: JSONObject.NULL)
-    root.put("audio_tracks", JSONArray())
-    root.put("subtitle_tracks", JSONArray())
     return root.toString()
   }
 }

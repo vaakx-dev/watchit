@@ -8,7 +8,7 @@ use super::items::build_items;
 use super::query::{LibrarySort, Shelf, continue_page, counts, shelf_page};
 use super::types::{ContinuePage, LibraryPage};
 use crate::Library;
-use crate::query::Params;
+use crate::query::{Params, offset};
 
 pub async fn page(State(library): State<Library>, viewer: Viewer, headers: HeaderMap, params: Params) -> AppResult<Response> {
     let shelf = params.choice("status", "watching", Shelf::parse, "Invalid library status.")?;
@@ -20,13 +20,18 @@ pub async fn page(State(library): State<Library>, viewer: Viewer, headers: Heade
         .db
         .run(move |conn| {
             let counts = counts(conn, viewer.profile, kind)?;
-            let (rows, has_next) = shelf_page(conn, viewer.profile, shelf, kind, sort, number)?;
+            let total = shelf.total(&counts);
+            let (rows, has_next) = if offset(number) >= total {
+                (Vec::new(), false)
+            } else {
+                shelf_page(conn, viewer.profile, shelf, kind, sort, number)?
+            };
             let (items, artwork_status) = build_items(conn, &catalog, viewer.profile, &rows)?;
             Ok(LibraryPage {
                 items,
                 page: number,
                 has_next,
-                total: shelf.total(&counts),
+                total,
                 counts,
                 artwork_status,
             })

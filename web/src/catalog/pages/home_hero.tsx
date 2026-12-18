@@ -11,7 +11,7 @@ import type { Library } from '../../library/use_library';
 
 const PICKS = 5;
 const SWIPE_THRESHOLD_PX = 42;
-const HERO_QUERY = { hide: [...STATUSES] };
+const HERO_QUERY = { hide: [...STATUSES], hero: true };
 
 function Reason({ pick }: { pick: TrendingEntry }) {
   return <><strong>#{pick.rank} trending</strong> in {pick.kind === 'movie' ? 'Movies' : 'Series'}</>;
@@ -19,6 +19,11 @@ function Reason({ pick }: { pick: TrendingEntry }) {
 
 function Failure({ error, retry }: { error: string; retry: () => void }) {
   return <div className="home-loading"><CatalogStatus error={error} retry={retry} /></div>;
+}
+
+export function needs_hero_title(pick: TrendingEntry | undefined): boolean {
+  if (!pick) return false;
+  return pick.kind === 'series' || !pick.backdrop || !pick.synopsis;
 }
 
 export function TrendingHero({ library }: { library: Library }) {
@@ -29,9 +34,10 @@ export function TrendingHero({ library }: { library: Library }) {
   const visible = use_visible();
   const [index, show] = use_rotation(picks.length, held || still || !visible);
   const pick = picks.at(index);
-  const { resource, retry } = use_title(pick?.id);
+  const next_pick = picks.length > 1 ? picks.at((index + 1) % picks.length) : undefined;
+  const { resource } = use_title(needs_hero_title(pick) ? pick?.id : undefined);
   const swipe = useRef<{ x: number; y: number } | null>(null);
-  use_title(picks.at((index + 1) % picks.length)?.id);
+  use_title(needs_hero_title(next_pick) ? next_pick?.id : undefined);
 
   function release(event: FocusEvent) {
     if (!event.currentTarget.contains(event.relatedTarget)) set_held(false);
@@ -59,12 +65,14 @@ export function TrendingHero({ library }: { library: Library }) {
   if (trending.resource.status === 'error') return <Failure error={trending.resource.error} retry={trending.retry} />;
   if (awaiting_items(trending.resource)) return <HeroSkeleton />;
   if (!pick) return null;
-  if (resource.status === 'error') return <Failure error={resource.error} retry={retry} />;
-  if (resource.status !== 'ready') return <HeroSkeleton />;
+
+  const hydrated = resource.status === 'ready' && resource.data.title.id === pick.id ? resource.data : null;
+  const title = hydrated?.title ?? pick;
+  const progress = hydrated?.progress ?? null;
 
   return <div className="trending-hero" onPointerEnter={() => set_held(true)} onPointerLeave={() => set_held(false)}
     onFocus={() => set_held(true)} onBlur={release} onTouchStart={on_touch_start} onTouchEnd={on_touch_end} onTouchCancel={() => { swipe.current = null; }}>
-    <Hero key={pick.id} title={resource.data.title} progress={resource.data.progress} reason={<Reason pick={pick} />} library={library}>
+    <Hero key={pick.id} title={title} progress={progress} reason={<Reason pick={pick} />} library={library}>
       {picks.length > 1 && <div className="hero-picks" role="group" aria-label="Trending picks">
         {picks.map((item, position) => <button type="button" key={item.id} aria-label={item.title} aria-pressed={position === index}
           onClick={() => show(position)} />)}

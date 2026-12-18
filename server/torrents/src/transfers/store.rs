@@ -1,10 +1,17 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, Transaction, params};
 use watchit_core::{AppError, AppResult};
 
 use super::model::Kind;
 use super::record::{FileRecord, Record};
+
+pub struct PendingSave {
+    pub record: Record,
+    pub files: Option<Vec<FileRecord>>,
+    pub rank: Option<i64>,
+}
 
 pub fn create_tables(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
@@ -33,10 +40,18 @@ pub fn create_tables(conn: &Connection) -> AppResult<()> {
             PRIMARY KEY (info_hash, file_index)
         );
         CREATE INDEX IF NOT EXISTS transfer_files_title ON transfer_files (title_id);
+        CREATE TABLE IF NOT EXISTS transfer_replacements (
+            original TEXT NOT NULL REFERENCES transfers (info_hash) ON DELETE CASCADE,
+            replacement TEXT NOT NULL REFERENCES transfers (info_hash) ON DELETE CASCADE,
+            PRIMARY KEY (original, replacement)
+        );
         CREATE TABLE IF NOT EXISTS pinned_hashes (
             info_hash TEXT PRIMARY KEY REFERENCES transfers (info_hash) ON DELETE CASCADE
         );",
     )?;
+    if !conn.prepare("SELECT * FROM transfers")?.column_names().contains(&"isolated") {
+        conn.execute("ALTER TABLE transfers ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0", [])?;
+    }
     Ok(())
 }
 
@@ -67,6 +82,7 @@ fn record(row: &Row) -> rusqlite::Result<Record> {
         error: row.get("error")?,
         picks: json(row.get("picks")?)?,
         download_dir: PathBuf::from(row.get::<_, String>("download_dir")?),
+        isolated: row.get("isolated")?,
         notify_when_ready: row.get("notify_when_ready")?,
         pinned: row.get::<_, i64>("pinned")? != 0,
     })
@@ -94,64 +110,88 @@ pub fn load(conn: &Connection) -> AppResult<Vec<(Record, Vec<FileRecord>)>> {
         )?
         .query_map([], record)?
         .collect::<Result<Vec<_>, _>>()?;
-    let files = conn
-        .prepare("SELECT * FROM transfer_files ORDER BY file_index")?
-        .query_map([], file)?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut files_by_hash: HashMap<String, Vec<FileRecord>> = HashMap::with_capacity(records.len());
+    let mut statement = conn.prepare("SELECT * FROM transfer_files ORDER BY file_index")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let (hash, item) = file(row)?;
+        files_by_hash.entry(hash).or_default().push(item);
+    }
     Ok(records
         .into_iter()
         .map(|record| {
-            let own = files
-                .iter()
-                .filter(|(hash, _)| *hash == record.info_hash)
-                .map(|(_, file)| file.clone())
-                .collect();
+            let own = files_by_hash.remove(&record.info_hash).unwrap_or_default();
             (record, own)
         })
         .collect())
 }
 
-pub fn save(conn: &Connection, record: &Record, files: &[FileRecord]) -> AppResult<()> {
+fn save_in_tx(tx: &Transaction<'_>, record: &Record, files: Option<&[FileRecord]>, rank: Option<i64>) -> AppResult<()> {
     let trackers = serde_json::to_string(&record.trackers).map_err(AppError::internal)?;
     let picks = serde_json::to_string(&record.picks).map_err(AppError::internal)?;
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "INSERT INTO transfers (info_hash, name, title_id, kind, paused, added_at, last_used_at, uploaded_bytes, seeded_seconds, trackers, error, picks, download_dir, notify_when_ready)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+    tx.prepare_cached(
+        "INSERT INTO transfers (info_hash, name, title_id, kind, paused, added_at, last_used_at, uploaded_bytes, seeded_seconds, trackers, error, picks, download_dir, notify_when_ready, isolated)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT (info_hash) DO UPDATE SET name = excluded.name, title_id = excluded.title_id, kind = excluded.kind,
             paused = excluded.paused, last_used_at = excluded.last_used_at, uploaded_bytes = excluded.uploaded_bytes,
             seeded_seconds = excluded.seeded_seconds, trackers = excluded.trackers,
             error = excluded.error, picks = excluded.picks, download_dir = excluded.download_dir,
             notify_when_ready = excluded.notify_when_ready",
-        params![
-            record.info_hash,
-            record.name,
-            record.title_id,
-            record.kind.as_str(),
-            record.paused,
-            record.added_at,
-            record.last_used_at,
-            signed(record.uploaded_bytes),
-            signed(record.seeded_seconds),
-            trackers,
-            record.error,
-            picks,
-            record.download_dir.to_string_lossy(),
-            record.notify_when_ready
-        ],
-    )?;
-    tx.execute("DELETE FROM transfer_files WHERE info_hash = ?1", [&record.info_hash])?;
-    let mut insert = tx.prepare("INSERT INTO transfer_files (info_hash, file_index, name, size_bytes, title_id) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-    for file in files {
-        insert.execute(params![
-            record.info_hash,
-            signed(file.index as u64),
-            file.name,
-            signed(file.size_bytes),
-            file.title_id
-        ])?;
+    )?
+    .execute(params![
+        record.info_hash,
+        record.name,
+        record.title_id,
+        record.kind.as_str(),
+        record.paused,
+        record.added_at,
+        record.last_used_at,
+        signed(record.uploaded_bytes),
+        signed(record.seeded_seconds),
+        trackers,
+        record.error,
+        picks,
+        record.download_dir.to_string_lossy(),
+        record.notify_when_ready,
+        record.isolated
+    ])?;
+    if let Some(rank) = rank {
+        crate::queue::save_rank(tx, &record.info_hash, rank)?;
     }
-    drop(insert);
+    if let Some(files) = files {
+        tx.prepare_cached("DELETE FROM transfer_files WHERE info_hash = ?1")?
+            .execute([&record.info_hash])?;
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO transfer_files (info_hash, file_index, name, size_bytes, title_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for file in files {
+            insert.execute(params![
+                record.info_hash,
+                signed(file.index as u64),
+                file.name,
+                signed(file.size_bytes),
+                file.title_id
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+pub fn save(conn: &Connection, record: &Record, files: Option<&[FileRecord]>, rank: Option<i64>) -> AppResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    save_in_tx(&tx, record, files, rank)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn save_batch(conn: &Connection, items: &[PendingSave]) -> AppResult<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    for item in items {
+        save_in_tx(&tx, &item.record, item.files.as_deref(), item.rank)?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -168,22 +208,4 @@ pub fn set_pinned(conn: &Connection, info_hash: &str, pinned: bool) -> AppResult
         conn.execute("DELETE FROM pinned_hashes WHERE info_hash = ?1", [info_hash])?;
     }
     Ok(())
-}
-
-pub fn watched_ids(conn: &Connection) -> AppResult<std::collections::HashSet<String>> {
-    let has_table: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'library_entries')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_table {
-        return Ok(std::collections::HashSet::new());
-    }
-    let mut query = conn.prepare_cached("SELECT DISTINCT id FROM library_entries WHERE status = 'watched'")?;
-    let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-    let mut ids = std::collections::HashSet::new();
-    for row in rows {
-        ids.insert(row?);
-    }
-    Ok(ids)
 }

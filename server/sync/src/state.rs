@@ -446,9 +446,13 @@ fn collect_live_entities(conn: &Connection) -> AppResult<BTreeMap<(String, Strin
 type EntityKey = (String, String);
 type TrackedRow = (Option<String>, i64, Option<i64>);
 
-pub fn refresh_local_state(conn: &mut Connection, now: i64) -> AppResult<()> {
-    let live = collect_live_entities(conn)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+fn current_revision(conn: &Connection) -> AppResult<i64> {
+    Ok(conn.query_row("SELECT COALESCE(MAX(revision), 0) FROM sync_state", [], |row| row.get(0))?)
+}
+
+fn capture_local_changes(tx: &Connection, now: i64, revision: i64) -> AppResult<()> {
+    let live = collect_live_entities(tx)?;
+    let mut version = now;
     let mut tracked: BTreeMap<EntityKey, TrackedRow> = BTreeMap::new();
     {
         let mut statement = tx.prepare(
@@ -466,52 +470,58 @@ pub fn refresh_local_state(conn: &mut Connection, now: i64) -> AppResult<()> {
         })?;
         for row in rows {
             let (key, value) = row?;
+            version = version.max(value.1.saturating_add(1));
             tracked.insert(key, value);
         }
     }
 
     let mut upsert = tx.prepare(
-        "INSERT INTO sync_state (entity_type, entity_key, payload_json, updated_at, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, NULL)
+        "INSERT INTO sync_state (entity_type, entity_key, payload_json, updated_at, deleted_at, revision)
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5)
          ON CONFLICT(entity_type, entity_key) DO UPDATE SET
            payload_json = excluded.payload_json,
            updated_at = excluded.updated_at,
-           deleted_at = NULL",
+           deleted_at = NULL,
+           revision = excluded.revision",
     )?;
     for ((entity_type, entity_key), payload_json) in &live {
         let unchanged = tracked
             .get(&(entity_type.clone(), entity_key.clone()))
             .is_some_and(|(stored, _, deleted_at)| deleted_at.is_none() && stored.as_deref() == Some(payload_json.as_str()));
         if !unchanged {
-            upsert.execute(params![entity_type, entity_key, payload_json, now])?;
+            upsert.execute(params![entity_type, entity_key, payload_json, version, revision])?;
         }
     }
     drop(upsert);
 
     let mut tombstone = tx.prepare(
-        "UPDATE sync_state SET payload_json = NULL, updated_at = ?1, deleted_at = ?1
+        "UPDATE sync_state SET payload_json = NULL, updated_at = ?1, deleted_at = ?1, revision = ?4
          WHERE entity_type = ?2 AND entity_key = ?3",
     )?;
     for ((entity_type, entity_key), (_, _, deleted_at)) in &tracked {
         if deleted_at.is_none() && !live.contains_key(&(entity_type.clone(), entity_key.clone())) {
-            tombstone.execute(params![now, entity_type, entity_key])?;
+            tombstone.execute(params![version, entity_type, entity_key, revision])?;
         }
     }
-    drop(tombstone);
+    Ok(())
+}
 
+pub fn refresh_local_state(conn: &mut Connection, now: i64) -> AppResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    capture_local_changes(&tx, now, current_revision(&tx)? + 1)?;
     tx.commit()?;
     Ok(())
 }
 
-fn export_changes_since(conn: &Connection, since_ts: i64) -> AppResult<Vec<SyncRecord>> {
+fn export_changes_since(conn: &Connection, since_revision: i64) -> AppResult<Vec<SyncRecord>> {
     let mut statement = conn.prepare_cached(
         "SELECT entity_type, entity_key, payload_json, updated_at, deleted_at
          FROM sync_state
-         WHERE updated_at > ?1
-         ORDER BY updated_at ASC, entity_type ASC, entity_key ASC",
+         WHERE revision > ?1
+         ORDER BY revision ASC, entity_type ASC, entity_key ASC",
     )?;
     let records = statement
-        .query_map([since_ts], |row| {
+        .query_map([since_revision], |row| {
             Ok(SyncRecord {
                 entity_type: row.get(0)?,
                 entity_key: row.get(1)?,
@@ -524,11 +534,8 @@ fn export_changes_since(conn: &Connection, since_ts: i64) -> AppResult<Vec<SyncR
     Ok(records)
 }
 
-pub fn export_changes(conn: &mut Connection, since_ts: i64) -> AppResult<(i64, Vec<SyncRecord>)> {
-    let now = now_ms();
-    refresh_local_state(conn, now)?;
-    let records = export_changes_since(conn, since_ts)?;
-    Ok((now, records))
+pub fn export_changes(conn: &mut Connection, since_revision: i64) -> AppResult<(i64, Vec<SyncRecord>)> {
+    exchange_changes(conn, &[], since_revision)
 }
 
 fn incoming_wins(local: Option<&TrackedRow>, incoming: &SyncRecord) -> bool {
@@ -917,7 +924,7 @@ fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()
     Ok(())
 }
 
-fn apply_changes_after_refresh(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResult<usize> {
+fn apply_incoming(tx: &Connection, incoming: &[SyncRecord], revision: i64) -> AppResult<usize> {
     if incoming.is_empty() {
         return Ok(0);
     }
@@ -925,7 +932,6 @@ fn apply_changes_after_refresh(conn: &mut Connection, incoming: &[SyncRecord]) -
     let mut ordered: Vec<&SyncRecord> = incoming.iter().collect();
     ordered.sort_by_key(|record| if record.entity_type == ENTITY_PROFILE { 0u8 } else { 1u8 });
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut applied = 0usize;
     for record in ordered {
         let local: Option<TrackedRow> = tx
@@ -939,38 +945,85 @@ fn apply_changes_after_refresh(conn: &mut Connection, incoming: &[SyncRecord]) -
         if !incoming_wins(local.as_ref(), record) {
             continue;
         }
-        apply_entity_mutation(&tx, record)?;
+        apply_entity_mutation(tx, record)?;
         tx.execute(
-            "INSERT INTO sync_state (entity_type, entity_key, payload_json, updated_at, deleted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO sync_state (entity_type, entity_key, payload_json, updated_at, deleted_at, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(entity_type, entity_key) DO UPDATE SET
                payload_json = excluded.payload_json,
                updated_at = excluded.updated_at,
-               deleted_at = excluded.deleted_at",
+               deleted_at = excluded.deleted_at,
+               revision = excluded.revision",
             params![
                 record.entity_type,
                 record.entity_key,
                 record.payload_json,
                 record.updated_at,
                 record.deleted_at,
+                revision,
             ],
         )?;
         applied += 1;
     }
+    Ok(applied)
+}
+
+pub(crate) fn has_profile_changes(records: &[SyncRecord]) -> bool {
+    records.iter().any(|record| record.entity_type == ENTITY_PROFILE)
+}
+
+fn merge(tx: &Connection, incoming: &[SyncRecord], now: i64) -> AppResult<usize> {
+    let revision = current_revision(tx)? + 1;
+    capture_local_changes(tx, now, revision)?;
+    apply_incoming(tx, incoming, revision)
+}
+
+pub fn apply_changes(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResult<usize> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let applied = merge(&tx, incoming, now_ms())?;
     tx.commit()?;
     Ok(applied)
 }
 
-pub fn apply_changes(conn: &mut Connection, incoming: &[SyncRecord]) -> AppResult<usize> {
-    let now = now_ms();
-    refresh_local_state(conn, now)?;
-    apply_changes_after_refresh(conn, incoming)
+pub fn exchange_changes(
+    conn: &mut Connection,
+    incoming: &[SyncRecord],
+    since_revision: i64,
+) -> AppResult<(i64, Vec<SyncRecord>)> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    merge(&tx, incoming, now_ms())?;
+    let revision = current_revision(&tx)?;
+    let changes = export_changes_since(&tx, since_revision)?;
+    tx.commit()?;
+    Ok((revision, changes))
 }
 
-pub fn exchange_changes(conn: &mut Connection, incoming: &[SyncRecord], since_ts: i64) -> AppResult<(i64, Vec<SyncRecord>)> {
-    let now = now_ms();
-    refresh_local_state(conn, now)?;
-    apply_changes_after_refresh(conn, incoming)?;
-    let changes = export_changes_since(conn, since_ts)?;
-    Ok((now, changes))
+pub(crate) fn peer_cursors(conn: &Connection, token_hash: &str) -> AppResult<(i64, i64)> {
+    Ok(conn
+        .query_row(
+            "SELECT sent_revision, received_revision FROM sync_cursors WHERE token_hash = ?1",
+            [token_hash],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+pub(crate) fn accept_response(
+    conn: &mut Connection,
+    token_hash: &str,
+    sent_revision: i64,
+    received_revision: i64,
+    incoming: &[SyncRecord],
+) -> AppResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let latest = incoming.iter().map(|record| record.updated_at).max().unwrap_or(0);
+    merge(&tx, incoming, now_ms().max(latest.saturating_add(1)))?;
+    tx.execute(
+        "INSERT OR REPLACE INTO sync_cursors (id, token_hash, sent_revision, received_revision)
+         VALUES (1, ?1, ?2, ?3)",
+        params![token_hash, sent_revision, received_revision],
+    )?;
+    tx.commit()?;
+    Ok(())
 }

@@ -76,6 +76,21 @@ impl Record {
 
 const RECORD_COLUMNS: &str = "kind, title, year, anime, imdb_rating, popularity, season, episode, detail, genres, updated_at, verified_at";
 
+pub(crate) fn clear_details(conn: &mut Connection) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE titles SET updated_at = 0, verified_at = NULL,
+            detail = json_set(?1, '$.series', json_extract(detail, '$.series'), '$.poster', json_extract(detail, '$.poster'),
+                '$.imdb_id', json_extract(detail, '$.imdb_id'), '$.tmdb_id', json_extract(detail, '$.tmdb_id'),
+                '$.source_url', COALESCE(json_extract(detail, '$.source_url'), ''))
+         WHERE updated_at > 0 OR verified_at IS NOT NULL",
+        [serde_json::to_string(&Detail::default()).map_err(AppError::internal)?],
+    )?;
+    tx.execute("DELETE FROM franchises", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub(crate) fn load_meta(conn: &Connection, id: &str) -> AppResult<Option<(Record, i64, Option<i64>)>> {
     let sql = format!("SELECT {RECORD_COLUMNS} FROM titles WHERE id = ?1");
     let row = conn

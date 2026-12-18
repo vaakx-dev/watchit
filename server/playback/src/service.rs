@@ -28,6 +28,7 @@ const SESSION_IDLE: Duration = Duration::from_secs(60 * 60);
 const MEDIA_CACHE_CAPACITY: usize = 64;
 const KEYFRAME_CACHE_CAPACITY: usize = 64;
 const SUBTITLE_CLEANUP_SWEEPS: u32 = 40;
+const STALE_SESSIONS_PREFIX: &str = "sessions-stale-";
 const DISCARD_RETRY_DELAYS: [Duration; 6] = [
     Duration::from_millis(100),
     Duration::from_millis(250),
@@ -64,11 +65,11 @@ pub struct Playback {
     sources: Arc<dyn SourceResolver>,
     tokens: StreamTokens,
     http: reqwest::Client,
-    encoders: Arc<OnceCell<Encoders>>,
+    encoders: OnceCell<Encoders>,
     media: Arc<BoundedCache<SourceRef, Arc<Media>>>,
     keyframes: BoundedCache<SourceRef, Option<Vec<f64>>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
-    subtitles: Subtitles,
+    subtitles: Arc<Subtitles>,
     segments: SkipSegments,
     opensubtitles: OpenSubtitles,
     sweep_count: AtomicU32,
@@ -79,14 +80,9 @@ impl Playback {
         let tools = Tools::in_dir(ffmpeg_dir);
         let work_dir = context.paths.folder("playback")?;
         let sessions_dir = work_dir.join("sessions");
-        if sessions_dir.exists()
-            && let Err(error) = std::fs::remove_dir_all(&sessions_dir)
-        {
-            tracing::warn!(%error, path = %sessions_dir.display(), "could not clear previous playback sessions");
-        }
+        let stale_entries = detach_stale_sessions(&work_dir, &sessions_dir);
         std::fs::create_dir_all(&sessions_dir)?;
-        let subtitles = Subtitles::new(tools.clone(), work_dir.join("subtitles"));
-        subtitles.cleanup_startup();
+        let subtitles = Arc::new(Subtitles::new(tools.clone(), work_dir.join("subtitles")));
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .pool_idle_timeout(Duration::from_secs(60))
@@ -102,18 +98,17 @@ impl Playback {
             sources,
             tokens: context.tokens.clone(),
             http,
-            encoders: Arc::new(OnceCell::new()),
+            encoders: OnceCell::new(),
             media: Arc::new(BoundedCache::new(MEDIA_CACHE_CAPACITY)),
             keyframes: BoundedCache::new(KEYFRAME_CACHE_CAPACITY),
             sessions: Mutex::default(),
             sweep_count: AtomicU32::new(0),
         });
-        if playback.tools.available() {
-            let (tools, encoders) = (playback.tools.clone(), playback.encoders.clone());
-            context.background.spawn(async move {
-                encoders.get_or_init(|| detect(&tools)).await;
-            });
-        }
+        let cleanup_subtitles = Arc::clone(&playback.subtitles);
+        context.background.spawn(async move {
+            cleanup_stale_sessions(&work_dir, stale_entries).await;
+            let _ = tokio::task::spawn_blocking(move || cleanup_subtitles.cleanup_startup()).await;
+        });
         context.background.spawn(sweep(Arc::downgrade(&playback), context.background.stopping()));
         Ok(playback)
     }
@@ -167,13 +162,12 @@ impl Playback {
 
     async fn create_probed_session(&self, viewer: &Viewer, request: CreateSession) -> AppResult<PlaybackSession> {
         let source = request.source.clone();
-        let (resolved, external, encoders) = tokio::join!(
+        let (resolved, external) = tokio::join!(
             self.resolve_and_probe(viewer, &source),
             self.external_subtitles(viewer, &source),
-            async { *self.encoders.get_or_init(|| detect(&self.tools)).await },
         );
         let (input, media) = resolved?;
-        let decision = decide(&media, &request, encoders)?;
+        let (decision, encoders) = self.decide_session(&media, &request).await?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         tracing::info!(session = %id, title = %request.title_id, mode = ?decision.mode, reasons = ?decision.reasons, "playback session");
         let job = match decision.mode {
@@ -203,6 +197,17 @@ impl Playback {
                 external,
             },
         ))
+    }
+
+    async fn decide_session(&self, media: &Media, request: &CreateSession) -> AppResult<(crate::decide::Decision, Encoders)> {
+        let cached = self.encoders.get().copied();
+        let mut encoders = cached.unwrap_or_default();
+        let mut decision = decide(media, request, encoders)?;
+        if cached.is_none() && matches!(decision.video, Some(VideoPlan::Encode(_))) {
+            encoders = *self.encoders.get_or_init(|| detect(&self.tools)).await;
+            decision = decide(media, request, encoders)?;
+        }
+        Ok((decision, encoders))
     }
 
     async fn start_hls_job(&self, start: HlsStart<'_>) -> AppResult<Job> {
@@ -437,6 +442,99 @@ impl Playback {
     }
 }
 
+fn is_simple_uuid(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_stale_sessions_dir(name: &str) -> bool {
+    name.strip_prefix(STALE_SESSIONS_PREFIX).is_some_and(is_simple_uuid)
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_dir())
+}
+
+fn owned_session_dirs(sessions_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(sessions_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let is_owned = entry.file_name().to_str().is_some_and(is_simple_uuid);
+            let is_real_dir = entry
+                .file_type()
+                .is_ok_and(|file_type| !file_type.is_symlink() && file_type.is_dir());
+            is_owned && is_real_dir
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn detach_stale_sessions(work_dir: &Path, sessions_dir: &Path) -> Vec<PathBuf> {
+    if !is_real_directory(sessions_dir) {
+        return Vec::new();
+    }
+    let stale_dir = work_dir.join(format!("{STALE_SESSIONS_PREFIX}{}", uuid::Uuid::new_v4().simple()));
+    match std::fs::rename(sessions_dir, &stale_dir) {
+        Ok(()) => Vec::new(),
+        Err(error) => {
+            tracing::warn!(%error, path = %sessions_dir.display(), "could not move previous playback sessions aside");
+            owned_session_dirs(sessions_dir)
+        }
+    }
+}
+
+async fn cleanup_stale_sessions(work_dir: &Path, fallback_entries: Vec<PathBuf>) {
+    if let Ok(mut entries) = tokio::fs::read_dir(work_dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let is_owned = entry.file_name().to_str().is_some_and(is_stale_sessions_dir);
+            let is_real_dir = entry
+                .file_type()
+                .await
+                .is_ok_and(|file_type| !file_type.is_symlink() && file_type.is_dir());
+            if is_owned && is_real_dir {
+                remove_stale_container(&entry.path(), &DISCARD_RETRY_DELAYS[..3]).await;
+            }
+        }
+    }
+    for path in fallback_entries {
+        remove_owned_directory(&path, &DISCARD_RETRY_DELAYS[..3]).await;
+    }
+}
+
+async fn remove_stale_container(stale_dir: &Path, delays: &[Duration]) {
+    let is_real_dir = tokio::fs::symlink_metadata(stale_dir)
+        .await
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_dir());
+    if !is_real_dir {
+        return;
+    }
+    if let Ok(mut entries) = tokio::fs::read_dir(stale_dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let is_owned = entry.file_name().to_str().is_some_and(is_simple_uuid);
+            let is_real_child = entry
+                .file_type()
+                .await
+                .is_ok_and(|file_type| !file_type.is_symlink() && file_type.is_dir());
+            if is_owned && is_real_child {
+                remove_owned_directory(&entry.path(), delays).await;
+            }
+        }
+    }
+    let _ = tokio::fs::remove_dir(stale_dir).await;
+}
+
+async fn remove_owned_directory(directory: &Path, delays: &[Duration]) {
+    let is_real_dir = tokio::fs::symlink_metadata(directory)
+        .await
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_dir());
+    if !is_real_dir {
+        return;
+    }
+    remove_directory_with_retries(directory, delays).await;
+}
+
 async fn remove_directory_with_retries(directory: &Path, delays: &[Duration]) {
     if !directory.exists() || tokio::fs::remove_dir_all(directory).await.is_ok() {
         return;
@@ -467,4 +565,229 @@ async fn sweep(playback: Weak<Playback>, stopping: impl Future<Output = ()>) {
 
 fn not_found() -> AppError {
     AppError::not_found("No such playback session.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::ClientProfile;
+    use crate::probe::{AudioStream, Transfer, VideoStream};
+    use crate::source::{FilesFuture, SourceFile, SourceFuture};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("watchit-playback-{label}-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct EmptyResolver;
+
+    impl SourceResolver for EmptyResolver {
+        fn resolve(&self, _viewer: &Viewer, _source: &SourceRef) -> SourceFuture<'_> {
+            Box::pin(async { Err(AppError::not_found("missing")) })
+        }
+
+        fn files(&self, _info_hash: &str) -> FilesFuture<'_> {
+            Box::pin(async { Ok(Vec::<SourceFile>::new()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_cleanup_removes_owned_stale_sessions_without_touching_active_or_unowned() {
+        let data = TempDir::new("startup-cleanup");
+        let playback_dir = data.0.join("playback");
+        let old_id = uuid::Uuid::new_v4().simple().to_string();
+        let older_id = uuid::Uuid::new_v4().simple().to_string();
+        let prior_stale_id = uuid::Uuid::new_v4().simple().to_string();
+        let stale_session = playback_dir.join("sessions").join(&old_id);
+        let prior_stale_root = playback_dir.join(format!("{STALE_SESSIONS_PREFIX}{prior_stale_id}"));
+        let prior_stale = prior_stale_root.join(&older_id);
+        let unowned_stale = playback_dir.join("sessions-stale-custom");
+        let subtitles_dir = playback_dir.join("subtitles");
+        std::fs::create_dir_all(&stale_session).unwrap();
+        std::fs::create_dir_all(&prior_stale).unwrap();
+        std::fs::create_dir_all(&unowned_stale).unwrap();
+        std::fs::create_dir_all(&subtitles_dir).unwrap();
+        std::fs::write(stale_session.join("seg00000.m4s"), b"old").unwrap();
+        std::fs::write(prior_stale.join("seg00000.m4s"), b"older").unwrap();
+        let unowned_file = unowned_stale.join("keep.txt");
+        std::fs::write(&unowned_file, b"keep").unwrap();
+        let orphan_sub = subtitles_dir.join("orphan-0-0.vtt.part");
+        std::fs::write(&orphan_sub, b"part").unwrap();
+
+        let context = Context::open(data.0.clone()).unwrap();
+        let playback = Playback::open(&context, Arc::new(EmptyResolver), &data.0.join("missing-ffmpeg")).unwrap();
+
+        let active_id = uuid::Uuid::new_v4().simple().to_string();
+        let active_file = playback_dir.join("sessions").join(&active_id).join("seg00000.m4s");
+        std::fs::create_dir_all(active_file.parent().unwrap()).unwrap();
+        std::fs::write(&active_file, b"live").unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let stale_left = std::fs::read_dir(&playback_dir)
+                .unwrap()
+                .flatten()
+                .any(|entry| entry.file_name().to_str().is_some_and(is_stale_sessions_dir));
+            if !stale_left && !orphan_sub.exists() {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "background startup cleanup did not finish");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        assert!(active_file.exists());
+        assert!(unowned_file.exists());
+        assert!(!stale_session.exists());
+        assert!(!prior_stale_root.exists());
+        assert!(!orphan_sub.exists());
+
+        drop(playback);
+        context.background.stop();
+        context.background.finished().await;
+    }
+
+    #[test]
+    fn owned_session_dirs_ignores_non_uuid_files_and_links() {
+        let dir = TempDir::new("owned-dirs");
+        let target_dir = TempDir::new("linked-target");
+        let target_file = target_dir.0.join("precious.txt");
+        std::fs::write(&target_file, b"keep").unwrap();
+
+        let uuid_dir = dir.0.join(uuid::Uuid::new_v4().simple().to_string());
+        let non_uuid_dir = dir.0.join("custom-folder");
+        let uuid_file = dir.0.join(uuid::Uuid::new_v4().simple().to_string());
+        let linked_uuid = dir.0.join(uuid::Uuid::new_v4().simple().to_string());
+        std::fs::create_dir_all(&uuid_dir).unwrap();
+        std::fs::create_dir_all(&non_uuid_dir).unwrap();
+        std::fs::write(&uuid_file, b"not-a-dir").unwrap();
+
+        #[cfg(windows)]
+        let linked_ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&linked_uuid)
+            .arg(&target_dir.0)
+            .output()
+            .is_ok_and(|out| out.status.success());
+        #[cfg(unix)]
+        let linked_ok = std::os::unix::fs::symlink(&target_dir.0, &linked_uuid).is_ok();
+
+        let found = owned_session_dirs(&dir.0);
+        assert_eq!(found, vec![uuid_dir]);
+        if linked_ok {
+            assert!(target_file.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn remove_stale_container_skips_linked_and_non_uuid_children() {
+        let work = TempDir::new("stale-container");
+        let target_dir = TempDir::new("stale-link-target");
+        let target_file = target_dir.0.join("precious.txt");
+        std::fs::write(&target_file, b"keep").unwrap();
+
+        let stale_root = work.0.join(format!("{STALE_SESSIONS_PREFIX}{}", uuid::Uuid::new_v4().simple()));
+        let owned_child = stale_root.join(uuid::Uuid::new_v4().simple().to_string());
+        let linked_child = stale_root.join(uuid::Uuid::new_v4().simple().to_string());
+        let custom_child = stale_root.join("not-a-uuid");
+        std::fs::create_dir_all(&owned_child).unwrap();
+        std::fs::create_dir_all(&custom_child).unwrap();
+        std::fs::write(owned_child.join("seg00000.m4s"), b"stale").unwrap();
+        std::fs::write(custom_child.join("keep.txt"), b"keep").unwrap();
+
+        #[cfg(windows)]
+        let linked_ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&linked_child)
+            .arg(&target_dir.0)
+            .output()
+            .is_ok_and(|out| out.status.success());
+        #[cfg(unix)]
+        let linked_ok = std::os::unix::fs::symlink(&target_dir.0, &linked_child).is_ok();
+
+        remove_stale_container(&stale_root, &[Duration::from_millis(1)]).await;
+
+        assert!(!owned_child.exists());
+        assert!(custom_child.join("keep.txt").exists());
+        if linked_ok {
+            assert!(target_file.exists());
+            let _ = std::fs::remove_dir(&linked_child);
+        }
+    }
+
+    #[tokio::test]
+    async fn decide_session_skips_encoder_detection_for_direct_and_remux() {
+        let data = TempDir::new("decide-encoders");
+        let context = Context::open(data.0.clone()).unwrap();
+        let playback = Playback::open(&context, Arc::new(EmptyResolver), &data.0.join("missing-ffmpeg")).unwrap();
+        let client = ClientProfile {
+            player: Player::Browser,
+            containers: vec!["mp4".into()],
+            video_codecs: vec!["h264".into()],
+            audio_codecs: vec!["aac".into()],
+            hdr: false,
+            max_height: 1080,
+        };
+        let request = CreateSession {
+            title_id: "tt0000001".into(),
+            source: SourceRef {
+                info_hash: "0123456789abcdef".into(),
+                file_index: 0,
+            },
+            client,
+            start_seconds: None,
+            audio_track: None,
+            subtitle_track: None,
+        };
+        let media = Media {
+            formats: vec!["matroska".into()],
+            start: 0.0,
+            duration: Some(120.0),
+            video: Some(VideoStream {
+                index: 0,
+                codec: "h264".into(),
+                pixel_format: "yuv420p".into(),
+                bit_depth: 8,
+                width: 1920,
+                height: 1080,
+                frame_rate: Some(24.0),
+                transfer: Transfer::Sdr,
+                dolby_vision: None,
+            }),
+            audio: vec![AudioStream {
+                index: 1,
+                codec: "aac".into(),
+                channels: 2,
+                language: Some("en".into()),
+                title: None,
+                default: true,
+            }],
+            subtitles: Vec::new(),
+            chapters: Vec::new(),
+        };
+
+        let (decision, _) = playback.decide_session(&media, &request).await.unwrap();
+        assert_eq!(decision.mode, Mode::Remux);
+        assert!(playback.encoders.get().is_none());
+
+        let mut transcode_request = request;
+        transcode_request.client.max_height = 480;
+        let (transcode_decision, _) = playback.decide_session(&media, &transcode_request).await.unwrap();
+        assert_eq!(transcode_decision.mode, Mode::Transcode);
+        assert!(playback.encoders.get().is_some());
+
+        drop(playback);
+        context.background.stop();
+        context.background.finished().await;
+    }
 }

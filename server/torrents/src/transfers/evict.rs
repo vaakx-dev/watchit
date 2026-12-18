@@ -1,8 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use librqbit::TorrentStatsState;
-
 use super::entry::Entry;
 use super::model::Kind;
 use crate::locations::root_of;
@@ -87,7 +85,7 @@ fn series_of(raw_title_id: &str) -> Option<String> {
     })
 }
 
-pub fn entry_watched_state(entry: &Entry, watched_ids: &HashSet<String>) -> (bool, bool) {
+pub(super) fn watched_titles(entry: &Entry) -> (bool, HashSet<String>) {
     let series = series_of(&entry.record.title_id);
     let mut available_episodes = HashSet::new();
     let mut unresolved_video = false;
@@ -114,25 +112,27 @@ pub fn entry_watched_state(entry: &Entry, watched_ids: &HashSet<String>) -> (boo
         }
     }
 
-    let is_season_pack = available_episodes.len() > 1 || file_episodes.len() > 1 || (video_count > 1 && !available_episodes.is_empty());
-    if is_season_pack {
-        if unresolved_video || available_episodes.is_empty() && file_episodes.is_empty() {
-            return (true, false);
-        }
-        let all_ids: HashSet<String> = available_episodes.into_iter().chain(file_episodes).collect();
-        let all_watched = !all_ids.is_empty() && all_ids.iter().all(|id| watched_ids.contains(id));
-        return (true, all_watched);
+    let is_season_pack = available_episodes.len() > 1 || file_episodes.len() > 1 || video_count > 1;
+    if is_season_pack && unresolved_video {
+        return (true, HashSet::new());
     }
-
-    if let Some(single_episode) = file_episodes.into_iter().next().or_else(|| available_episodes.into_iter().next()) {
-        return (true, watched_ids.contains(&single_episode));
+    available_episodes.extend(file_episodes);
+    if !available_episodes.is_empty() {
+        return (true, available_episodes);
     }
-
     match TitleId::parse(&entry.record.title_id) {
-        Ok(TitleId::Episode { .. }) => (true, watched_ids.contains(&entry.record.title_id)),
-        Ok(TitleId::Title(id)) => (false, watched_ids.contains(&id)),
-        Err(_) => (false, false),
+        Ok(title) => (title.is_episode(), HashSet::from([title.to_string()])),
+        Err(_) => (false, HashSet::new()),
     }
+}
+
+pub fn entry_watched_state(entry: &Entry, watched_ids: &HashSet<String>) -> (bool, bool) {
+    let (is_episode, titles) = watched_titles(entry);
+    (is_episode, !titles.is_empty() && titles.is_subset(watched_ids))
+}
+
+pub(super) fn protected(entry: &Entry, prebuffering: bool) -> bool {
+    entry.readers > 0 || entry.has_leases() || prebuffering || entry.relocation.is_some() || entry.record.pinned || entry.replacing()
 }
 
 pub fn is_evictable(
@@ -141,7 +141,7 @@ pub fn is_evictable(
     auto_remove_watched: bool,
     watched_ids: &HashSet<String>,
 ) -> bool {
-    if entry.readers > 0 || prebuffering || entry.relocation.is_some() || entry.record.pinned {
+    if protected(entry, prebuffering) {
         return false;
     }
     if entry.record.kind == Kind::Stream {
@@ -163,17 +163,20 @@ pub fn candidates(
         .values()
         .map(|entry| {
             let progress = entry.progress();
-            let errored = entry.record.error.is_some() || matches!(progress.engine_state(), Some(TorrentStatsState::Error));
-            let (is_episode, watched) = entry_watched_state(entry, watched_ids);
+            let (is_episode, watched) = if watched_ids.is_empty() {
+                (false, false)
+            } else {
+                entry_watched_state(entry, watched_ids)
+            };
             Candidate {
                 info_hash: entry.record.info_hash.clone(),
                 kind: entry.record.kind,
                 readers: entry.readers,
-                prebuffering: prebuffering.contains(&entry.record.info_hash),
+                prebuffering: entry.has_leases() || prebuffering.contains(&entry.record.info_hash),
                 relocating: entry.relocation.is_some(),
-                pinned: entry.record.pinned,
+                pinned: entry.record.pinned || entry.replacing(),
                 unresolved: entry.handle.is_none(),
-                errored,
+                errored: entry.failed(),
                 finished: progress.finished(),
                 is_episode,
                 watched,
@@ -330,7 +333,8 @@ mod tests {
                 last_used_at: 10,
                 uploaded_bytes: 0,
                 seeded_seconds: 0,
-                trackers: Vec::new(),
+                isolated: true,
+                trackers: crate::engine::Trackers::Public(Vec::new()),
                 error: None,
                 picks: Vec::new(),
                 notify_when_ready: false,
