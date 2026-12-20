@@ -15,11 +15,9 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_5: |-
-        - Stalled downloads retry and free up queue slots. Progress appears sooner.
-        - Discover loads more results faster, and artwork appears sooner.
-        - Fixed session handling and controls in narrow windows.
-        - Fixed Windows nightly update signatures and Android update channel switching.
+      NOTES_0_5_6: |-
+        - Fixed a Windows upgrade issue that could leave Watchit showing the previous interface.
+        - Updated navigation spacing and the Watchit logo in Settings > About now appear after upgrading.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -58,6 +56,9 @@ jobs:
         shell: pwsh
         run: ./server/playback/fetch-ffmpeg.ps1
 
+      - name: Verify Windows web bundle over a previous installation
+        run: ./.github/check-web.ps1
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,9 +67,10 @@ jobs:
         with:
           projectPath: desktop
           tauriScript: cargo tauri
+          args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.5' && env.NOTES_0_5_5 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.6' && env.NOTES_0_5_6 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

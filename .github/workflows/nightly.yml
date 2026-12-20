@@ -141,6 +141,9 @@ jobs:
         shell: pwsh
         run: ./server/playback/fetch-ffmpeg.ps1
 
+      - name: Verify Windows web bundle over a previous installation
+        run: ./.github/check-web.ps1
+
       - name: Build Windows desktop installer
         working-directory: desktop
         shell: pwsh
@@ -154,7 +157,7 @@ jobs:
           } | ConvertTo-Json -Compress
           $configPath = Join-Path $env:RUNNER_TEMP 'nightly.json'
           [IO.File]::WriteAllText($configPath, $config)
-          cargo tauri build --config $configPath
+          cargo tauri build --config ../.github/prebuilt-web.json --config $configPath
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $installer = "../target/release/bundle/nsis/Watchit_$($env:WATCHIT_BUILD_VERSION)_x64-setup.exe"
           $asset = Join-Path $env:RUNNER_TEMP 'watchit-windows-nightly.exe'

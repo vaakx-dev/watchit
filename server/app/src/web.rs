@@ -16,16 +16,9 @@ fn cache<B>(policy: &'static str) -> SetResponseHeaderLayer<impl Fn(&Response<B>
 }
 
 pub fn router(web_dir: &Path) -> Router {
-    let assets = ServeDir::new(web_dir.join("assets"))
-        .precompressed_br()
-        .precompressed_gzip();
-    let index = ServeFile::new(web_dir.join("index.html"))
-        .precompressed_br()
-        .precompressed_gzip();
-    let pages = ServeDir::new(web_dir)
-        .precompressed_br()
-        .precompressed_gzip()
-        .fallback(index);
+    let assets = ServeDir::new(web_dir.join("assets")).precompressed_br().precompressed_gzip();
+    let index = ServeFile::new(web_dir.join("index.html"));
+    let pages = ServeDir::new(web_dir).fallback(index);
     Router::new()
         .nest_service("/assets", cache(HASHED).layer(assets))
         .fallback_service(cache(REVALIDATE).layer(pages))
@@ -43,10 +36,7 @@ mod tests {
     use super::router;
 
     fn temp_web_dir(label: &str) -> PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("watchit-web-test-{label}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(dir.join("assets")).unwrap();
         dir
@@ -68,8 +58,6 @@ mod tests {
     #[tokio::test]
     async fn negotiates_precompressed_assets_and_falls_back_when_absent() {
         let dir = temp_web_dir("negotiate");
-        fs::write(dir.join("index.html"), b"<html>raw</html>").unwrap();
-        fs::write(dir.join("index.html.br"), b"br-index").unwrap();
         fs::write(dir.join("assets/app.js"), b"console.log('raw');").unwrap();
         fs::write(dir.join("assets/app.js.br"), b"br-app").unwrap();
         fs::write(dir.join("assets/app.js.gz"), b"gz-app").unwrap();
@@ -94,10 +82,29 @@ mod tests {
         assert!(plain_headers.get(header::CONTENT_ENCODING).is_none());
         assert_eq!(plain_body, b"console.log('plain');");
 
-        let (spa_headers, spa_body) = get_asset(&mut app, "/movies/123", "br").await;
-        assert_eq!(spa_headers.get(header::CONTENT_ENCODING).unwrap(), "br");
-        assert_eq!(spa_headers.get(header::CACHE_CONTROL).unwrap(), "no-cache");
-        assert_eq!(spa_body, b"br-index");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn upgrades_ignore_stale_compressed_pages_and_public_files() {
+        let dir = temp_web_dir("upgrade");
+        for (file, contents) in [("index.html", "current page"), ("sw.js", "current worker")] {
+            fs::write(dir.join(file), contents).unwrap();
+            for extension in ["br", "gz"] {
+                fs::write(dir.join(format!("{file}.{extension}")), "previous release").unwrap();
+            }
+        }
+
+        let mut app = router(&dir);
+        for encoding in ["br", "gzip", "identity", "zstd"] {
+            for uri in ["/", "/index.html", "/movies/123", "/sw.js"] {
+                let (headers, body) = get_asset(&mut app, uri, encoding).await;
+                let expected = if uri == "/sw.js" { "current worker" } else { "current page" };
+                assert_eq!(body, expected.as_bytes(), "{uri} with {encoding}");
+                assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+                assert!(!headers.contains_key(header::CONTENT_ENCODING));
+            }
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
