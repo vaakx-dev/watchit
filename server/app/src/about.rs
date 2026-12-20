@@ -39,6 +39,22 @@ pub fn embeds_revision(version: &str, sha: &str) -> bool {
     nightly_parts(version).is_some_and(|(_, _, short)| short.starts_with(sha) || sha.starts_with(short))
 }
 
+fn strip_version_prefix(version: &str) -> &str {
+    let trimmed = version.trim();
+    trimmed.strip_prefix('v').unwrap_or(trimmed)
+}
+
+pub fn is_newer_stable(current: &str, remote: &str) -> bool {
+    let base = current.split_once("-nightly.").map_or(current, |(base, _)| base);
+    let Ok(current_ver) = semver::Version::parse(strip_version_prefix(base)) else {
+        return false;
+    };
+    let Ok(remote_ver) = semver::Version::parse(strip_version_prefix(remote)) else {
+        return false;
+    };
+    remote_ver > current_ver
+}
+
 pub fn is_newer_nightly(current: &str, remote: &str) -> bool {
     let Some((base, timestamp, revision)) = nightly_parts(remote) else {
         return false;

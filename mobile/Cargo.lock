@@ -7444,7 +7444,6 @@ dependencies = [
  "jni 0.21.1",
  "ndk-context",
  "reqwest 0.12.28",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -68,8 +68,6 @@ struct UpdatePrefs {
     channel: UpdateChannel,
     #[serde(default = "default_auto_check")]
     auto_check: bool,
-    #[serde(default)]
-    installed_nightly_version: Option<String>,
 }
 
 impl Default for UpdatePrefs {
@@ -77,7 +75,6 @@ impl Default for UpdatePrefs {
         Self {
             channel: UpdateChannel::Stable,
             auto_check: true,
-            installed_nightly_version: None,
         }
     }
 }
@@ -88,7 +85,6 @@ struct ReadyInstaller {
 }
 
 struct Inner {
-    base_version: String,
     prefs: UpdatePrefs,
     state: UpdateState,
     pending: Option<Update>,
@@ -114,20 +110,10 @@ fn endpoint_for(channel: UpdateChannel) -> &'static str {
     }
 }
 
-fn display_version(base_version: &str, prefs: &UpdatePrefs) -> String {
-    match prefs.channel {
-        UpdateChannel::Nightly => prefs
-            .installed_nightly_version
-            .clone()
-            .unwrap_or_else(|| base_version.to_string()),
-        UpdateChannel::Stable => base_version.to_string(),
-    }
-}
-
-fn is_newer_nightly(installed: Option<&str>, remote_version: &str) -> bool {
-    match installed {
-        Some(current) => current != remote_version,
-        None => true,
+fn is_update_available(channel: UpdateChannel, current_version: &str, remote_version: &str) -> bool {
+    match channel {
+        UpdateChannel::Stable => watchit_server::about::is_newer_stable(current_version, remote_version),
+        UpdateChannel::Nightly => watchit_server::about::is_newer_nightly(current_version, remote_version),
     }
 }
 
@@ -206,14 +192,13 @@ pub fn init(app: &AppHandle) {
 
     let prefs = load_prefs(&prefs_path);
     let previous_error = consume_persisted_error(&install_error_path);
-    let base_version = app.package_info().version.to_string();
     let status = if previous_error.is_some() {
         UpdateStatus::Error
     } else {
         UpdateStatus::Idle
     };
     let state = UpdateState {
-        current_version: display_version(&base_version, &prefs),
+        current_version: watchit_server::about::version().to_string(),
         channel: prefs.channel,
         auto_check: prefs.auto_check,
         status,
@@ -228,7 +213,6 @@ pub fn init(app: &AppHandle) {
         install_error_path,
         part_path,
         inner: Mutex::new(Inner {
-            base_version,
             prefs,
             state,
             pending: None,
@@ -282,7 +266,6 @@ pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> UpdateState
             let _ = fs::remove_file(ready.part_path);
         }
         inner.state.channel = channel;
-        inner.state.current_version = display_version(&inner.base_version, &inner.prefs);
         inner.state.status = UpdateStatus::Idle;
         inner.state.available_version = None;
         inner.state.body = None;
@@ -351,7 +334,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
 
 async fn check(app: &AppHandle) -> anyhow::Result<UpdateState> {
     let updates = app.state::<Updates>();
-    let (channel, installed_nightly) = {
+    let channel = {
         let mut inner = updates.inner.lock().unwrap();
         if matches!(inner.state.status, UpdateStatus::Downloading) {
             return Ok(inner.state.clone());
@@ -361,16 +344,17 @@ async fn check(app: &AppHandle) -> anyhow::Result<UpdateState> {
         inner.state.progress = None;
         let snapshot = inner.state.clone();
         emit_state(app, &snapshot);
-        (inner.prefs.channel, inner.prefs.installed_nightly_version.clone())
+        inner.prefs.channel
     };
 
     let endpoint = Url::parse(endpoint_for(channel))?;
-    let mut builder = app.updater_builder().endpoints(vec![endpoint])?;
-    if channel == UpdateChannel::Nightly {
-        builder = builder.version_comparator(move |_current, remote| {
-            is_newer_nightly(installed_nightly.as_deref(), &remote.version.to_string())
+    let current_version = watchit_server::about::version();
+    let builder = app
+        .updater_builder()
+        .endpoints(vec![endpoint])?
+        .version_comparator(move |_current, remote| {
+            is_update_available(channel, current_version, &remote.version.to_string())
         });
-    }
 
     let result = builder.build()?.check().await;
     match result {
@@ -603,15 +587,6 @@ async fn install(app: &AppHandle) -> anyhow::Result<()> {
         }
     };
 
-    {
-        let updates = app.state::<Updates>();
-        let mut inner = updates.inner.lock().unwrap();
-        if inner.prefs.channel == UpdateChannel::Nightly {
-            inner.prefs.installed_nightly_version = Some(installer.update.version.clone());
-            save_prefs(&updates.prefs_path, &inner.prefs);
-        }
-    }
-
     server::shutdown_services(app).await;
     if let Err(error) = installer.update.install(bytes) {
         let message = format!("Update installation failed: {error}");
@@ -628,16 +603,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compares_nightly_versions_against_installed() {
-        assert!(is_newer_nightly(None, "0.4.0-nightly.202612071200.abc1234"));
-        assert!(!is_newer_nightly(
-            Some("0.4.0-nightly.202612071200.abc1234"),
-            "0.4.0-nightly.202612071200.abc1234"
+    fn compares_stable_channel_transitions_without_downgrading_nightly() {
+        let nightly_numeric_sha = "0.5.4-nightly.202612190328.g0123456";
+        assert!(!is_update_available(UpdateChannel::Stable, nightly_numeric_sha, "0.5.4"));
+        assert!(!is_update_available(UpdateChannel::Stable, nightly_numeric_sha, "0.5.3"));
+        assert!(is_update_available(UpdateChannel::Stable, nightly_numeric_sha, "0.5.5"));
+        assert!(is_update_available(UpdateChannel::Stable, nightly_numeric_sha, "v0.5.5"));
+
+        assert!(!is_update_available(UpdateChannel::Stable, "0.5.4", "0.5.4"));
+        assert!(!is_update_available(UpdateChannel::Stable, "0.5.4", "0.5.3"));
+        assert!(is_update_available(UpdateChannel::Stable, "0.5.4", "0.5.5"));
+        assert!(!is_update_available(UpdateChannel::Stable, "0.5.4", nightly_numeric_sha));
+        assert_eq!(UpdatePrefs::default().channel, UpdateChannel::Stable);
+    }
+
+    #[test]
+    fn compares_nightly_channel_transitions_including_numeric_sha_prefix() {
+        let nightly = "0.5.4-nightly.202612190328.g0123456";
+        assert!(!is_update_available(UpdateChannel::Nightly, nightly, nightly));
+        assert!(!is_update_available(
+            UpdateChannel::Nightly,
+            nightly,
+            "0.5.4-nightly.202612190300.g9876543"
         ));
-        assert!(is_newer_nightly(
-            Some("0.4.0-nightly.202612071200.abc1234"),
-            "0.4.0-nightly.202612071500.def5678"
+        assert!(is_update_available(
+            UpdateChannel::Nightly,
+            nightly,
+            "0.5.4-nightly.202612190328.g9876543"
         ));
+        assert!(is_update_available(
+            UpdateChannel::Nightly,
+            nightly,
+            "0.5.4-nightly.202612190600.g0123456"
+        ));
+        assert!(is_update_available(
+            UpdateChannel::Nightly,
+            nightly,
+            "0.5.5-nightly.202612190000.g0123456"
+        ));
+
+        assert!(is_update_available(UpdateChannel::Nightly, "0.5.4", nightly));
+        assert!(!is_update_available(
+            UpdateChannel::Nightly,
+            "0.5.4",
+            "0.5.3-nightly.202612190328.g0123456"
+        ));
+        assert!(is_update_available(
+            UpdateChannel::Nightly,
+            "0.5.4",
+            "0.5.5-nightly.202612190328.g0123456"
+        ));
+        assert!(!is_update_available(UpdateChannel::Nightly, "0.5.4", "0.5.5"));
+    }
+
+    #[test]
+    fn ignores_stale_installer_version_without_resetting_preferences() {
+        let prefs: UpdatePrefs = serde_json::from_str(
+            r#"{"channel":"nightly","auto_check":false,"installed_nightly_version":"0.4.0-nightly.202612071200.abc1234"}"#,
+        )
+        .unwrap();
+        assert_eq!(prefs.channel, UpdateChannel::Nightly);
+        assert!(!prefs.auto_check);
+        assert!(serde_json::to_value(prefs).unwrap().get("installed_nightly_version").is_none());
     }
 
     #[test]

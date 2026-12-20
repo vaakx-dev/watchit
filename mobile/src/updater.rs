@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
@@ -147,16 +146,7 @@ pub fn strip_version_prefix(tag: &str) -> &str {
     tag.trim().strip_prefix('v').unwrap_or(tag.trim())
 }
 
-pub fn is_newer_stable(current: &str, latest_tag: &str) -> bool {
-    let base = current.split_once("-nightly.").map_or(current, |(base, _)| base);
-    let Ok(current_ver) = Version::parse(strip_version_prefix(base)) else {
-        return false;
-    };
-    let Ok(latest_ver) = Version::parse(strip_version_prefix(latest_tag)) else {
-        return false;
-    };
-    latest_ver > current_ver
-}
+pub use watchit_server::about::is_newer_stable;
 
 pub fn is_valid_sha256_hex(raw: &str) -> bool {
     let trimmed = raw.trim();
