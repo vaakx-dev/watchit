@@ -15,5 +15,6 @@ export function speed(bps: number) {
 }
 
 export function percent(progress: number) {
+  if (progress > 0 && progress < 0.01) return '<1%';
   return `${Math.floor(Math.min(Math.max(progress, 0), 1) * 100)}%`;
 }

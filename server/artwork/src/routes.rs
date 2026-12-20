@@ -56,6 +56,9 @@ async fn image(State(artwork): State<Artwork>, Path(key): Path<String>, Query(qu
     headers.insert(header::ETAG, HeaderValue::from_str(&etag).map_err(AppError::internal)?);
     if cached.stale {
         headers.insert("x-watchit-stale", HeaderValue::from_static("true"));
+    } else if query.v.is_none() {
+        let timing = format!("artwork;desc=\"{}\"", cached.fetched_at);
+        headers.insert("server-timing", HeaderValue::from_str(&timing).map_err(AppError::internal)?);
     }
     if etag_matches(&request, &etag) {
         return Ok((StatusCode::NOT_MODIFIED, headers).into_response());

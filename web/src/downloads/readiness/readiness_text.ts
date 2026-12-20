@@ -10,6 +10,6 @@ function wait_text(seconds: number) {
 export function readiness_text(readiness: Readiness) {
   if (readiness.state === 'ready') return 'Plays smoothly now';
   if (readiness.state !== 'waiting') return null;
-  if (readiness.ready_in_seconds === null) return 'Waiting for download speed';
+  if (readiness.ready_in_seconds === null) return null;
   return `Ready in ${wait_text(readiness.ready_in_seconds)}`;
 }

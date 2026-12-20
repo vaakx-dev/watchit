@@ -10,6 +10,7 @@ pub(crate) enum Cause {
     NotFound,
     Rejected,
     Unavailable,
+    Deferred { retry_at: i64 },
 }
 
 #[derive(Clone, Debug)]
@@ -54,9 +55,20 @@ impl ImageFailure {
         }
     }
 
+    pub(crate) fn deferred(message: impl Into<String>, retry_at: i64) -> Self {
+        Self {
+            message: message.into(),
+            cause: Cause::Deferred { retry_at },
+        }
+    }
+
+    pub(crate) fn is_deferred(&self) -> bool {
+        matches!(self.cause, Cause::Deferred { .. })
+    }
+
     pub(crate) fn retry_at(&self) -> i64 {
         match self.cause {
-            Cause::Origin { retry_at, .. } => retry_at,
+            Cause::Origin { retry_at, .. } | Cause::Deferred { retry_at } => retry_at,
             _ => 0,
         }
     }
@@ -65,7 +77,7 @@ impl ImageFailure {
         match self.cause {
             Cause::Origin { status, .. } => (400..500).contains(&status) && status != 408 && status != 429,
             Cause::Redirect | Cause::NotFound => true,
-            Cause::Rejected | Cause::Unavailable => false,
+            Cause::Rejected | Cause::Unavailable | Cause::Deferred { .. } => false,
         }
     }
 
@@ -80,6 +92,7 @@ impl From<ImageFailure> for AppError {
             Cause::Origin { status, .. } => StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
             Cause::Redirect | Cause::Unavailable => StatusCode::BAD_GATEWAY,
             Cause::NotFound => StatusCode::NOT_FOUND,
+            Cause::Deferred { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Cause::Rejected => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let retry_at = failure.retry_at();

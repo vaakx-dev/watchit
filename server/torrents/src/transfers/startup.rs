@@ -40,6 +40,7 @@ impl Transfers {
         self.refresh_engine().await;
         self.reconcile(self.load_watched_ids(self.settings().auto_remove_watched).await, super::now())
             .await;
+        self.emit_changes();
         Ok(())
     }
 }

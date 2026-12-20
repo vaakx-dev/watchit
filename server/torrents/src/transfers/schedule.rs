@@ -202,6 +202,5 @@ impl Transfers {
         if acted {
             self.refresh_engine().await;
         }
-        self.emit_changes();
     }
 }

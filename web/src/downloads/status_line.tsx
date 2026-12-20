@@ -8,9 +8,9 @@ function drive(root: string) {
 
 export function StatusLine({ transfers, disks }: { transfers: Transfer[]; disks: Disk[] }) {
   const { resource } = use_resource<TorrentSettings>('/api/torrents/settings');
-  const total = transfers.reduce((sum, transfer) => sum + transfer.download_bps, 0);
+  const total = transfers.reduce((sum, transfer) => transfer.kind === 'download' ? sum + transfer.download_bps : sum, 0);
   return <p className="downloads-status">
-    <span>{speed(total)}</span>
+    <span>{speed(total)} total</span>
     {disks.map(disk => <span key={disk.root}>{bytes(disk.free_bytes)} free on {drive(disk.root)}</span>)}
     {resource.status === 'ready' && <span className="downloads-at-once">{resource.data.max_active} at once</span>}
   </p>;

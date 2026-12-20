@@ -4,14 +4,14 @@ import { use_resource } from '../../catalog/api';
 import type { About } from '../../generated/about/About';
 import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 import { read_storage, write_storage } from '../../platform/storage';
-import { Eye } from '../../ui/eye';
+import { Brand } from '../../shell/brand';
 import { show_toast } from '../../ui/toast/toast_store';
 import { SectionFrame } from '../controls/section_frame';
 import { SettingGroup } from '../controls/setting_group';
 import { SettingRow } from '../controls/setting_row';
 import { Switch } from '../controls/switch';
 import { AppUpdatesCard } from './app_updates_card';
-import { build_diagnostics, copy_diagnostics_text, native_diagnostics_snapshot, set_shake_to_report } from './diagnostics';
+import { build_diagnostics, copy_diagnostics_text, extra_revision, native_diagnostics_snapshot, set_shake_to_report } from './diagnostics';
 import { PermissionsCard } from './permissions_card';
 import './updater.css';
 
@@ -102,16 +102,16 @@ function AboutSection() {
     void set_shake_to_report(enabled);
   }
 
-  const version_line = git_sha ? `Version ${version} · ${git_sha}` : `Version ${version}`;
+  const revision = extra_revision(version, git_sha).slice(0, 7);
 
   return <SectionFrame title="About">
     <div className="setting-group">
       <div className="setting-rows">
         <div className="about-hero">
-          <div className="about-hero-mark" aria-hidden="true"><Eye /></div>
+          <div className="about-hero-mark" aria-hidden="true"><Brand icon_only /></div>
           <div className="about-hero-copy">
             <strong>Watchit</strong>
-            <span className="about-hero-version">{version_line}</span>
+            <span className="about-hero-version">Version {version}{revision && ` · ${revision}`}</span>
           </div>
           <a className="button secondary small" href={`${REPOSITORY}/releases`} target="_blank" rel="noreferrer">
             <ExternalLink />Release notes

@@ -30,6 +30,6 @@ export function start_session({ token, profile }: ProfileSession) {
 }
 
 export function end_session() {
-  remove_storage(KEY);
+  if (stored_session()?.token === active_session?.token) remove_storage(KEY);
   reload_home();
 }

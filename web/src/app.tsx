@@ -7,18 +7,21 @@ import { listen_deep_link, take_pending_deep_link } from './platform/android_pla
 import { listen_desktop_file_drop, listen_desktop_open_url, take_pending_launch_args } from './platform/desktop_bridge';
 import { framed } from './title_bar/frame';
 import { TitleSkeleton } from './catalog/title/title_skeleton';
+import { DiscoverPage, discover_catalog } from './discover/discover_page';
 import { Home } from './catalog/pages/home';
 import { play_target } from './catalog/pages/home_progress';
 import { CatalogStatus } from './catalog/components/status';
-import { use_title } from './catalog/api';
+import { HERO_QUERY } from './catalog/pages/home_hero';
+import { trending_url } from './catalog/use_trending';
+import { catalog_url, use_title } from './catalog/api';
 import { use_saved_title } from './sync/use_pc_media';
-import { read } from './catalog/client';
+import { preload_page, read } from './catalog/client';
 import type { EpisodePage, TitleResult } from './catalog/types';
 import { ReadyNotifications } from './downloads/notify/ready_notifications';
 import type { ContinuePage } from './library/types';
 import { use_library } from './library/use_library';
 import { use_library_refresh } from './library/use_library_refresh';
-import { use_route } from './navigation/route';
+import { parse_route, use_route } from './navigation/route';
 import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
@@ -30,7 +33,6 @@ import { EmptyState } from './ui/empty_state';
 import { ToastHost } from './ui/toast/toast_host';
 import { show_toast } from './ui/toast/toast_store';
 
-const DiscoverPage = lazy(() => import('./discover/discover_page').then(module => ({ default: module.DiscoverPage })));
 const SearchPage = lazy(() => import('./search/search_page').then(module => ({ default: module.SearchPage })));
 const TitlePage = lazy(() => import('./catalog/title/title_page').then(module => ({ default: module.TitlePage })));
 const DownloadsPage = lazy(() => import('./downloads/downloads_page').then(module => ({ default: module.DownloadsPage })));
@@ -44,17 +46,18 @@ const ShortcutsModal = lazy(() => import('./ui/shortcuts/shortcuts_modal').then(
 
 type Props = { profile: Profile; profiles: Profile[]; on_profiles_changed: () => void };
 
+export function preload_route() {
+  const route = parse_route(window.location.hash);
+  if (route.view === 'discover') preload_page(catalog_url(discover_catalog(route.query)));
+  if (route.view === 'tonight') {
+    preload_page(trending_url(HERO_QUERY));
+    preload_page(trending_url({}));
+  }
+}
+
 function RouteFallback({ view }: { view: string }) {
   if (view === 'title') return <TitleSkeleton />;
   if (view === 'watch') return <div className="watch-fallback" role="status" aria-label="Loading player" />;
-  if (view === 'discover') {
-    return <div className="route-skeleton page page-gutter" role="status" aria-label="Loading discover">
-      <div className="route-skeleton-bar" />
-      <div className="route-skeleton-grid">
-        {Array.from({ length: 6 }, (_, index) => <div key={index} className="route-skeleton-card" />)}
-      </div>
-    </div>;
-  }
   if (view === 'downloads' || view === 'settings') {
     return <div className="route-skeleton page page-gutter" role="status" aria-label={`Loading ${view}`}>
       <div className="route-skeleton-title" />

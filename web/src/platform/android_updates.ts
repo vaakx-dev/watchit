@@ -56,7 +56,7 @@ export function trim_release_notes(notes: string, max_length = DEFAULT_NOTES_LIM
   return { preview: `${slice}…`, truncated: true };
 }
 
-export function check_android_update(channel: AndroidUpdateChannel): Promise<AndroidUpdateInfo> {
+export function check_android_update(channel: AndroidUpdateChannel, switched = false): Promise<AndroidUpdateInfo> {
   if (!IS_ANDROID_TAURI) return Promise.reject(new Error('Android updates are only available in the Android app.'));
-  return invoke<AndroidUpdateInfo>('check_android_update', { channel });
+  return invoke<AndroidUpdateInfo>('check_android_update', { channel, switched });
 }

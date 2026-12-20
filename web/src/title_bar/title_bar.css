@@ -16,6 +16,29 @@ html.framed { --bar-height: 48px; }
 :is(.top-bar, .embed-bar) > .window-controls { height: calc(var(--bar-height) - 1px); }
 .top-bar[data-tauri-drag-region] { padding-right: 0; }
 html.framed .top-bar { min-height: var(--bar-height); }
+html.framed .search-field-row, html.framed .search-field { min-width: 0; }
+
+@media (760px < width <= 1000px) {
+  html.framed .top-bar { gap: 0 10px; }
+  html.framed .top-bar nav { margin-left: 0; }
+  html.framed .top-bar nav a { padding-inline: 6px; }
+}
+
+@media (760px < width <= 920px) {
+  html.framed .top-bar { height: auto; flex-wrap: wrap; }
+  html.framed .top-bar nav { order: 1; flex-basis: 100%; padding-bottom: 6px; }
+}
+
+@media (max-width: 500px) {
+  html.framed .top-bar.searching .search-field-row { order: 1; flex-basis: 100%; padding-right: var(--gutter); }
+}
+
+@media (max-width: 380px), (max-width: 400px) and (pointer: coarse) {
+  html.framed .top-bar:not(.searching) { display: grid; grid-template-columns: 1fr auto auto; }
+  .top-bar > .window-controls { grid-area: 1 / 2 / 2 / -1; justify-self: end; }
+  html.framed .top-bar > .icon-button { grid-column: 2; }
+  html.framed .top-bar > .profile-link { justify-self: start; }
+}
 
 .window-strip { position: fixed; inset: 0 0 auto; z-index: 40; display: flex; justify-content: flex-end; height: var(--bar-height); }
-.history-buttons { display: flex; flex: none; gap: 2px; margin-right: -12px; }
+.history-buttons { display: flex; flex: none; gap: 2px; margin-left: -12px; }

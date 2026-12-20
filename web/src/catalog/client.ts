@@ -3,13 +3,19 @@ import { active_session, end_session } from '../profiles/session';
 import { SESSION_HEADER } from '../profiles/types';
 import type { ApiError } from './types';
 
-type Pending = { operation: Promise<unknown>; controller: AbortController; users: number };
-type FreshEntry = { data: unknown; expires_at: number };
+interface Pending {
+  operation: Promise<unknown>;
+  controller: AbortController;
+  users: number;
+  preloaded: boolean;
+}
+
+interface Handoff {
+  data: unknown;
+  expires_at: number;
+}
 
 const FRESH_TTL_MS = 3000;
-const pending = new Map<string, Pending>();
-const fresh_pending = new Map<string, Pending>();
-const fresh_handoff = new Map<string, FreshEntry>();
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string, readonly retry_after?: number) { super(message); }
@@ -34,81 +40,104 @@ export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   return request<T>(url, { ...options, method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
 }
 
-function start<T extends object>(url: string): Pending {
-  const controller = new AbortController();
-  const previous = responses.get(url);
-  const entry: Pending = { operation: Promise.resolve(), controller, users: 0 };
-  entry.operation = request<T>(url, { signal: controller.signal }).then(data => {
-    if (responses.get(url) !== previous) return data;
-    if (JSON.stringify(previous) === JSON.stringify(data)) return previous as T;
+async function refresh<T extends object>(url: string, signal: AbortSignal) {
+  const previous = responses.get<T>(url);
+  try {
+    const data = await request<T>(url, { signal });
+    if (signal.aborted || responses.get(url) !== previous) return data;
+    if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(data)) return previous;
     remember(url, data);
     return data;
-  }).catch((error: unknown) => {
-    if (error instanceof HttpError && error.status === 404 && responses.get(url) === previous) responses.delete(url);
+  } catch (error) {
+    if (!signal.aborted && error instanceof HttpError && error.status === 404 && responses.get(url) === previous) responses.delete(url);
     throw error;
-  }).finally(() => {
-    if (pending.get(url) === entry) pending.delete(url);
-  });
-  pending.set(url, entry);
-  return entry;
+  }
 }
 
-export function read<T extends object>(url: string, signal?: AbortSignal): Promise<T> {
-  const entry = pending.get(url) ?? start<T>(url);
-  entry.users++;
-  signal?.addEventListener('abort', () => {
-    if (--entry.users > 0) return;
-    entry.controller.abort();
-    if (pending.get(url) === entry) pending.delete(url);
-  }, { once: true });
-  return entry.operation as Promise<T>;
-}
+class Reads {
+  private pending = new Map<string, Pending>();
+  private handoffs = new Map<string, Handoff>();
 
-function start_fresh<T extends object>(url: string, handoff: boolean): Pending {
-  const controller = new AbortController();
-  const entry: Pending = { operation: Promise.resolve(), controller, users: 0 };
-  entry.operation = request<T>(url, { signal: controller.signal }).then(data => {
-    if (handoff) fresh_handoff.set(url, { data, expires_at: Date.now() + FRESH_TTL_MS });
-    return data;
-  }).finally(() => {
-    if (fresh_pending.get(url) === entry) fresh_pending.delete(url);
-  });
-  fresh_pending.set(url, entry);
-  return entry;
-}
+  constructor(private load: (url: string, signal: AbortSignal) => Promise<unknown>) {}
 
-export function peek_fresh<T extends object>(url: string): T | undefined {
-  const cached = fresh_handoff.get(url);
-  if (!cached) return undefined;
-  if (Date.now() > cached.expires_at) {
-    fresh_handoff.delete(url);
+  private start(url: string) {
+    const existing = this.pending.get(url);
+    if (existing) return existing;
+    const controller = new AbortController();
+    const entry: Pending = { controller, users: 0, preloaded: false, operation: this.load(url, controller.signal) };
+    entry.operation = entry.operation.then(data => {
+      if (entry.preloaded && !entry.users) this.handoffs.set(url, { data, expires_at: Date.now() + FRESH_TTL_MS });
+      return data;
+    }).finally(() => {
+      if (this.pending.get(url) === entry) this.pending.delete(url);
+    });
+    this.pending.set(url, entry);
+    return entry;
+  }
+
+  peek<T extends object>(url: string): T | undefined {
+    const handoff = this.handoffs.get(url);
+    if (!handoff) return undefined;
+    if (Date.now() <= handoff.expires_at) return handoff.data as T;
+    this.handoffs.delete(url);
     return undefined;
   }
-  return cached.data as T;
+
+  clear(url: string) {
+    this.handoffs.delete(url);
+    const entry = this.pending.get(url);
+    if (!entry) return;
+    this.pending.delete(url);
+    entry.preloaded = false;
+    if (!entry.users) entry.controller.abort();
+  }
+
+  async preload<T extends object>(url: string) {
+    const cached = this.peek<T>(url);
+    if (cached !== undefined) return cached;
+    const entry = this.start(url);
+    entry.preloaded = true;
+    const data = await entry.operation.catch(() => undefined);
+    return entry.preloaded ? data as T | undefined : undefined;
+  }
+
+  read<T extends object>(url: string, signal?: AbortSignal): Promise<T> {
+    const cached = this.peek<T>(url);
+    if (cached !== undefined) {
+      const handoff = this.handoffs.get(url);
+      queueMicrotask(() => {
+        if (!signal?.aborted && this.handoffs.get(url) === handoff) this.handoffs.delete(url);
+      });
+      return Promise.resolve(cached);
+    }
+    const entry = this.start(url);
+    entry.users++;
+    signal?.addEventListener('abort', () => {
+      if (--entry.users || entry.preloaded) return;
+      entry.controller.abort();
+      if (this.pending.get(url) === entry) this.pending.delete(url);
+    }, { once: true });
+    return entry.operation as Promise<T>;
+  }
 }
 
-export function clear_fresh(url: string): void {
-  fresh_handoff.delete(url);
+const pages = new Reads(refresh);
+const fresh = new Reads((url, signal) => request(url, { signal }));
+
+export function preload_page(url: string) {
+  void pages.preload(url);
 }
 
-export function prefetch_fresh<T extends object>(url: string): void {
-  if (fresh_pending.has(url) || peek_fresh<T>(url) !== undefined) return;
-  const entry = start_fresh<T>(url, true);
-  void entry.operation.catch(() => undefined);
+export function read<T extends object>(url: string, signal?: AbortSignal) {
+  const cached = pages.peek(url);
+  if (cached !== undefined && responses.get(url) !== cached) pages.clear(url);
+  return pages.read<T>(url, signal);
 }
 
-export function read_fresh<T extends object>(url: string, signal?: AbortSignal): Promise<T> {
-  const cached = peek_fresh<T>(url);
-  if (cached !== undefined) return Promise.resolve(cached);
-  const entry = fresh_pending.get(url) ?? start_fresh<T>(url, false);
-  entry.users++;
-  signal?.addEventListener('abort', () => {
-    if (--entry.users > 0) return;
-    entry.controller.abort();
-    if (fresh_pending.get(url) === entry) fresh_pending.delete(url);
-  }, { once: true });
-  return entry.operation as Promise<T>;
-}
+export const peek_fresh = fresh.peek.bind(fresh);
+export const clear_fresh = fresh.clear.bind(fresh);
+export const prefetch_fresh = fresh.preload.bind(fresh);
+export const read_fresh = fresh.read.bind(fresh);
 
 export function error_message(cause: unknown, fallback = 'The server did not respond.') {
   return cause instanceof Error ? cause.message : fallback;

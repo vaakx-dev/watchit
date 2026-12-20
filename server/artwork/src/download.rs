@@ -24,6 +24,8 @@ pub(crate) struct Downloaded {
 
 pub(crate) struct Transport {
     client: reqwest::Client,
+    #[cfg(test)]
+    pub origin: Option<std::net::SocketAddr>,
     pauses: Mutex<HashMap<String, ImageFailure>>,
 }
 
@@ -66,7 +68,10 @@ fn matches_format(bytes: &[u8], format: ImageFormat) -> bool {
 
 impl Transport {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder();
+        #[cfg(test)]
+        let builder = builder.no_proxy();
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(TIMEOUT)
             .read_timeout(TIMEOUT)
@@ -74,12 +79,18 @@ impl Transport {
             .expect("image http client");
         Self {
             client,
+            #[cfg(test)]
+            origin: None,
             pauses: Mutex::new(HashMap::new()),
         }
     }
 
     pub async fn download(&self, source: &str, limit: usize) -> Result<Downloaded, ImageFailure> {
         let mut url = Url::parse(&resolve(source, None)?).map_err(|_| ImageFailure::rejected("Invalid image URL"))?;
+        #[cfg(test)]
+        if let Some(origin) = self.origin {
+            url = Url::parse(&format!("http://{origin}{}", url.path())).unwrap();
+        }
         for redirects in 0.. {
             let origin = url.origin().ascii_serialization();
             self.check_pause(&origin)?;

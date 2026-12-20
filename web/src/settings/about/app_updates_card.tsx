@@ -216,17 +216,12 @@ function AppUpdatesCard({ fallback_version }: { fallback_version: string }) {
   const desktop = state.platform === 'desktop';
   const busy = state.status === 'checking' || state.status === 'downloading';
   const version = format_version(state.current_version ?? fallback_version);
-  const channel_label = state.channel === 'nightly' ? 'Nightly' : 'Stable';
 
   return <SettingGroup title="App updates">
     <SettingRow
       label={desktop ? 'Windows app' : 'Android app'}
       hint={desktop ? 'Updates download and install inside Watchit.' : 'Running Watchit standalone on this device.'}>
-      <span className="update-version-readout">
-        <span className="version-mono">{version}</span>
-        <span aria-hidden="true">·</span>
-        <span>{channel_label}</span>
-      </span>
+      <span className="update-version-readout">{version}</span>
     </SettingRow>
     <SettingRow label="Release channel" hint={channel_hint(state.channel)}>
       <div className="android-channel-toggle" role="radiogroup" aria-label="Release channel">

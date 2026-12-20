@@ -33,8 +33,13 @@ pub fn export_problem_report(app: AppHandle, note: String, include_logs: bool) -
 }
 
 fn build_diagnostics(app: &AppHandle) -> String {
-    let version = app.package_info().version.to_string();
-    let git_sha = option_env!("WATCHIT_GIT_SHA").unwrap_or("dev");
+    let version = watchit_server::about::version();
+    let git_sha = watchit_server::about::git_sha();
+    let build = if watchit_server::about::embeds_revision(version, git_sha) {
+        version.to_string()
+    } else {
+        format!("{version} ({git_sha})")
+    };
     let screen = app
         .get_window("main")
         .and_then(|window| window.current_monitor().ok().flatten())
@@ -42,7 +47,7 @@ fn build_diagnostics(app: &AppHandle) -> String {
         .unwrap_or_else(|| "unknown".to_string());
     let logs = logging::read_recent_logs(MAX_LOG_TAIL_BYTES);
     let raw = format!(
-        "Watchit Desktop Diagnostics\nVersion: {version} ({git_sha})\nOS: {} {}\nDisplay: {screen}\n\n--- Recent Logs ---\n{logs}",
+        "Watchit Desktop Diagnostics\nVersion: {build}\nOS: {} {}\nDisplay: {screen}\n\n--- Recent Logs ---\n{logs}",
         env::consts::OS,
         env::consts::ARCH
     );

@@ -125,9 +125,7 @@ impl Artwork {
             if let Some(fetched_at) = record.fetched_at {
                 versions.insert(record.key.clone(), fetched_at);
             }
-            let age = record.fetched_at.map(|fetched_at| now - fetched_at);
-            let fresh = record.bytes > 0 && age.is_some_and(|age| (0..settings.lifetime_ms(record.key.jitter())).contains(&age));
-            if !fresh {
+            if record.freshness(settings, now) != records::Freshness::Fresh {
                 stale.push(record);
             }
         }
@@ -188,6 +186,6 @@ impl Artwork {
     }
 
     pub(crate) async fn image(&self, key: &ImageKey) -> AppResult<Cached> {
-        Ok(self.inner.cache.get(key, false).await?)
+        Ok(self.inner.cache.image(key).await?)
     }
 }

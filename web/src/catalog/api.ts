@@ -113,17 +113,19 @@ export function use_import_page<T extends Progress>(url: string | null, items: (
   return result;
 }
 
-export function use_catalog(options: Partial<CatalogQuery> | null) {
+export function catalog_url(options: Partial<CatalogQuery>) {
   const params = new URLSearchParams();
-  if (options) {
-    params.set('page', String(options.page ?? 1));
-    params.set('kind', options.kind ?? 'all');
-    params.set('sort', options.sort ?? 'newest');
-    if (options.query) params.set('query', options.query);
-    if (options.genre) params.set('genre', options.genre);
-    if (options.hide?.length) params.set('hide', options.hide.join(','));
-  }
-  return use_import_page<CatalogPage>(options ? `/api/catalog?${params}` : null, page_items);
+  params.set('page', String(options.page ?? 1));
+  params.set('kind', options.kind ?? 'all');
+  params.set('sort', options.sort ?? 'newest');
+  if (options.query) params.set('query', options.query);
+  if (options.genre) params.set('genre', options.genre);
+  if (options.hide?.length) params.set('hide', options.hide.join(','));
+  return `/api/catalog?${params}`;
+}
+
+export function use_catalog(options: Partial<CatalogQuery> | null) {
+  return use_import_page<CatalogPage>(options ? catalog_url(options) : null, page_items);
 }
 
 export function use_title(id?: string) {

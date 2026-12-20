@@ -108,10 +108,7 @@ main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; background
 .library-tabs { display: none; }
 
 .route-skeleton { display: grid; gap: 16px; }
-.route-skeleton-bar { height: 36px; border-radius: var(--radius); background: var(--surface); }
 .route-skeleton-title { width: 180px; height: 24px; border-radius: var(--radius-inner); background: var(--surface); }
-.route-skeleton-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
-.route-skeleton-card { aspect-ratio: 2 / 3; border-radius: var(--radius-card); background: var(--surface); }
 .route-skeleton-list { display: grid; gap: 10px; }
 .route-skeleton-row { height: 64px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
 
@@ -119,7 +116,6 @@ main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; background
   .library-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; height: 34px; margin: 4px 0 12px; padding: 2px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); }
   .library-tabs a { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-inner); color: var(--muted); font-size: var(--type-card); font-weight: 500; line-height: 1; transition: background-color .15s ease, color .15s ease; }
   .library-tabs a[aria-current="page"] { background: var(--selected); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
-  .route-skeleton-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 }
 
 @media (orientation: landscape) and (pointer: coarse) {

@@ -149,10 +149,19 @@ describe('readiness_text and status_parts', () => {
     expect(sections([checking]).downloading).toEqual([checking]);
   });
 
+  it('keeps progress and the individual rate visible before a playback estimate is available', () => {
+    const active = transfer({ download_bps: 3 * 1024 * 1024, readiness: { state: 'waiting', ready_in_seconds: null, bitrate_bps: 250_000 } });
+    expect(narrow_parts(active, null)).toEqual(['50%', '3.0 MB/s']);
+    expect(narrow_parts({ ...active, download_bps: 0 }, null)).toEqual(['50%', '0 B/s']);
+    const stalled = { ...active, download_bps: 0, stalled_since: 100 };
+    expect(narrow_parts(stalled, null)).toEqual([{ text: 'Stalled', tone: 'waiting' }, '50%']);
+    expect(wide_parts(stalled, null, null)[0]).toEqual(narrow_parts(stalled, null)[0]);
+  });
+
   it('formats readiness states across wait durations', () => {
     expect(readiness_text({ state: 'ready', ready_in_seconds: 0, bitrate_bps: 1000 })).toBe('Plays smoothly now');
     expect(readiness_text({ state: 'unknown', ready_in_seconds: null, bitrate_bps: null })).toBeNull();
-    expect(readiness_text({ state: 'waiting', ready_in_seconds: null, bitrate_bps: null })).toBe('Waiting for download speed');
+    expect(readiness_text({ state: 'waiting', ready_in_seconds: null, bitrate_bps: null })).toBeNull();
     expect(readiness_text({ state: 'waiting', ready_in_seconds: 45, bitrate_bps: null })).toBe('Ready in under a minute');
     expect(readiness_text({ state: 'waiting', ready_in_seconds: 90_000, bitrate_bps: null })).toBe('Ready in over a day');
   });

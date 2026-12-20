@@ -7,6 +7,11 @@ const testing = Boolean(process.env.VITEST);
 
 export default defineConfig({
   plugins: testing ? [] : [react(), precompress_assets()],
+  build: {
+    rolldownOptions: {
+      output: { codeSplitting: { groups: [{ name: 'startup', tags: ['$initial'] }] } },
+    },
+  },
   resolve: {
     alias: {
       'hls.js': 'hls.js/light',

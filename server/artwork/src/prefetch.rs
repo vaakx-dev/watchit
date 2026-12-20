@@ -6,16 +6,13 @@ use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use watchit_core::{AppResult, Db};
 
-use crate::cache::Cache;
+use crate::cache::{Cache, RETRY_MS};
 use crate::clock::now_ms;
-use crate::failure::ImageFailure;
 use crate::key::ImageKey;
 use crate::records;
 
 const CONCURRENCY: usize = 2;
 const BATCH: usize = 100;
-const RETRY_MS: i64 = 60_000;
-const DAY_MS: i64 = 86_400_000;
 
 #[derive(Default)]
 struct State {
@@ -69,6 +66,9 @@ impl Prefetch {
         let mut added = false;
         for key in keys {
             if !state.active.contains(&key) && !state.urgent.contains(&key) {
+                if state.urgent.len() == BATCH {
+                    state.urgent.pop_front();
+                }
                 state.urgent.push_back(key);
                 added = true;
             }
@@ -157,39 +157,11 @@ impl Prefetch {
     }
 
     async fn fetch(&self, key: &ImageKey) {
-        let failure = match self.cache.get(key, true).await {
-            Ok(cached) => cached.error,
-            Err(failure) => Some(failure),
-        };
-        {
-            let mut state = self.state.lock().unwrap();
-            state.error = failure.as_ref().map(|failure| failure.message().to_owned());
-            if let Some(failure) = &failure {
-                state.paused_until = state.paused_until.max(failure.retry_at());
-            }
+        let failure = self.cache.prefetch(key).await.err().filter(|failure| !failure.is_deferred());
+        let mut state = self.state.lock().unwrap();
+        state.error = failure.as_ref().map(|failure| failure.message().to_owned());
+        if let Some(failure) = failure {
+            state.paused_until = state.paused_until.max(failure.retry_at());
         }
-        if let Some(failure) = failure
-            && let Err(error) = self.record_failure(key, failure).await
-        {
-            tracing::warn!(%error, "image failure not saved");
-        }
-    }
-
-    async fn record_failure(&self, key: &ImageKey, failure: ImageFailure) -> AppResult<()> {
-        let settings = self.cache.settings();
-        let key = key.clone();
-        self.db
-            .run(move |conn| {
-                let Some(record) = records::get(conn, &key)? else { return Ok(()) };
-                let now = now_ms();
-                let retry_at = if failure.permanent() {
-                    now + settings.permanent_retry_ms()
-                } else {
-                    let backoff = RETRY_MS.saturating_mul(1 << record.failures.clamp(0, 20)).min(DAY_MS);
-                    (now + backoff).max(failure.retry_at())
-                };
-                records::failed(conn, &key, retry_at, failure.message())
-            })
-            .await
     }
 }

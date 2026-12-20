@@ -19,13 +19,20 @@ function redact_diagnostics(raw: string): string {
     .replace(HOME_PATH_PATTERN, '$1[redacted]');
 }
 
+function extra_revision(version: string, sha?: string | null): string {
+  if (!sha) return '';
+  const embedded = version.match(/-nightly\.\d+\.g?([a-f0-9]+)$/i)?.[1];
+  return embedded && (embedded.startsWith(sha) || sha.startsWith(embedded)) ? '' : sha;
+}
+
 function build_diagnostics(options: DiagnosticOptions): string {
   const lines: string[] = [];
   if (options.note?.trim()) {
     lines.push('Note:', options.note.trim(), '');
   }
   if (options.include_app) {
-    const build = options.git_sha ? `${options.version} (${options.git_sha})` : options.version;
+    const revision = extra_revision(options.version, options.git_sha);
+    const build = revision ? `${options.version} (${revision})` : options.version;
     lines.push(`App: Watchit ${build}`);
   }
   if (options.include_platform) {
@@ -75,6 +82,7 @@ async function set_shake_to_report(enabled: boolean): Promise<void> {
 export {
   build_diagnostics,
   copy_diagnostics_text,
+  extra_revision,
   native_diagnostics_snapshot,
   redact_diagnostics,
   set_shake_to_report,

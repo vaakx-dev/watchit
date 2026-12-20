@@ -9,7 +9,7 @@ use crate::records;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn temp_dir(name: &str) -> PathBuf {
+pub(crate) fn temp_dir(name: &str) -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("watchit-artwork-{name}-{}-{id}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
@@ -21,6 +21,28 @@ fn memory_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     records::create(&conn).unwrap();
     conn
+}
+
+#[test]
+fn stale_window_starts_after_the_jittered_lifetime_and_can_be_disabled() {
+    use crate::records::Freshness;
+    use crate::settings::ImageSettings;
+
+    let conn = memory_db();
+    let source = ImageKey::for_source("https://images.metahub.space/poster/small/tt1/img").unwrap();
+    let key = source.0.clone();
+    records::register(&conn, &[source]).unwrap();
+    records::stored(&conn, &key, 100, 1, 1).unwrap();
+    let record = records::get(&conn, &key).unwrap().unwrap();
+    let mut settings = ImageSettings::default();
+    let expiry = 1 + settings.lifetime_ms(key.jitter());
+    assert_eq!(record.freshness(settings, 0), Freshness::Expired);
+    assert_eq!(record.freshness(settings, expiry - 1), Freshness::Fresh);
+    assert_eq!(record.freshness(settings, expiry), Freshness::Stale);
+    assert_eq!(record.freshness(settings, expiry + settings.stale_ms()), Freshness::Stale);
+    assert_eq!(record.freshness(settings, expiry + settings.stale_ms() + 1), Freshness::Expired);
+    settings.max_stale_days = 0.0;
+    assert_eq!(record.freshness(settings, expiry), Freshness::Expired);
 }
 
 #[test]

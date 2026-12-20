@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { build_diagnostics, redact_diagnostics } from './about/diagnostics';
+import { build_diagnostics, extra_revision, redact_diagnostics } from './about/diagnostics';
 import { matches_settings_query } from './search';
 import { parse_backup_file } from './storage/storage_section';
 
@@ -13,6 +13,17 @@ describe('settings search matching', () => {
 });
 
 describe('diagnostics redaction and assembly', () => {
+  it('shows only revision information missing from the version', () => {
+    const nightly = '0.5.4-nightly.202612191200.abc12345';
+    expect(extra_revision(nightly, 'abc1234')).toBe('');
+    expect(extra_revision('0.5.4-nightly.202612191200.g0123456', '0123456789abcdef')).toBe('');
+    expect(extra_revision(nightly, 'abc12345')).toBe('');
+    expect(extra_revision(nightly, 'abc1234567890abcdef1234567890abcdef12345')).toBe('');
+    expect(extra_revision(nightly, 'def1234')).toBe('def1234');
+    expect(extra_revision('0.5.4', 'abc1234')).toBe('abc1234');
+    expect(extra_revision('0.5.4', 'dev')).toBe('dev');
+  });
+
   it('redacts secrets and user home paths', () => {
     const raw = 'token=abc123 path=C:\\Users\\alice\\watchit /home/bob/data pin:9999';
     const redacted = redact_diagnostics(raw);

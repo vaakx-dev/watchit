@@ -10,9 +10,13 @@ import { Results } from './results/results';
 import { count_label, narrowed, summary } from './summary';
 import './discover.css';
 
+export function discover_catalog(query: DiscoverQuery): Omit<CatalogQuery, 'page'> {
+  return { kind: query.kind, sort: query.sort, genre: query.genre, query: '', hide: query.hide_watched ? ['watched'] : [] };
+}
+
 export function DiscoverPage({ query, library }: { query: DiscoverQuery; library: Library }) {
   const [genres, set_genres] = useState<{ kind: CatalogKind; options: readonly GenreOption[] }>({ kind: query.kind, options: [] });
-  const catalog: Omit<CatalogQuery, 'page'> = { kind: query.kind, sort: query.sort, genre: query.genre, query: '', hide: query.hide_watched ? ['watched'] : [] };
+  const catalog = discover_catalog(query);
   const first = use_catalog({ ...catalog, page: 1 });
   const data = first.resource.status === 'ready' ? first.resource.data : null;
   if (data && (data.genres !== genres.options || genres.kind !== query.kind)) set_genres({ kind: query.kind, options: data.genres });

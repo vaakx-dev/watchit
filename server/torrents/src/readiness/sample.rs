@@ -90,7 +90,7 @@ impl Transfers {
             let progress = entry.progress();
             let live = progress.stats.as_ref().and_then(|stats| stats.live.as_ref());
             let running = progress.is_live() && !entry.record.paused && !progress.finished();
-            match live.filter(|_| running) {
+            match live.filter(|_| running && entry.activity.stalled_since().is_none()) {
                 Some(live) => entry
                     .readiness
                     .speed

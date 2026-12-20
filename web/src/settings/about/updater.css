@@ -1,12 +1,6 @@
 .update-version-readout {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--t2);
-  font-size: var(--type-card);
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-}
-.update-version-readout .version-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--type-meta);
   color: var(--t1);

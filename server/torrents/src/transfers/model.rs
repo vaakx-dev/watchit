@@ -66,6 +66,9 @@ pub struct Transfer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub verification_progress: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stalled_since: Option<i64>,
     pub download_bps: u64,
     pub upload_bps: u64,
     pub peers: u32,

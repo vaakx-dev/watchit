@@ -1,5 +1,5 @@
 use watchit_mobile_lib::updater::{
-    Channel, ManifestAsset, NightlyRecord, ReleaseManifest, UpdateProgress, asset_download_url,
+    Channel, ManifestAsset, ReleaseManifest, UpdateProgress, asset_download_url,
     build_update_info, compute_progress, is_newer_stable, manifest_url, select_apk_asset,
     validate_download_url, verify_sha256,
 };
@@ -109,7 +109,7 @@ fn builds_stable_and_nightly_update_info() {
             sha256: VALID_SHA.into(),
         }],
     };
-    let stable_info = build_update_info(&stable_manifest, Channel::Stable, "0.1.6", None).unwrap();
+    let stable_info = build_update_info(&stable_manifest, Channel::Stable, "0.1.6").unwrap();
     assert!(stable_info.available);
     assert_eq!(stable_info.channel, "stable");
     assert_eq!(stable_info.latest_version, "0.2.0");
@@ -130,18 +130,23 @@ fn builds_stable_and_nightly_update_info() {
             sha256: VALID_SHA.into(),
         }],
     };
-    let fresh_nightly =
-        build_update_info(&nightly_manifest, Channel::Nightly, "0.1.6", None).unwrap();
+    let fresh_nightly = build_update_info(&nightly_manifest, Channel::Nightly, "0.1.6").unwrap();
     assert!(fresh_nightly.available);
 
-    let same_record = NightlyRecord {
-        tag: "nightly".into(),
-        published_at: "2026-12-07T03:00:00Z".into(),
-    };
-    let installed_nightly =
-        build_update_info(&nightly_manifest, Channel::Nightly, "0.1.6", Some(&same_record))
-            .unwrap();
-    assert!(!installed_nightly.available);
+    let running = &nightly_manifest.version;
+    let installed = build_update_info(&nightly_manifest, Channel::Nightly, running).unwrap();
+    assert!(!installed.available);
+    assert_eq!(&installed.current_version, running);
+    let older = "0.4.0-nightly.202612070100.def5678";
+    assert!(build_update_info(&nightly_manifest, Channel::Nightly, older).unwrap().available);
+    for current in ["0.4.1", "0.4.0-nightly.202612070301.g0123456", "0.4.0-nightly.202612070300.gabc1234"] {
+        assert!(!build_update_info(&nightly_manifest, Channel::Nightly, current).unwrap().available);
+    }
+    for current in ["0.4.0", "0.4.0-nightly.202612070300.g0123456", "0.3.9-nightly.202612080300.abc1234"] {
+        assert!(build_update_info(&nightly_manifest, Channel::Nightly, current).unwrap().available);
+    }
+    assert!(!is_newer_stable(running, "v0.4.0"));
+    assert!(is_newer_stable(running, "v0.4.1"));
 }
 
 #[test]

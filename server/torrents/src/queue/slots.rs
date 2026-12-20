@@ -43,25 +43,31 @@ const RETRY_SECS: i64 = 60;
 const STALLED: &str = "No progress. Retrying automatically.";
 
 #[derive(Default)]
-pub struct Activity {
-    last_sample: Option<(u64, i64)>,
-    retry_at: Option<i64>,
+pub enum Activity {
+    #[default]
+    Idle,
+    Tracking { bytes: (u64, u64), since: i64, stalled: bool },
+    RetryAt(i64),
 }
 
 impl Activity {
-    fn observe(&mut self, slot: Slot, fetched: u64, now: i64) {
-        if slot != Slot::Active {
-            self.last_sample = None;
+    fn observe(&mut self, sample: Option<(u64, u64)>, now: i64) {
+        let Some(bytes) = sample else {
+            *self = Self::Idle;
             return;
+        };
+        match self {
+            Self::Tracking { bytes: previous, since, stalled } if *previous == bytes => {
+                *stalled = now.saturating_sub(*since) >= STALL_SECS;
+            }
+            _ => *self = Self::Tracking { bytes, since: now, stalled: false },
         }
-        let (bytes, since) = self.last_sample.get_or_insert((fetched, now));
-        if fetched != *bytes {
-            *bytes = fetched;
-            *since = now;
-            self.retry_at = None;
-        } else if now.saturating_sub(*since) >= STALL_SECS {
-            self.retry_at = Some(now + RETRY_SECS);
-            self.last_sample = None;
+    }
+
+    pub fn stalled_since(&self) -> Option<i64> {
+        match self {
+            Self::Tracking { since, stalled: true, .. } => Some(*since),
+            _ => None,
         }
     }
 }
@@ -103,12 +109,12 @@ fn slot(entry: &Entry, settings: &Settings, admission: &mut Admission, now: i64,
         }
     } else if paused {
         Slot::Queued(Some("Paused while you're watching."))
-    } else if !progress.is_live() && entry.activity.retry_at.is_some_and(|retry| now < retry) {
+    } else if matches!(entry.activity, Activity::RetryAt(at) if now < at) {
         Slot::Queued(Some(STALLED))
     } else {
         match admission.admit(&root_of(&entry.record.download_dir), progress.remaining()) {
             Ok(()) => Slot::Active,
-            Err(reason) => Slot::Queued(reason.or(entry.activity.retry_at.map(|_| STALLED))),
+            Err(reason) => Slot::Queued(reason.or(entry.activity.stalled_since().map(|_| STALLED))),
         }
     }
 }
@@ -131,17 +137,33 @@ pub fn assign_slots(
 ) {
     let mut admission = Admission::new(settings, used);
     let mut line: Vec<&mut Entry> = entries.values_mut().collect();
+    let mut last_active = None;
     for entry in &mut line {
-        let fetched = entry
-            .engine
-            .as_ref()
-            .and_then(|view| view.stats.live.as_ref())
-            .map_or(0, |live| live.snapshot.fetched_bytes);
-        entry.activity.observe(entry.slot, fetched, now);
+        if entry.slot != Slot::Active {
+            continue;
+        }
+        let sample = entry.engine.as_ref().and_then(|view| {
+            let live = view.stats.live.as_ref()?;
+            Some((live.snapshot.fetched_bytes, view.stats.progress_bytes))
+        });
+        entry.activity.observe(sample, now);
+        if entry.activity.stalled_since().is_none() {
+            last_active = last_active.max(Some(entry.queue_rank));
+        }
     }
-    line.sort_by_key(|entry| (entry.activity.retry_at, entry.queue_rank, entry.record.added_at));
+    line.sort_by_key(|entry| {
+        let retry = matches!(entry.activity, Activity::RetryAt(_));
+        let rank = if retry { last_active.unwrap_or(entry.queue_rank).max(entry.queue_rank) } else { entry.queue_rank };
+        (entry.activity.stalled_since().is_some(), rank, retry, entry.queue_rank, entry.record.added_at)
+    });
     for entry in line {
         let protected = prebuffering.contains(&entry.record.info_hash);
         entry.slot = slot(entry, settings, &mut admission, now, protected, paused);
+        match entry.slot {
+            Slot::Active if !matches!(entry.activity, Activity::RetryAt(_)) => {}
+            Slot::Queued(_) if entry.activity.stalled_since().is_some() => entry.activity = Activity::RetryAt(now + RETRY_SECS),
+            Slot::Queued(_) if matches!(entry.activity, Activity::RetryAt(_)) => {}
+            _ => entry.activity = Activity::Idle,
+        }
     }
 }

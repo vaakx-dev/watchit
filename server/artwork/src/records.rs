@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use watchit_core::AppResult;
 
 use crate::key::ImageKey;
+use crate::settings::ImageSettings;
 
 const DAY_MS: f64 = 86_400_000.0;
 
@@ -15,6 +16,31 @@ pub(crate) struct ImageRecord {
     pub retry_at: i64,
     pub failures: i64,
     pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Freshness {
+    Fresh,
+    Stale,
+    Expired,
+}
+
+impl ImageRecord {
+    pub fn freshness(&self, settings: ImageSettings, now: i64) -> Freshness {
+        let Some(fetched_at) = self.fetched_at.filter(|_| self.bytes > 0) else {
+            return Freshness::Expired;
+        };
+        let age = now.saturating_sub(fetched_at);
+        let lifetime = settings.lifetime_ms(self.key.jitter());
+        if (0..lifetime).contains(&age) {
+            return Freshness::Fresh;
+        }
+        let stale = settings.stale_ms();
+        if stale > 0 && (lifetime..=lifetime + stale).contains(&age) {
+            return Freshness::Stale;
+        }
+        Freshness::Expired
+    }
 }
 
 const COLUMNS: &str = "key, source_url, bytes, fetched_at, accessed_at, retry_at, failures, error";
@@ -74,8 +100,10 @@ pub(crate) fn many(conn: &Connection, keys: &[ImageKey]) -> AppResult<Vec<ImageR
 }
 
 pub(crate) fn stored(conn: &Connection, key: &ImageKey, bytes: i64, fetched_at: i64, accessed_at: i64) -> AppResult<()> {
-    conn.prepare_cached("UPDATE images SET bytes = ?2, fetched_at = ?3, accessed_at = ?4, retry_at = 0, failures = 0, error = NULL WHERE key = ?1")?
-        .execute(params![key.as_str(), bytes, fetched_at, accessed_at])?;
+    conn.prepare_cached(
+        "UPDATE images SET bytes = ?2, fetched_at = ?3, accessed_at = MAX(accessed_at, ?4), retry_at = 0, failures = 0, error = NULL WHERE key = ?1",
+    )?
+    .execute(params![key.as_str(), bytes, fetched_at, accessed_at])?;
     Ok(())
 }
 

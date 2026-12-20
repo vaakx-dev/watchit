@@ -1,4 +1,5 @@
-import { App } from '../app';
+import { App, preload_route } from '../app';
+import { prefetch_fresh } from '../catalog/client';
 import { use_resource } from '../catalog/api';
 import { CatalogStatus } from '../catalog/components/status';
 import { Brand } from '../shell/brand';
@@ -7,9 +8,17 @@ import { WindowStrip } from '../title_bar/window_strip';
 import { ProfilePicker } from './profile_picker';
 import type { Profile, SessionState } from './types';
 
+const PROFILES = '/api/profiles';
+const SESSION = '/api/session';
+
+async function preload_profiles() {
+  const [profiles, session] = await Promise.all([prefetch_fresh<Profile[]>(PROFILES), prefetch_fresh<SessionState>(SESSION)]);
+  if (profiles && session?.profile) preload_route();
+}
+
 function ProfileGate() {
-  const profiles = use_resource<Profile[]>('/api/profiles', { cache: false });
-  const session = use_resource<SessionState>('/api/session', { cache: false });
+  const profiles = use_resource<Profile[]>(PROFILES, { cache: false });
+  const session = use_resource<SessionState>(SESSION, { cache: false });
   const failed = [profiles.resource, session.resource].find(resource => resource.status === 'error');
 
   function refresh() {
@@ -29,4 +38,4 @@ function ProfileGate() {
   </main>;
 }
 
-export { ProfileGate };
+export { preload_profiles, ProfileGate };

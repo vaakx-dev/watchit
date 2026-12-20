@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { remember, responses } from '../cache/responses';
-import { clear_fresh, prefetch_fresh, read, read_fresh } from './client';
+import { clear_fresh, prefetch_fresh, preload_page, read, read_fresh } from './client';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -77,23 +77,52 @@ describe('shared catalog reads', () => {
     await expect(read(url, new AbortController().signal)).resolves.toEqual(data);
   });
 
-  it('hands off a prefetched fresh read without issuing a duplicate request', async () => {
-    const url = '/api/torrents/search?test=handoff';
-    clear_fresh(url);
-    const data = { results: [{ info_hash: 'abc' }] };
-    let resolve_fetch!: (response: Response) => void;
-    const fetcher = vi.fn(() => new Promise<Response>(resolve => { resolve_fetch = resolve; }));
-    vi.stubGlobal('fetch', fetcher);
+  it('uses a completed page preload once, then refreshes from the server', async () => {
+    const url = '/api/catalog?test=first-page';
+    let revision = 1;
+    vi.stubGlobal('fetch', async () => Response.json({ revision }));
+    preload_page(url);
+    await vi.waitFor(() => expect(responses.get(url)).toEqual({ revision: 1 }));
+    revision = 2;
+    await expect(read(url)).resolves.toEqual({ revision: 1 });
+    await expect(read(url)).resolves.toEqual({ revision: 2 });
+  });
 
-    prefetch_fresh(url);
-    const joined = read_fresh(url);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    resolve_fetch(new Response(JSON.stringify(data)));
-    await expect(joined).resolves.toEqual(data);
+  it.each([
+    { url: '/api/session', preload: prefetch_fresh, load: read_fresh },
+    { url: '/api/catalog?test=preload-remount', preload: preload_page, load: read },
+  ])('keeps the preload alive through subscriber cleanup for $url', async ({ url, preload, load }) => {
+    let revision = 0;
+    vi.stubGlobal('fetch', async () => Response.json({ revision: ++revision }));
+    const first = new AbortController();
+    preload(url);
+    const abandoned = load(url, first.signal);
+    first.abort();
+    const joined = load(url);
+    await expect(joined).resolves.toEqual({ revision: 1 });
+    await expect(abandoned).resolves.toEqual({ revision: 1 });
+    await expect(load(url)).resolves.toEqual({ revision: 2 });
+  });
 
-    await expect(read_fresh(url)).resolves.toEqual(data);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+  it('hands a completed fresh preload to one reader, then checks the session again', async () => {
+    const url = '/api/session?test=sign-out';
+    let profile: { id: number } | null = { id: 4 };
+    vi.stubGlobal('fetch', async () => Response.json({ profile }));
+    await prefetch_fresh(url);
+    profile = null;
+    await expect(read_fresh(url)).resolves.toEqual({ profile: { id: 4 } });
+    await expect(read_fresh(url)).resolves.toEqual({ profile: null });
+  });
+
+  it('does not restore an invalidated session from a late preload', async () => {
+    const url = '/api/session?test=invalidated';
+    let profile: { id: number } | null = { id: 4 };
+    vi.stubGlobal('fetch', async () => Response.json({ profile }));
+    const loading = prefetch_fresh(url);
     clear_fresh(url);
+    profile = null;
+    await loading;
+    await expect(read_fresh(url)).resolves.toEqual({ profile: null });
   });
 
   it('keeps serving a remaining reader when another reader leaves', async () => {

@@ -13,10 +13,16 @@ use crate::download::{MAX_IMAGE_BYTES, Transport};
 use crate::encode::encode;
 use crate::failure::ImageFailure;
 use crate::key::ImageKey;
-use crate::records::{self, ImageRecord};
+use crate::records::{self, Freshness, ImageRecord};
 use crate::settings::ImageSettings;
 use crate::slots::Slots;
 
+#[cfg(test)]
+mod tests;
+
+pub(crate) const RETRY_MS: i64 = 60_000;
+const DAY_MS: i64 = 86_400_000;
+const MAX_PENDING_REFRESHES: usize = 100;
 const HOUR_MS: i64 = 3_600_000;
 const FULL: f64 = 0.9;
 const EVICTION_BATCH: usize = 1000;
@@ -27,7 +33,6 @@ pub(crate) struct Cached {
     pub fetched_at: i64,
     pub bytes: i64,
     pub stale: bool,
-    pub error: Option<ImageFailure>,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +42,13 @@ pub struct Fetched {
 }
 
 type Flight = Shared<BoxFuture<'static, Result<Cached, ImageFailure>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Priority {
+    Visible,
+    Prefetch,
+    Refresh(u64),
+}
 
 struct Request {
     flight: Flight,
@@ -119,9 +131,7 @@ pub(crate) fn clean_temp_files_except_pid(folder: &std::path::Path, active_pid: 
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "tmp")
-            && !active_pid.is_some_and(|pid| is_active_temp(&path, pid))
-        {
+        if path.extension().is_some_and(|extension| extension == "tmp") && !active_pid.is_some_and(|pid| is_active_temp(&path, pid)) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -162,7 +172,9 @@ impl Cache {
                 let freed = remove_images(&cache.folder)?;
                 records::clear_all(conn)?;
                 cache.used.store(0, Ordering::Relaxed);
+                let mut requests = cache.requests.lock().unwrap();
                 cache.generation.fetch_add(1, Ordering::Release);
+                requests.clear();
                 Ok(freed)
             })
             .await
@@ -180,61 +192,120 @@ impl Cache {
         self.folder.join(key.as_str())
     }
 
-    pub async fn get(self: &Arc<Self>, key: &ImageKey, background: bool) -> Result<Cached, ImageFailure> {
-        let flight = {
-            let mut requests = self.requests.lock().unwrap();
-            match requests.get(key) {
-                Some(request) => {
-                    if !background && request.background.swap(false, Ordering::Relaxed) {
-                        request.promoted.notify_one();
-                    }
-                    request.flight.clone()
-                }
-                None => {
-                    let flag = Arc::new(AtomicBool::new(background));
-                    let promoted = Arc::new(Notify::new());
-                    let task = tokio::spawn({
-                        let cache = self.clone();
-                        let (key, flag, promoted) = (key.clone(), flag.clone(), promoted.clone());
-                        async move {
-                            let result = cache.load(&key, &flag, &promoted).await;
-                            cache.requests.lock().unwrap().remove(&key);
-                            result
-                        }
-                    });
-                    let flight = async move { task.await.unwrap_or_else(|_| Err(ImageFailure::unavailable("Image download stopped"))) }
-                        .boxed()
-                        .shared();
-                    requests.insert(
-                        key.clone(),
-                        Request {
-                            flight: flight.clone(),
-                            background: flag,
-                            promoted,
-                        },
-                    );
-                    flight
-                }
-            }
-        };
-        flight.await
-    }
-
-    async fn load(&self, key: &ImageKey, background: &AtomicBool, promoted: &Notify) -> Result<Cached, ImageFailure> {
-        let generation = self.generation.load(Ordering::Acquire);
+    async fn lookup(&self, key: &ImageKey) -> Result<(ImageRecord, bool), ImageFailure> {
         let lookup = key.clone();
         let record = self
             .db
             .run(move |conn| records::get(conn, &lookup))
             .await?
             .ok_or_else(|| ImageFailure::not_found("Image not found."))?;
-        let settings = self.settings();
-        let lifetime = settings.lifetime_ms(key.jitter());
         let path = self.path(key);
         let resident = record.fetched_at.is_some() && record.bytes > 0 && file_size(&path).await == Some(record.bytes);
-        let age = record.fetched_at.map(|fetched_at| now_ms() - fetched_at);
-        if resident && age.is_some_and(|age| (0..lifetime).contains(&age)) {
-            return Ok(self.serve(&record, background.load(Ordering::Relaxed), false, None));
+        Ok((record, resident))
+    }
+
+    pub async fn image(self: &Arc<Self>, key: &ImageKey) -> Result<Cached, ImageFailure> {
+        let generation = self.generation.load(Ordering::Acquire);
+        let (record, resident) = self.lookup(key).await?;
+        self.serve_or_fetch(&record, resident, generation).await
+    }
+
+    async fn serve_or_fetch(self: &Arc<Self>, record: &ImageRecord, resident: bool, generation: u64) -> Result<Cached, ImageFailure> {
+        let key = &record.key;
+        let now = now_ms();
+        let freshness = record.freshness(self.settings(), now);
+        if !resident || freshness == Freshness::Expired || generation != self.generation.load(Ordering::Acquire) {
+            return self.request(key, Priority::Visible)?.await;
+        }
+        if freshness == Freshness::Stale && record.retry_at <= now && !self.full() {
+            drop(self.request(key, Priority::Refresh(generation)));
+        }
+        Ok(self.serve(record, false, freshness == Freshness::Stale))
+    }
+
+    pub async fn prefetch(self: &Arc<Self>, key: &ImageKey) -> Result<Cached, ImageFailure> {
+        self.request(key, Priority::Prefetch)?.await
+    }
+
+    fn request(self: &Arc<Self>, key: &ImageKey, priority: Priority) -> Result<Flight, ImageFailure> {
+        let background = priority != Priority::Visible;
+        let mut requests = self.requests.lock().unwrap();
+        let generation = self.generation.load(Ordering::Acquire);
+        if let Priority::Refresh(previous) = priority
+            && previous != generation
+        {
+            return Err(ImageFailure::deferred("Image cache cleared", 0));
+        }
+        if let Some(request) = requests.get(key) {
+            if !background && request.background.swap(false, Ordering::Relaxed) {
+                request.promoted.notify_one();
+            }
+            return Ok(request.flight.clone());
+        }
+        if matches!(priority, Priority::Refresh(_)) && requests.len() >= MAX_PENDING_REFRESHES {
+            return Err(ImageFailure::unavailable("Image refresh queue is full"));
+        }
+        let flag = Arc::new(AtomicBool::new(background));
+        let promoted = Arc::new(Notify::new());
+        let task = tokio::spawn({
+            let cache = self.clone();
+            let (key, flag, promoted) = (key.clone(), flag.clone(), promoted.clone());
+            async move {
+                let result = cache.load(&key, &flag, &promoted, generation).await;
+                let mut requests = cache.requests.lock().unwrap();
+                if generation != cache.generation.load(Ordering::Acquire) {
+                    return Err(ImageFailure::deferred("Image cache cleared", 0));
+                }
+                requests.remove(&key);
+                result
+            }
+        });
+        let flight = async move { task.await.unwrap_or_else(|_| Err(ImageFailure::unavailable("Image download stopped"))) }
+            .boxed()
+            .shared();
+        requests.insert(
+            key.clone(),
+            Request {
+                flight: flight.clone(),
+                background: flag,
+                promoted,
+            },
+        );
+        Ok(flight)
+    }
+
+    async fn record_failure(&self, key: &ImageKey, failure: ImageFailure, generation: u64) -> AppResult<()> {
+        let _commit = self.commits.lock().await;
+        if generation != self.generation.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let settings = self.settings();
+        let key = key.clone();
+        self.db
+            .run(move |conn| {
+                let Some(record) = records::get(conn, &key)? else { return Ok(()) };
+                let now = now_ms();
+                let retry_at = if failure.permanent() {
+                    now + settings.permanent_retry_ms()
+                } else {
+                    let backoff = RETRY_MS.saturating_mul(1 << record.failures.clamp(0, 20)).min(DAY_MS);
+                    (now + backoff).max(failure.retry_at())
+                };
+                records::failed(conn, &key, retry_at, failure.message())
+            })
+            .await
+    }
+
+    async fn load(&self, key: &ImageKey, background: &AtomicBool, promoted: &Notify, generation: u64) -> Result<Cached, ImageFailure> {
+        let (record, resident) = self.lookup(key).await?;
+        if resident && record.freshness(self.settings(), now_ms()) == Freshness::Fresh {
+            return Ok(self.serve(&record, background.load(Ordering::Relaxed), false));
+        }
+        if record.retry_at > now_ms() {
+            return Err(ImageFailure::deferred(
+                record.error.unwrap_or_else(|| "Image retry pending".into()),
+                record.retry_at,
+            ));
         }
         if !resident && record.fetched_at.is_some() {
             let _commit = self.commits.lock().await;
@@ -242,19 +313,10 @@ impl Cache {
                 self.forget(vec![(record.key.clone(), record.bytes)]).await?;
             }
         }
-        match self.refresh(&record, resident, background, promoted, generation).await {
-            Ok(cached) => Ok(cached),
-            Err(failure) => {
-                let within = age.is_some_and(|age| age >= 0 && age <= lifetime + settings.stale_ms());
-                if resident && settings.max_stale_days > 0.0 && within && file_size(&path).await == Some(record.bytes) {
-                    return Ok(self.serve(&record, background.load(Ordering::Relaxed), true, Some(failure)));
-                }
-                Err(failure)
-            }
-        }
+        self.refresh(&record, resident, background, promoted, generation).await
     }
 
-    fn serve(&self, record: &ImageRecord, background: bool, stale: bool, error: Option<ImageFailure>) -> Cached {
+    fn serve(&self, record: &ImageRecord, background: bool, stale: bool) -> Cached {
         let now = now_ms();
         if !background && now - record.accessed_at >= HOUR_MS {
             let db = self.db.clone();
@@ -271,7 +333,6 @@ impl Cache {
             fetched_at,
             bytes: record.bytes,
             stale,
-            error,
         }
     }
 
@@ -284,19 +345,32 @@ impl Cache {
         generation: u64,
     ) -> Result<Cached, ImageFailure> {
         let limit = (self.settings().limit_bytes().max(0) as usize).min(MAX_IMAGE_BYTES);
-        let downloaded = {
-            let _slot = self.slots.download(background.load(Ordering::Relaxed), promoted).await;
-            self.transport.download(&record.source_url, limit).await?
-        };
-        let encoded = {
-            let _permit = self.slots.encode().await;
-            tokio::task::spawn_blocking(move || encode(&downloaded))
-                .await
-                .map_err(|_| ImageFailure::unavailable("Image encoding stopped"))??
-        };
+        let encoded = self
+            .slots
+            .process(background.load(Ordering::Relaxed), promoted, async |download| {
+                if self.generation.load(Ordering::Acquire) != generation {
+                    return Err(ImageFailure::deferred("Image cache cleared", 0));
+                }
+                if background.load(Ordering::Relaxed) && self.full() {
+                    return Err(ImageFailure::deferred("Image cache is full", 0));
+                }
+                let downloaded = self.transport.download(&record.source_url, limit).await?;
+                let _permit = self.slots.encode(download).await;
+                tokio::task::spawn_blocking(move || encode(&downloaded))
+                    .await
+                    .map_err(|_| ImageFailure::unavailable("Image encoding stopped"))?
+            })
+            .await;
+        if let Err(failure) = &encoded
+            && !failure.is_deferred()
+            && let Err(error) = self.record_failure(&record.key, failure.clone(), generation).await
+        {
+            tracing::warn!(%error, "image failure not saved");
+        }
+        let encoded = encoded?;
         let _commit = self.commits.lock().await;
         if self.generation.load(Ordering::Acquire) != generation {
-            return Err(ImageFailure::unavailable("Image cache cleared"));
+            return Err(ImageFailure::deferred("Image cache cleared", 0));
         }
         let bytes = encoded.len() as i64;
         let growth = bytes - if resident { record.bytes } else { 0 };
@@ -307,11 +381,7 @@ impl Cache {
         let fetched_at = now_ms();
         let accessed_at = if background { record.accessed_at } else { fetched_at };
         let key = record.key.clone();
-        if let Err(error) = self
-            .db
-            .run(move |conn| records::stored(conn, &key, bytes, fetched_at, accessed_at))
-            .await
-        {
+        if let Err(error) = self.db.run(move |conn| records::stored(conn, &key, bytes, fetched_at, accessed_at)).await {
             if !resident {
                 let _ = tokio::fs::remove_file(&path).await;
             }
@@ -327,14 +397,13 @@ impl Cache {
             fetched_at,
             bytes,
             stale: false,
-            error: None,
         })
     }
 
     fn add_used(&self, delta: i64) {
-        let _ = self.used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-            Some(used.saturating_add(delta).max(0))
-        });
+        let _ = self
+            .used
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| Some(used.saturating_add(delta).max(0)));
     }
 
     async fn resync_used(&self) -> Result<i64, ImageFailure> {
@@ -410,7 +479,7 @@ impl Cache {
             return Ok(());
         }
         if background {
-            return Err(ImageFailure::rejected("Image cache is full"));
+            return Err(ImageFailure::deferred("Image cache is full", 0));
         }
         let target = limit as f64 * FULL;
         self.evict_to(Some(key), growth, target).await?;

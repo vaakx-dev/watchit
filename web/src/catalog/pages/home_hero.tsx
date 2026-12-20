@@ -11,7 +11,7 @@ import type { Library } from '../../library/use_library';
 
 const PICKS = 5;
 const SWIPE_THRESHOLD_PX = 42;
-const HERO_QUERY = { hide: [...STATUSES], hero: true };
+export const HERO_QUERY = { hide: [...STATUSES], hero: true };
 
 function Reason({ pick }: { pick: TrendingEntry }) {
   return <><strong>#{pick.rank} trending</strong> in {pick.kind === 'movie' ? 'Movies' : 'Series'}</>;

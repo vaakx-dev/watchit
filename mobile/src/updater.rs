@@ -16,11 +16,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const REPO: &str = "vaakx-dev/watchit";
 const USER_AGENT: &str = "watchit-mobile";
-const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UPDATES_DIR: &str = "updates";
 const APK_FILE: &str = "watchit-update.apk";
 const APK_PART_FILE: &str = "watchit-update.apk.part";
-const NIGHTLY_STATE_FILE: &str = "nightly-release.json";
 const STABLE_ASSET: &str = "watchit-android.apk";
 const NIGHTLY_ASSET: &str = "watchit-android-nightly.apk";
 const MANIFEST_FILE: &str = "release.json";
@@ -104,12 +102,6 @@ pub struct UpdateInfo {
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct NightlyRecord {
-    pub tag: String,
-    pub published_at: String,
-}
-
 pub fn manifest_url(channel: Channel) -> String {
     match channel {
         Channel::Stable => {
@@ -156,7 +148,8 @@ pub fn strip_version_prefix(tag: &str) -> &str {
 }
 
 pub fn is_newer_stable(current: &str, latest_tag: &str) -> bool {
-    let Ok(current_ver) = Version::parse(strip_version_prefix(current)) else {
+    let base = current.split_once("-nightly.").map_or(current, |(base, _)| base);
+    let Ok(current_ver) = Version::parse(strip_version_prefix(base)) else {
         return false;
     };
     let Ok(latest_ver) = Version::parse(strip_version_prefix(latest_tag)) else {
@@ -220,7 +213,6 @@ pub fn build_update_info(
     manifest: &ReleaseManifest,
     channel: Channel,
     current_version: &str,
-    last_nightly: Option<&NightlyRecord>,
 ) -> Result<UpdateInfo, String> {
     let asset = select_apk_asset(&manifest.assets, channel)
         .ok_or_else(|| "No Android APK asset found in release manifest".to_string())?;
@@ -236,12 +228,7 @@ pub fn build_update_info(
     };
     let available = match channel {
         Channel::Stable => is_newer_stable(current_version, &latest_version),
-        Channel::Nightly => match last_nightly {
-            Some(record) => {
-                record.tag != manifest.tag || record.published_at != manifest.published_at
-            }
-            None => true,
-        },
+        Channel::Nightly => watchit_server::about::is_newer_nightly(current_version, &latest_version),
     };
     Ok(UpdateInfo {
         available,
@@ -309,17 +296,6 @@ async fn fetch_manifest(client: &Client, channel: Channel) -> Result<ReleaseMani
         .json::<ReleaseManifest>()
         .await
         .map_err(|err| err.to_string())
-}
-
-fn load_nightly_record(dir: &Path) -> Option<NightlyRecord> {
-    let raw = fs::read_to_string(dir.join(NIGHTLY_STATE_FILE)).ok()?;
-    serde_json::from_str(&raw).ok()
-}
-
-fn save_nightly_record(dir: &Path, record: &NightlyRecord) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
-    let payload = serde_json::to_string_pretty(record).map_err(|err| err.to_string())?;
-    fs::write(dir.join(NIGHTLY_STATE_FILE), payload).map_err(|err| err.to_string())
 }
 
 fn cached_apk_path(cache_dir: &Path) -> PathBuf {
@@ -456,19 +432,19 @@ fn launch_installer(_apk_path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn check_android_update(
-    app: AppHandle,
-    channel: Option<String>,
-) -> Result<UpdateInfo, String> {
+pub async fn check_android_update(app: AppHandle, channel: Option<String>, switched: Option<bool>) -> Result<UpdateInfo, String> {
     let parsed_channel = Channel::parse(channel.as_deref())?;
+    if switched == Some(true) {
+        let cache_dir = app.path().app_cache_dir().map_err(|err| err.to_string())?;
+        if let Err(error) = fs::remove_file(cached_apk_path(&cache_dir)) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error.to_string());
+            }
+        }
+    }
     let client = release_client()?;
     let manifest = fetch_manifest(&client, parsed_channel).await?;
-    let last_nightly = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .and_then(|dir| load_nightly_record(&dir));
-    let info = build_update_info(&manifest, parsed_channel, CURRENT_VERSION, last_nightly.as_ref())?;
+    let info = build_update_info(&manifest, parsed_channel, watchit_server::about::version())?;
     remember_expected_sha256(&info.download_url, &info.sha256);
     Ok(info)
 }
@@ -477,8 +453,7 @@ pub async fn check_android_update(
 pub async fn download_android_update(app: AppHandle, url: String) -> Result<String, String> {
     let valid_url = validate_download_url(&url)?;
     let client = release_client()?;
-    let is_nightly = valid_url.as_str().contains("nightly");
-    let channel = if is_nightly {
+    let channel = if valid_url.as_str().contains("nightly") {
         Channel::Nightly
     } else {
         Channel::Stable
@@ -486,17 +461,6 @@ pub async fn download_android_update(app: AppHandle, url: String) -> Result<Stri
     let expected_sha256 = resolve_expected_sha256(&client, &valid_url, channel).await?;
     let cache_dir = app.path().app_cache_dir().map_err(|err| err.to_string())?;
     let apk_path = download_apk(&app, &client, &valid_url, &expected_sha256, &cache_dir).await?;
-    if is_nightly {
-        if let Ok(manifest) = fetch_manifest(&client, Channel::Nightly).await {
-            if let Ok(data_dir) = app.path().app_data_dir() {
-                let record = NightlyRecord {
-                    tag: manifest.tag,
-                    published_at: manifest.published_at,
-                };
-                let _ = save_nightly_record(&data_dir, &record);
-            }
-        }
-    }
     Ok(apk_path.to_string_lossy().into_owned())
 }
 

@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { native_set_system_bars_theme } from './platform/android_player';
-import { ProfileGate } from './profiles/profile_gate';
+import { preload_profiles, ProfileGate } from './profiles/profile_gate';
 import { listen_for_install } from './pwa/install';
 import { register_service_worker } from './pwa/register';
 import { mark_frame } from './title_bar/frame';
@@ -24,6 +24,7 @@ import './profiles/profiles.css';
 import './styles/loading.css';
 import './title_bar/title_bar.css';
 
+void preload_profiles();
 init_accent_theme();
 void native_set_system_bars_theme('dark');
 mark_frame();

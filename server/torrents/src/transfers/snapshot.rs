@@ -49,6 +49,7 @@ pub fn snapshot(entry: &Entry) -> Transfer {
             state: State::Moving,
             error: None,
             verification_progress: None,
+            stalled_since: None,
             download_bps: 0,
             upload_bps: 0,
             peers: 0,
@@ -60,9 +61,12 @@ pub fn snapshot(entry: &Entry) -> Transfer {
     let state = state(entry, &progress);
     let live = progress.stats.as_ref().and_then(|stats| stats.live.as_ref());
     let running = matches!(state, State::Downloading | State::Seeding);
-    let download_bps = live.filter(|_| running).map_or(0, |live| live.download_speed.as_bytes());
+    let stalled_since = entry.activity.stalled_since().filter(|_| state == State::Downloading);
+    let download_bps = live
+        .filter(|_| state == State::Downloading && stalled_since.is_none())
+        .map_or(0, |live| live.download_speed.as_bytes());
     let upload_bps = live.filter(|_| running).map_or(0, |live| live.upload_speed.as_bytes());
-    let eta_seconds = (state == State::Downloading && download_bps > 0).then(|| progress.remaining().div_ceil(download_bps));
+    let eta_seconds = (download_bps > 0).then(|| progress.remaining().div_ceil(download_bps));
     let files = entry
         .files
         .iter()
@@ -92,6 +96,7 @@ pub fn snapshot(entry: &Entry) -> Transfer {
             .as_ref()
             .filter(|_| state == State::Verifying)
             .map(|stats| ratio(stats.progress_bytes, stats.total_bytes)),
+        stalled_since,
         download_bps,
         upload_bps,
         peers: live.map_or(0, |live| live.snapshot.peer_stats.live),

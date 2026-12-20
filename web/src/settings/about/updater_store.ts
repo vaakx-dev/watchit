@@ -167,7 +167,7 @@ function map_android_info(info: AndroidUpdateInfo, auto_check: boolean, checked_
     tag: available ? info.tag : null,
     notes: info.release_notes.trim(),
     published_at: info.published_at,
-    download_url: info.download_url,
+    download_url: available ? info.download_url : null,
     progress: null,
     error: null,
     error_stage: null,
@@ -202,17 +202,25 @@ function is_cancel_error(cause: unknown): boolean {
 }
 
 async function run_android_check(channel: UpdateChannel): Promise<void> {
+  if (state.status === 'downloading') return;
   const request_id = ++android_request_id;
+  const switched = channel !== state.channel;
   set_state({
     ...state,
     channel,
+    available_version: null,
+    tag: null,
+    notes: '',
+    published_at: null,
+    download_url: null,
+    checked_at: switched ? null : state.checked_at,
     status: 'checking',
     error: null,
     error_stage: null,
     progress: null,
   });
   try {
-    const info = await check_android_update(channel);
+    const info = await check_android_update(channel, switched);
     if (android_request_id !== request_id) return;
     set_state(map_android_info(info, state.auto_check, Date.now()));
   } catch (cause) {
@@ -294,7 +302,7 @@ async function check_for_app_updates(): Promise<void> {
 }
 
 async function select_update_channel(channel: UpdateChannel): Promise<void> {
-  if (channel === state.channel) return;
+  if (channel === state.channel || state.status === 'downloading') return;
   if (state.platform === 'desktop') {
     const snapshot = await set_desktop_update_channel(channel);
     if (snapshot) set_state(map_desktop_state(snapshot, null));
@@ -378,7 +386,7 @@ async function apply_app_update(): Promise<void> {
     }
     return;
   }
-  if (state.platform === 'android') {
+  if (state.platform === 'android' && (state.status === 'ready' || state.error_stage === 'install')) {
     try {
       await invoke<void>('launch_android_update');
     } catch (cause) {
