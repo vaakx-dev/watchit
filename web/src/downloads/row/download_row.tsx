@@ -18,13 +18,14 @@ type Props = {
   name: ReactNode;
   sub: ReactNode;
   meta?: ReactNode;
+  detail?: string[];
   progress?: Transfer;
   trailing: (run: Run) => ReactNode;
   menu: RowMenu;
   reorder?: Reorder;
 };
 
-export function DownloadRow({ lead, name, sub, meta, progress, trailing, menu, reorder }: Props) {
+export function DownloadRow({ lead, name, sub, meta, detail, progress, trailing, menu, reorder }: Props) {
   const more = useRef<HTMLButtonElement>(null);
   const [anchor, set_anchor] = useState<MenuAnchor | null>(null);
   const [dialog, set_dialog] = useState<'delete' | 'replace' | null>(null);
@@ -72,6 +73,7 @@ export function DownloadRow({ lead, name, sub, meta, progress, trailing, menu, r
             aria-label={`More for ${menu.heading.name}`} title="More" onClick={open_from_button}><Ellipsis /></button>
         </>}
       </div>
+      {!!detail?.length && <p className="download-detail">{detail.map(text => <span key={text}>{text}</span>)}</p>}
     </div>
     {anchor && <ActionMenu heading={menu.heading} actions={actions} anchor={anchor} on_close={() => set_anchor(null)} />}
     {dialog === 'delete' && <DeleteDialog deletion={menu.deletion} on_close={() => set_dialog(null)} />}

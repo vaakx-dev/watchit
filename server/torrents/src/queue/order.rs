@@ -45,7 +45,7 @@ impl Transfers {
                 .ok_or_else(|| AppError::bad_request("Only downloads that haven't finished have a place in the queue."))?;
             let hash = line.remove(from);
             if let Some(entry) = entries.get_mut(&hash) {
-                entry.activity = Default::default();
+                entry.clear_recovery();
             }
             line.insert((position as usize).min(line.len()), hash);
             line.into_iter()

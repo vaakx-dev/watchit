@@ -47,9 +47,12 @@ impl Transfers {
                 }
                 entry.notification_paused = notification == Some(super::notification::DownloadAction::Pause);
                 entry.record.paused = paused;
-                entry.activity = Default::default();
+                entry.clear_recovery();
+                if paused && let Some(task) = entry.resolving.take() {
+                    task.abort();
+                }
             }
-            let refetch = resume && entry.handle.is_none() && entry.record.error.is_some();
+            let refetch = resume && entry.handle.is_none();
             let restart = entry
                 .handle
                 .clone()
@@ -203,7 +206,8 @@ impl Transfers {
         self.db.run(move |conn| super::store::delete(conn, &hash)).await?;
         let entry = {
             let mut entries = self.entries();
-            let Some(entry) = entries.remove(info_hash) else { return Ok(false) };
+            let Some(mut entry) = entries.remove(info_hash) else { return Ok(false) };
+            entry.clear_recovery();
             for other in entries.values_mut() {
                 other.replacements.remove(info_hash);
             }

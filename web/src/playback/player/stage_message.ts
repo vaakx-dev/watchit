@@ -73,11 +73,16 @@ function stage_loading_layout(input: StageLoadingInput): StageLoadingLayout {
   return { message, show_status_card: true, show_center_controls: false, inline_buffering: false };
 }
 
+function peer_parts(count: number | null) {
+  if (count === null) return [];
+  return [count === 1 ? '1 peer' : `${count} peers`];
+}
+
 function transfer_meta_parts(transfer: Transfer) {
-  const peers = `${transfer.peers} ${transfer.peers === 1 ? 'peer' : 'peers'}`;
-  if (transfer.state === 'metadata') return [peers];
   if (transfer.state === 'completed' || transfer.state === 'seeding') return [];
-  return [peers, speed(transfer.download_bps), percent(transfer.progress)];
+  const peers = peer_parts(transfer.peers);
+  if (transfer.state === 'metadata') return peers;
+  return [...peers, speed(transfer.download_bps), percent(transfer.progress)];
 }
 
 function buffering_pill_text({ message, transfer, switched }: BufferingPillInput) {
@@ -87,5 +92,5 @@ function buffering_pill_text({ message, transfer, switched }: BufferingPillInput
   return message;
 }
 
-export { buffering_pill_text, stage_loading_layout, stage_locks_hud, stage_message };
+export { buffering_pill_text, peer_parts, stage_loading_layout, stage_locks_hud, stage_message, transfer_meta_parts };
 export type { StageHudInput, StageLoadingInput, StageLoadingLayout };

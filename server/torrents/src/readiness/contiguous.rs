@@ -25,17 +25,15 @@ pub fn geometry(handle: &Handle, file: usize) -> Option<Geometry> {
         .flatten()
 }
 
-pub fn contiguous_from(session: &Arc<Session>, handle: &Handle, geometry: &Geometry, position: u64) -> u64 {
-    let Ok((haves, total)) = Api::new(Arc::clone(session), None).api_dump_haves(TorrentIdOrHash::Hash(handle.info_hash())) else {
-        return 0;
-    };
+pub fn contiguous_from(session: &Arc<Session>, handle: &Handle, geometry: &Geometry, position: u64) -> Option<u64> {
+    let (haves, total) = Api::new(Arc::clone(session), None).api_dump_haves(TorrentIdOrHash::Hash(handle.info_hash())).ok()?;
     let absolute = geometry.file_offset + position.min(geometry.file_len);
     let first = (absolute / geometry.piece_len) as usize;
     let total = total as usize;
-    if first >= total || !haves[first] {
-        return 0;
+    if first >= total {
+        return None;
     }
     let missing = haves[first..].first_zero().map_or(total, |gap| first + gap);
     let end = (missing as u64 * geometry.piece_len).min(geometry.file_offset + geometry.file_len);
-    end.saturating_sub(absolute)
+    Some(end.saturating_sub(absolute))
 }

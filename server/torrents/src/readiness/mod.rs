@@ -1,4 +1,4 @@
-mod contiguous;
+pub(crate) mod contiguous;
 mod estimate;
 mod model;
 mod playhead;

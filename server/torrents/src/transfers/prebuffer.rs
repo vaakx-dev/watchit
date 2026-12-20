@@ -18,8 +18,7 @@ use crate::title_id::TitleId;
 const PREBUFFER_READY_BYTES: u64 = 16 * 1024 * 1024;
 const PREBUFFER_READY_RATIO: f64 = 0.10;
 const MAX_PREBUFFER_ATTEMPTS: usize = 3;
-const PREBUFFER_STALL_TIMEOUT: Duration = Duration::from_secs(30);
-const PREBUFFER_RESOLVE_TIMEOUT: Duration = Duration::from_secs(12);
+const PREBUFFER_STALL_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -426,7 +425,7 @@ impl Transfers {
     async fn buffer_source(self: &Arc<Self>, title_id: &str, hash: &str, index: Option<usize>) -> AppResult<()> {
         let pick = Pick::files_or(title_id, index.map(|index| vec![index]), Choice::Main);
         self.add_prebuffer(hash, pick).await?;
-        self.wait_for_metadata(hash, PREBUFFER_RESOLVE_TIMEOUT).await?;
+        self.wait_for_metadata(hash, PREBUFFER_STALL_TIMEOUT).await?;
         if let Some(index) = index
             && self.select_prebuffer_file(hash, index)?
         {

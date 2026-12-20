@@ -241,6 +241,7 @@ impl Transfers {
                 only_files: entry.files.iter().map(|file| file.index).collect(),
                 paused: entry.record.paused || entry.record.kind == Kind::Download,
                 trackers: entry.record.trackers.clone(),
+                tracker_handoff: entry.tracker_handoff.clone(),
             }
         };
         let handle = engine::add_resolved(&self.session, &metadata, request).await?;

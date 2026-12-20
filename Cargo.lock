@@ -3349,7 +3349,7 @@ dependencies = [
 [[package]]
 name = "librqbit"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -3412,7 +3412,7 @@ dependencies = [
 [[package]]
 name = "librqbit-bencode"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "arrayvec",
@@ -3428,7 +3428,7 @@ dependencies = [
 [[package]]
 name = "librqbit-buffers"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "bytes",
  "librqbit-clone-to-owned",
@@ -3439,7 +3439,7 @@ dependencies = [
 [[package]]
 name = "librqbit-clone-to-owned"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "bytes",
 ]
@@ -3447,7 +3447,7 @@ dependencies = [
 [[package]]
 name = "librqbit-core"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3476,7 +3476,7 @@ dependencies = [
 [[package]]
 name = "librqbit-dht"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "backon",
@@ -3523,7 +3523,7 @@ dependencies = [
 [[package]]
 name = "librqbit-lsd"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "atoi",
@@ -3542,7 +3542,7 @@ dependencies = [
 [[package]]
 name = "librqbit-peer-protocol"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "bitvec",
@@ -3562,7 +3562,7 @@ dependencies = [
 [[package]]
 name = "librqbit-sha1-wrapper"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "assert_cfg",
  "aws-lc-rs",
@@ -3571,13 +3571,14 @@ dependencies = [
 [[package]]
 name = "librqbit-tracker-comms"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "async-stream",
  "backon",
  "byteorder",
  "futures",
+ "httpdate",
  "itertools",
  "librqbit-bencode",
  "librqbit-buffers",
@@ -3599,7 +3600,7 @@ dependencies = [
 [[package]]
 name = "librqbit-upnp"
 version = "9.0.1"
-source = "git+https://github.com/vaakx-dev/rqbit?rev=38e884e1aff0d9ba1d2e7ed2122e90446dac6140#38e884e1aff0d9ba1d2e7ed2122e90446dac6140"
+source = "git+https://github.com/vaakx-dev/rqbit?rev=ef44cf9268d69b35e2d1bb6d9546e4efef539b7d#ef44cf9268d69b35e2d1bb6d9546e4efef539b7d"
 dependencies = [
  "anyhow",
  "bstr",
@@ -7708,7 +7709,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-artwork"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "fast_image_resize",
@@ -7733,7 +7734,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-catalog"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "chrono",
@@ -7753,7 +7754,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-core"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7772,7 +7773,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-desktop"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "anyhow",
  "cc",
@@ -7794,7 +7795,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-library"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "chrono",
@@ -7809,7 +7810,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-party"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7828,7 +7829,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-playback"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "reqwest 0.12.28",
@@ -7844,7 +7845,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-profiles"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7866,7 +7867,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-remote"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "if-addrs",
@@ -7880,7 +7881,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-server"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7911,7 +7912,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-sync"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -7934,7 +7935,7 @@ dependencies = [
 
 [[package]]
 name = "watchit-torrents"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "anyhow",
  "async-trait",

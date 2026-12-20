@@ -21,7 +21,8 @@ impl Transfers {
             }
             entry.library = library.remove(&hash).unwrap_or_default();
             entry.queue_rank = ranks.get(&hash).copied().unwrap_or_else(|| queue::next_rank(&self.entries()));
-            let retry = entry.record.error.is_none();
+            let retry = entry.record.error.is_none()
+                || matches!(entry.record.trackers, engine::Trackers::Magnet(_) | engine::Trackers::Public(_));
             self.entries().insert(hash.clone(), entry);
             match engine::cached_metadata(&self.session, &self.session_folder, &hash).await {
                 Ok(metadata) => {

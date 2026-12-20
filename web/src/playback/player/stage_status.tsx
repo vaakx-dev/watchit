@@ -1,11 +1,11 @@
-import { percent, speed } from '../../torrents/format';
+import { transfer_meta_parts } from './stage_message';
 import type { Transfer } from '../../torrents/types';
 import { ReadinessNote } from '../../downloads/readiness/readiness_note';
 
 function TransferLine({ transfer }: { transfer: Transfer }) {
-  if (transfer.state === 'metadata') return <p className="stage-status-meta">Fetching torrent details · {transfer.peers} {transfer.peers === 1 ? 'peer' : 'peers'}</p>;
-  if (transfer.state === 'completed' || transfer.state === 'seeding') return null;
-  return <p className="stage-status-meta">{transfer.peers} {transfer.peers === 1 ? 'peer' : 'peers'} · {speed(transfer.download_bps)} · {percent(transfer.progress)}</p>;
+  const parts = transfer_meta_parts(transfer);
+  const details = transfer.state === 'metadata' ? ['Fetching torrent details', ...parts] : parts;
+  return details.length ? <p className="stage-status-meta">{details.join(' · ')}</p> : null;
 }
 
 type Props = { message: string | null; error: string | null; transfer: Transfer | null; switched: string | null; starting: boolean; on_sources: () => void; on_retry?: () => void };

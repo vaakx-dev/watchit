@@ -1,10 +1,7 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use watchit_core::{AppError, AppResult};
-
-const RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 use super::entry::Entry;
 use super::model::{Kind, Transfer};
@@ -161,7 +158,7 @@ impl Transfers {
                     Owner::Viewer(lease) => {
                         entry.hold_lease(lease, now());
                     }
-                    Owner::Prebuffer => {}
+                    Owner::Prebuffer => entry.clear_recovery(),
                 }
                 entry.record.kind = entry.record.kind.max(kind);
                 entry.record.notify_when_ready |= notify_when_ready;
@@ -226,17 +223,18 @@ impl Transfers {
     pub fn fetch_metadata(self: &Arc<Self>, info_hash: &str) {
         let mut entries = self.entries();
         let Some(entry) = entries.get_mut(info_hash) else { return };
-        if entry.handle.is_some() || entry.resolving.is_some() || entry.relocation.is_some() {
+        if entry.record.paused || entry.handle.is_some() || entry.resolving.is_some() || entry.relocation.is_some() {
             return;
         }
         entry.record.error = None;
         let trackers = entry.record.trackers.clone();
+        let handoff = entry.tracker_handoff.get_or_insert_default().clone();
         let transfers = Arc::clone(self);
         let hash = info_hash.to_owned();
         let task = tokio::spawn(async move {
-            let outcome = match tokio::time::timeout(RESOLVE_TIMEOUT, engine::resolve(&transfers.session, &hash, &trackers)).await {
-                Ok(result) => result.map_err(|error| AppError::internal(format!("{error:#}"))),
-                Err(_) => Err(AppError::internal("Timed out while fetching torrent metadata.")),
+            let outcome = tokio::select! {
+                _ = transfers.session.cancellation_token().cancelled() => return,
+                result = engine::resolve(&transfers.session, &hash, &trackers, handoff) => result.map_err(|error| AppError::internal(format!("{error:#}"))),
             };
             let _mutation = transfers.mutation(&hash).await;
             let current = transfers
@@ -288,6 +286,7 @@ impl Transfers {
                 only_files: files.iter().map(|file| file.index).collect(),
                 paused: entry.record.paused || entry.record.kind == Kind::Download,
                 trackers: entry.record.trackers.clone(),
+                tracker_handoff: entry.tracker_handoff.clone(),
             };
             (request, files)
         };

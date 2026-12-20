@@ -71,28 +71,86 @@ async fn stalled_download_yields_to_waiting_work_and_retries_when_capacity_retur
     assert_eq!(transfers.transfer(&first).unwrap().state, State::Downloading);
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Queued);
     transfers.reconcile(Default::default(), 1).await;
-    transfers.reconcile(Default::default(), 100).await;
+    transfers.reconcile(Default::default(), 10).await;
     let stalled = transfers.transfer(&first).unwrap();
     assert_eq!(stalled.state, State::Queued);
     assert!(stalled.error.is_some());
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Downloading);
-    transfers.reconcile(Default::default(), 161).await;
+    transfers.reconcile(Default::default(), 18).await;
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Downloading);
     transfers.remove(&next, false).await.unwrap();
-    transfers.reconcile(Default::default(), 162).await;
+    transfers.reconcile(Default::default(), 19).await;
     assert_eq!(transfers.transfer(&first).unwrap().state, State::Downloading);
-    transfers.reconcile(Default::default(), 163).await;
-    transfers.reconcile(Default::default(), 252).await;
+    transfers.reconcile(Default::default(), 20).await;
+    transfers.reconcile(Default::default(), 21).await;
     assert_eq!(transfers.transfer(&first).unwrap().stalled_since, None);
-    transfers.reconcile(Default::default(), 253).await;
+    transfers.reconcile(Default::default(), 22).await;
     let stalled = transfers.transfer(&first).unwrap();
     assert_eq!(stalled.state, State::Downloading);
-    assert_eq!(stalled.stalled_since, Some(163));
+    assert_eq!(stalled.stalled_since, Some(20));
     let mut stats = transfers.ready_handle(&first).await.unwrap().stats();
     stats.live.as_mut().unwrap().snapshot.fetched_bytes = 1;
     transfers.entries().get_mut(&first).unwrap().engine.as_mut().unwrap().stats = Arc::new(stats);
-    transfers.reconcile(Default::default(), 254).await;
-    assert_eq!(transfers.transfer(&first).unwrap().stalled_since, None);
+    transfers.reconcile(Default::default(), 23).await;
+    let resumed = transfers.transfer(&first).unwrap();
+    assert_eq!(resumed.stalled_since, None);
+    assert_eq!(resumed.recovery_attempts, None);
+    assert_eq!(resumed.retry_at, None);
+    transfers.session.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recovery_repeats_without_restarting_the_download() {
+    let folder = tempfile::tempdir().unwrap();
+    let transfers = setup(&folder).await;
+    let id = enqueue(&transfers, FILE).await;
+    transfers.reconcile(Default::default(), 0).await;
+    let handle = transfers.ready_handle(&id).await.unwrap();
+    let original = handle.live().unwrap();
+    for (time, attempts, next) in [
+        (1, None, None),
+        (2, None, None),
+        (3, Some(1), Some(11)),
+        (10, Some(1), Some(11)),
+        (11, Some(2), Some(19)),
+        (19, Some(3), Some(27)),
+        (27, Some(4), Some(35)),
+    ] {
+        transfers.reconcile(Default::default(), time).await;
+        let download = transfers.transfer(&id).unwrap();
+        assert_eq!(download.recovery_attempts, attempts);
+        assert_eq!(download.retry_at, next);
+        assert_eq!(download.state, State::Downloading);
+        assert!(Arc::ptr_eq(&original, &handle.live().unwrap()));
+    }
+    transfers.pause_all().await.unwrap();
+    transfers.reconcile(Default::default(), 35).await;
+    let paused = transfers.transfer(&id).unwrap();
+    assert_eq!(paused.state, State::Paused);
+    assert_eq!(paused.retry_at, None);
+    assert_eq!(paused.recovery_attempts, None);
+    transfers.remove(&id, false).await.unwrap();
+    assert!(transfers.transfer(&id).is_none());
+    transfers.session.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_file_does_not_report_recovery_or_spin_until_the_next_retry() {
+    let folder = tempfile::tempdir().unwrap();
+    let transfers = setup(&folder).await;
+    let id = enqueue(&transfers, FILE).await;
+    transfers.reconcile(Default::default(), 0).await;
+    transfers.reconcile(Default::default(), 1).await;
+    transfers.entries().get_mut(&id).unwrap().files[0].index = 1;
+    transfers.reconcile(Default::default(), 3).await;
+    let skipped = transfers.transfer(&id).unwrap();
+    assert_eq!(skipped.recovery_attempts, None);
+    assert_eq!(skipped.retry_at, Some(11));
+    transfers.entries().get_mut(&id).unwrap().files[0].index = 0;
+    transfers.reconcile(Default::default(), 4).await;
+    assert_eq!(transfers.transfer(&id).unwrap().recovery_attempts, None);
+    transfers.reconcile(Default::default(), 11).await;
+    assert_eq!(transfers.transfer(&id).unwrap().recovery_attempts, Some(1));
     transfers.session.stop().await;
 }
 
@@ -104,26 +162,43 @@ async fn stalled_download_rejoins_the_queue_ahead_of_new_work() {
     let first = enqueue(&transfers, FILE).await;
     transfers.reconcile(Default::default(), 0).await;
     transfers.reconcile(Default::default(), 1).await;
-    transfers.reconcile(Default::default(), 91).await;
+    transfers.reconcile(Default::default(), 3).await;
     let next = enqueue(&transfers, NEXT).await;
-    transfers.reconcile(Default::default(), 180).await;
+    transfers.reconcile(Default::default(), 10).await;
     assert_eq!(transfers.transfer(&first).unwrap().stalled_since, None);
     transfers.settings.write().unwrap().max_active = 2;
-    transfers.reconcile(Default::default(), 239).await;
+    transfers.reconcile(Default::default(), 17).await;
     let cooling = transfers.transfer(&first).unwrap();
     assert_eq!(cooling.state, State::Queued);
+    assert_eq!(cooling.retry_at, Some(18));
     assert!(cooling.error.is_some());
     transfers.settings.write().unwrap().max_active = 1;
-    transfers.reconcile(Default::default(), 240).await;
+    transfers.reconcile(Default::default(), 18).await;
     let waiting = transfers.transfer(&first).unwrap();
     assert_eq!(waiting.state, State::Queued);
+    assert_eq!(waiting.retry_at, None);
     assert_eq!(waiting.error, None);
     let last = Bytes::from_static(b"d4:infod6:lengthi1e4:name8:last.mp412:piece lengthi16384e6:pieces20:abcdefghijklmnopqrstee");
     let third = enqueue(&transfers, last).await;
     transfers.remove(&next, false).await.unwrap();
-    transfers.reconcile(Default::default(), 241).await;
+    transfers.reconcile(Default::default(), 19).await;
     assert_eq!(transfers.transfer(&first).unwrap().state, State::Downloading);
     assert_eq!(transfers.transfer(&third).unwrap().state, State::Queued);
+    transfers.session.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stalled_downloads_cannot_keep_a_third_download_waiting_forever() {
+    let folder = tempfile::tempdir().unwrap();
+    let transfers = setup(&folder).await;
+    transfers.settings.write().unwrap().max_active = 1;
+    let first = enqueue(&transfers, FILE).await;
+    let next = enqueue(&transfers, NEXT).await;
+    let last = enqueue(&transfers, Bytes::from_static(b"d4:infod6:lengthi1e4:name8:last.mp412:piece lengthi16384e6:pieces20:abcdefghijklmnopqrstee")).await;
+    for (time, active) in [(0, &first), (1, &first), (10, &next), (11, &next), (20, &last), (21, &last), (30, &first)] {
+        transfers.reconcile(Default::default(), time).await;
+        assert_eq!(transfers.transfer(active).unwrap().state, State::Downloading, "at {time}");
+    }
     transfers.session.stop().await;
 }
 
@@ -136,9 +211,9 @@ async fn moving_a_download_to_the_front_overrides_its_retry_delay() {
     let next = enqueue(&transfers, NEXT).await;
     transfers.reconcile(Default::default(), 0).await;
     transfers.reconcile(Default::default(), 1).await;
-    transfers.reconcile(Default::default(), 91).await;
+    transfers.reconcile(Default::default(), 10).await;
     transfers.move_in_queue(&first, 0).await.unwrap();
-    transfers.reconcile(Default::default(), 92).await;
+    transfers.reconcile(Default::default(), 11).await;
     assert_eq!(transfers.transfer(&first).unwrap().state, State::Downloading);
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Queued);
     transfers.session.stop().await;
@@ -152,17 +227,17 @@ async fn watching_clears_the_stall_and_restores_normal_queue_priority() {
     let first = enqueue(&transfers, FILE).await;
     transfers.reconcile(Default::default(), 0).await;
     transfers.reconcile(Default::default(), 1).await;
-    transfers.reconcile(Default::default(), 91).await;
+    transfers.reconcile(Default::default(), 3).await;
     assert_eq!(transfers.transfer(&first).unwrap().stalled_since, Some(1));
     transfers.settings.write().unwrap().while_watching = crate::bandwidth::WhileWatching::None;
     transfers.entries().get_mut(&first).unwrap().readers = 1;
-    transfers.reconcile(Default::default(), 92).await;
+    transfers.reconcile(Default::default(), 4).await;
     assert_eq!(transfers.transfer(&first).unwrap().stalled_since, None);
     let next = enqueue(&transfers, NEXT).await;
-    transfers.reconcile(Default::default(), 93).await;
+    transfers.reconcile(Default::default(), 5).await;
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Downloading);
     transfers.entries().get_mut(&first).unwrap().readers = 0;
-    transfers.reconcile(Default::default(), 94).await;
+    transfers.reconcile(Default::default(), 6).await;
     assert_eq!(transfers.transfer(&first).unwrap().state, State::Downloading);
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Queued);
     transfers.session.stop().await;

@@ -1,10 +1,12 @@
 use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
+use std::io::SeekFrom;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use librqbit::TorrentStatsState;
 use librqbit::limits::LimitsConfig;
+use tokio::io::AsyncSeekExt;
 
 use super::entry::Entry;
 use super::evict::{self, EvictPolicy, STREAM_CACHE_BUDGET_BYTES};
@@ -12,6 +14,7 @@ use super::{Transfers, now, store};
 use crate::bandwidth;
 use crate::engine::{self, Handle};
 use crate::queue;
+use crate::readiness::contiguous::{contiguous_from, geometry};
 
 const TICK: Duration = Duration::from_secs(1);
 const SAVE_INTERVAL: Duration = Duration::from_secs(15);
@@ -20,10 +23,19 @@ const WATCHED_INTERVAL: Duration = Duration::from_secs(30);
 enum Action {
     Pause(Handle),
     Resume(Handle),
+    Recover(String, Handle),
     SelectFiles(Handle, HashSet<usize>),
     Limit(Handle, LimitsConfig),
     Evict(String),
     Release(String),
+}
+
+fn update_discovery(entry: &Entry, handle: &Handle, stats: &librqbit::TorrentStats) {
+    if entry.activity.stalled_since().is_none() && handle.live().is_some_and(|live| live.has_pending_downloads()) {
+        handle.cancel_peer_discovery();
+    } else {
+        handle.request_peer_discovery_if_stalled(stats);
+    }
 }
 
 impl Transfers {
@@ -57,6 +69,9 @@ impl Transfers {
                 next_save = last + SAVE_INTERVAL;
                 self.persist_all().await;
             }
+        }
+        for entry in self.entries().values_mut() {
+            entry.clear_recovery();
         }
         self.persist_all().await;
     }
@@ -138,10 +153,16 @@ impl Transfers {
         let limits = bandwidth::steer_background(&entries, background);
         actions.extend(limits.into_iter().map(|(handle, limits)| Action::Limit(handle, limits)));
 
-        for entry in entries.values() {
+        for entry in entries.values_mut() {
+            if !entry.activity.recovering() {
+                entry.stop_recovery();
+            }
             let (Some(handle), Some(view)) = (entry.handle.clone(), entry.engine.as_ref()) else {
                 continue;
             };
+            if entry.recovery.is_some() && entry.activity.still_stalled(&view.stats) {
+                update_discovery(entry, &handle, &view.stats);
+            }
             let progress = entry.progress();
             let engine = progress.engine_state();
             if matches!(engine, Some(TorrentStatsState::Initializing { .. } | TorrentStatsState::Error)) {
@@ -154,6 +175,9 @@ impl Transfers {
             match (engine, entry.slot.runs()) {
                 (Some(TorrentStatsState::Live), false) => actions.push(Action::Pause(handle)),
                 (Some(TorrentStatsState::Paused), true) => actions.push(Action::Resume(handle)),
+                (Some(TorrentStatsState::Live), true) if entry.activity.reserve_recovery(current_time) => {
+                    actions.push(Action::Recover(entry.record.info_hash.clone(), handle));
+                }
                 _ => {}
             }
         }
@@ -170,6 +194,49 @@ impl Transfers {
         actions
     }
 
+    async fn recover(&self, hash: &str, handle: Handle) -> anyhow::Result<()> {
+        let _mutation = self.mutation(hash).await;
+        if self.prebuffers.contains_hash(hash) || self.bandwidth.background() == bandwidth::Background::Paused {
+            return Ok(());
+        }
+        let stats = handle.stats();
+        let file = {
+            let entries = self.entries();
+            let Some(entry) = entries.get(hash) else { return Ok(()) };
+            if entry.slot != queue::Slot::Active
+                || entry.record.paused
+                || entry.relocation.is_some()
+                || entry.readers > 0
+                || entry.has_leases()
+                || !entry.handle.as_ref().is_some_and(|current| Arc::ptr_eq(current, &handle))
+                || !entry.activity.still_stalled(&stats)
+            {
+                return Ok(());
+            }
+            queue::wanted_files(entry, &entry.progress()).into_iter().find(|index| !entry.file_complete(*index))
+        };
+        let Some(file) = file else { return Ok(()) };
+        let Some(layout) = geometry(&handle, file) else { return Ok(()) };
+        let Some(gap) = contiguous_from(&self.session, &handle, &layout, 0) else { return Ok(()) };
+        if gap >= layout.file_len {
+            return Ok(());
+        }
+        let mut priority = handle.clone().stream(file).await?;
+        priority.seek(SeekFrom::Start(gap)).await?;
+        let stats = handle.stats();
+        if let Some(entry) = self.entries().get_mut(hash)
+            && entry.activity.still_stalled(&stats)
+            && entry.handle.as_ref().is_some_and(|current| Arc::ptr_eq(current, &handle))
+        {
+            entry.recovery = Some(Box::new(priority));
+            update_discovery(entry, &handle, &stats);
+            if entry.activity.stalled_since().is_some() {
+                entry.activity.record_recovery();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn reconcile(&self, watched_ids: HashSet<String>, current_time: i64) {
         self.steer_bandwidth().await;
         let actions = self.plan(&watched_ids, current_time);
@@ -179,6 +246,7 @@ impl Transfers {
                 Action::Pause(handle) if engine::is_live(&handle) => self.session.pause(&handle).await,
                 Action::Resume(handle) if engine::is_paused(&handle) => self.session.unpause(&handle).await,
                 Action::Pause(_) | Action::Resume(_) => Ok(()),
+                Action::Recover(hash, handle) => self.recover(&hash, handle).await,
                 Action::SelectFiles(handle, files) => self.session.update_only_files(&handle, &files).await,
                 Action::Limit(handle, limits) => {
                     handle.set_ratelimits(limits);

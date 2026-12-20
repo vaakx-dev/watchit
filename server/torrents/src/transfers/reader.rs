@@ -13,7 +13,7 @@ use crate::engine::{Handle, MetadataFile};
 use crate::release::episode;
 use crate::title_id::TitleId;
 
-const METADATA_WAIT: Duration = Duration::from_secs(35);
+const METADATA_WAIT: Duration = Duration::from_secs(10);
 
 pub trait MediaReader: AsyncRead + AsyncSeek + Send + Unpin {}
 
@@ -168,6 +168,7 @@ impl Transfers {
             let Some(entry) = entries.get_mut(info_hash) else {
                 return Err(AppError::not_found("Transfer not found."));
             };
+            entry.clear_recovery();
             entry.readers += 1;
             let progress = entry.progress();
             let wanted = crate::queue::wanted_files(entry, &progress);

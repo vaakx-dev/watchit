@@ -211,6 +211,13 @@ describe('stage loading layout', () => {
 });
 
 describe('buffering pill text', () => {
+  it('omits unknown peer counts without hiding a measured zero', () => {
+    const loading = { message: 'Loading…', switched: null };
+    expect(buffering_pill_text({ ...loading, transfer: transfer_fixture({ state: 'metadata', peers: null }) })).toBe('Loading…');
+    expect(buffering_pill_text({ ...loading, transfer: transfer_fixture({ peers: null }) })).toBe('Loading… · 6.1 MB/s · 46%');
+    expect(buffering_pill_text({ ...loading, transfer: transfer_fixture({ peers: 0 }) })).toBe('Loading… · 0 peers · 6.1 MB/s · 46%');
+  });
+
   it('formats active transfer stats, falls back to switched note, and omits completed transfer stats', () => {
     expect(buffering_pill_text({
       message: 'Loading…',

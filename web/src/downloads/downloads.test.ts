@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Transfer } from '../torrents/types';
 import { library_items, show_group } from './downloaded/library_groups';
-import { meta_lines, narrow_parts, wide_parts } from './downloading/status_parts';
+import { meta_lines, narrow_parts, transfer_detail, wide_parts } from './downloading/status_parts';
 import { moved } from './queue/queue_order';
 import { readiness_text } from './readiness/readiness_text';
 import { sections, waiting_places } from './states';
@@ -151,11 +151,32 @@ describe('readiness_text and status_parts', () => {
 
   it('keeps progress and the individual rate visible before a playback estimate is available', () => {
     const active = transfer({ download_bps: 3 * 1024 * 1024, readiness: { state: 'waiting', ready_in_seconds: null, bitrate_bps: 250_000 } });
-    expect(narrow_parts(active, null)).toEqual(['50%', '3.0 MB/s']);
-    expect(narrow_parts({ ...active, download_bps: 0 }, null)).toEqual(['50%', '0 B/s']);
+    expect(narrow_parts(active, null)).toEqual(['50%', '3.0 MB/s', { text: '12 peers connected', tone: 'peers' }]);
+    expect(narrow_parts({ ...active, download_bps: 0 }, null)).toEqual(['50%', '0 B/s', { text: '12 peers connected', tone: 'peers' }]);
     const stalled = { ...active, download_bps: 0, stalled_since: 100 };
     expect(narrow_parts(stalled, null)).toEqual([{ text: 'Stalled', tone: 'waiting' }, '50%']);
     expect(wide_parts(stalled, null, null)[0]).toEqual(narrow_parts(stalled, null)[0]);
+  });
+
+  it('distinguishes peer discovery, live connections and recovery attempts during a stall', () => {
+    const stalled = transfer({ stalled_since: 100, peers: null, download_bps: 0 });
+    expect(transfer_detail(stalled)).toEqual(['Peer count unavailable']);
+    const discovered = transfer({ ...stalled, peers: 0, stall_reason: 'no_connections',
+      peer_stats: { seen: 38, connecting: 0, queued: 0, dead: 38 }, configured_trackers: 2 });
+    expect(transfer_detail(discovered)).toEqual(['38 peers seen, none connected', '2 trackers configured']);
+    const reported = transfer({ ...discovered, tracker_stats: { with_peers: 0, empty: 1, failed: 1, pending: 0 } });
+    expect(transfer_detail(reported)).toEqual(['38 peers seen, none connected', 'Trackers: 1 returned no peers, 1 failed']);
+    const connected = transfer({ ...discovered, peers: 1, stall_reason: 'no_progress', recovery_attempts: 1 });
+    expect(transfer_detail(connected)).toEqual(['1 peer connected, no progress', '2 trackers configured', '1 recovery attempt']);
+  });
+
+  it('keeps zero-peer recovery attempts separate from queue eligibility', () => {
+    const retry_at = 1_800_000_008;
+    const time = new Date('2027-01-15T08:00:08Z').toLocaleTimeString();
+    const stalled = transfer({ peers: 0, download_bps: 0, stalled_since: retry_at - 18, stall_reason: 'no_peers_seen', recovery_attempts: 2, retry_at });
+    expect(transfer_detail(stalled)).toEqual(['No peers found', '2 recovery attempts', `Retry due at ${time}`]);
+    const queued = transfer({ state: 'queued', peers: null, retry_at });
+    expect(transfer_detail(queued)).toEqual([`Eligible to retry at ${time}`]);
   });
 
   it('formats readiness states across wait durations', () => {

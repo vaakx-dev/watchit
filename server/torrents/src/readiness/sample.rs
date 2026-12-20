@@ -37,7 +37,7 @@ fn have_ahead(session: &Arc<Session>, job: &Job) -> u64 {
     }
     let Some(handle) = &job.handle else { return 0 };
     let Some(geometry) = geometry(handle, job.target.index) else { return 0 };
-    contiguous_from(session, handle, &geometry, job.target.position)
+    contiguous_from(session, handle, &geometry, job.target.position).unwrap_or_default()
 }
 
 impl Transfers {

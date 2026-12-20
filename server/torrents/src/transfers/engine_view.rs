@@ -42,6 +42,9 @@ impl Transfers {
         for (hash, view, handle) in read {
             let Some(entry) = entries.get_mut(&hash) else { continue };
             if entry.handle.as_ref().is_some_and(|current| Arc::ptr_eq(current, &handle)) {
+                if entry.activity.recovering() && !entry.activity.still_stalled(&view.stats) {
+                    entry.clear_recovery();
+                }
                 entry.engine = Some(view);
             }
         }

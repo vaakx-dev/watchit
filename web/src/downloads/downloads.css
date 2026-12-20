@@ -36,12 +36,15 @@
 .download-name > a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .download-episode { flex: none; color: var(--t2); font-size: var(--type-card); font-weight: 700; }
 .download-sub { margin-top: 3px; overflow: hidden; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.download-sub:has([data-tone="waiting"], [data-tone="failed"]) { white-space: normal; overflow-wrap: anywhere; }
+.download-sub:has([data-tone="waiting"], [data-tone="failed"], [data-tone="peers"]) { white-space: normal; overflow-wrap: anywhere; }
 .download-sub a { text-decoration: underline; text-underline-offset: 2px; }
 .download-sub > span + span::before { content: ' · '; color: var(--t3); }
 .download-sub [data-tone="ready"] { color: var(--watching); font-weight: 600; }
 .download-sub [data-tone="failed"] { color: var(--dropped); font-weight: 600; }
 .download-sub[data-layout="narrow"] { display: none; }
+.download-detail { grid-column: 2 / -1; margin-top: -8px; color: var(--t2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.download-detail span { display: inline-block; }
+.download-detail span + span::before { content: '·'; margin-inline: 4px; color: var(--t3); }
 .download-progress { max-width: 380px; height: 4px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--s3); }
 .download-progress span { display: block; width: var(--progress); height: 100%; background: var(--accent); transition: width .4s; }
 .download-progress:is([data-state="paused"], [data-state="metadata"]) span { background: var(--t3); }
@@ -94,6 +97,9 @@
   .download-meta { display: none; }
   .download-sub[data-layout="narrow"] { display: block; }
   .download-sub[data-layout="wide"] { display: none; }
+  .download-sub [data-tone="peers"] { display: block; }
+  .download-sub > span[data-tone="peers"]::before, .download-detail span + span::before { content: none; }
+  .download-detail { display: flex; flex-wrap: wrap; column-gap: 12px; }
   .download-progress { max-width: none; }
   .download-more { width: 44px; height: 44px; }
 }

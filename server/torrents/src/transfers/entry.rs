@@ -24,6 +24,7 @@ pub struct Entry {
     pub handle: Option<Handle>,
     pub engine: Option<EngineView>,
     pub resolving: Option<AbortHandle>,
+    pub(crate) tracker_handoff: Option<librqbit::TrackerHandoff>,
     pub(super) identity: Arc<()>,
     leases: HashMap<String, i64>,
     pub(super) transient_stream: bool,
@@ -34,6 +35,7 @@ pub struct Entry {
     pub seeding_millis: u64,
     pub slot: Slot,
     pub activity: Activity,
+    pub(super) recovery: Option<Box<dyn super::reader::MediaReader>>,
     pub queue_rank: i64,
     pub queue_position: Option<u32>,
     pub focus: Option<usize>,
@@ -64,6 +66,7 @@ impl Entry {
             handle: None,
             engine: None,
             resolving: None,
+            tracker_handoff: None,
             identity: Arc::new(()),
             leases: HashMap::new(),
             transient_stream: false,
@@ -74,6 +77,7 @@ impl Entry {
             seeding_millis: 0,
             slot: Slot::default(),
             activity: Activity::default(),
+            recovery: None,
             queue_rank: 0,
             queue_position: None,
             focus: None,
@@ -122,6 +126,7 @@ impl Entry {
     }
 
     pub(super) fn hold_lease(&mut self, token: String, now: i64) {
+        self.clear_recovery();
         self.leases.insert(token, now);
         self.record.last_used_at = now;
     }
@@ -150,14 +155,28 @@ impl Entry {
         self.files.iter().map(|file| file.index).collect()
     }
 
-    pub fn attach(&mut self, handle: Handle, available: Vec<MetadataFile>) {
+    pub(super) fn stop_recovery(&mut self) {
+        if self.recovery.take().is_some()
+            && let Some(handle) = &self.handle
+        {
+            handle.cancel_peer_discovery();
+        }
+    }
+
+    pub(crate) fn clear_recovery(&mut self) {
         self.activity = Activity::default();
+        self.stop_recovery();
+    }
+
+    pub fn attach(&mut self, handle: Handle, available: Vec<MetadataFile>) {
+        self.clear_recovery();
         self.handle = Some(handle);
         self.available = available;
         self.engine = None;
     }
 
     pub fn detach(&mut self) {
+        self.clear_recovery();
         self.handle = None;
         self.available.clear();
         self.engine = None;

@@ -1,7 +1,7 @@
 use librqbit::TorrentStatsState;
 
 use super::entry::{Entry, Progress};
-use super::model::{State, Transfer, TransferFile};
+use super::model::{PeerStats, StallReason, State, TrackerStats, Transfer, TransferFile};
 
 fn ratio(part: u64, whole: u64) -> f64 {
     if whole == 0 { 0.0 } else { (part as f64 / whole as f64).min(1.0) }
@@ -52,7 +52,13 @@ pub fn snapshot(entry: &Entry) -> Transfer {
             stalled_since: None,
             download_bps: 0,
             upload_bps: 0,
-            peers: 0,
+            peers: None,
+            peer_stats: None,
+            configured_trackers: None,
+            tracker_stats: None,
+            stall_reason: None,
+            recovery_attempts: None,
+            retry_at: None,
             eta_seconds: None,
             ..moving.before.clone()
         };
@@ -62,6 +68,17 @@ pub fn snapshot(entry: &Entry) -> Transfer {
     let live = progress.stats.as_ref().and_then(|stats| stats.live.as_ref());
     let running = matches!(state, State::Downloading | State::Seeding);
     let stalled_since = entry.activity.stalled_since().filter(|_| state == State::Downloading);
+    let attempts = entry.activity.attempts();
+    let retry_at = entry.activity.retry_at().filter(|_| matches!(state, State::Downloading | State::Queued));
+    let peers = live.filter(|_| running).map(|live| &live.snapshot.peer_stats);
+    let stall_reason = peers
+        .filter(|_| stalled_since.is_some())
+        .map(|stats| match (stats.live, stats.connecting, stats.seen) {
+            (0, 0, 0) => StallReason::NoPeersSeen,
+            (0, 0, _) => StallReason::NoConnections,
+            (0, _, _) => StallReason::Connecting,
+            _ => StallReason::NoProgress,
+        });
     let download_bps = live
         .filter(|_| state == State::Downloading && stalled_since.is_none())
         .map_or(0, |live| live.download_speed.as_bytes());
@@ -99,7 +116,26 @@ pub fn snapshot(entry: &Entry) -> Transfer {
         stalled_since,
         download_bps,
         upload_bps,
-        peers: live.map_or(0, |live| live.snapshot.peer_stats.live),
+        peers: peers.map(|stats| stats.live),
+        peer_stats: peers.map(|stats| PeerStats {
+            seen: stats.seen,
+            connecting: stats.connecting,
+            queued: stats.queued,
+            dead: stats.dead,
+        }),
+        configured_trackers: entry.handle.as_ref().map(|handle| handle.shared().trackers.len()),
+        tracker_stats: live.filter(|_| running).map(|live| {
+            let stats = live.tracker_stats;
+            TrackerStats {
+                pending: stats.pending,
+                with_peers: stats.with_peers,
+                empty: stats.empty,
+                failed: stats.failed,
+            }
+        }),
+        stall_reason,
+        recovery_attempts: (attempts > 0 && state == State::Downloading).then_some(attempts),
+        retry_at,
         eta_seconds,
         added_at: entry.record.added_at,
         notify_when_ready: entry.record.notify_when_ready,

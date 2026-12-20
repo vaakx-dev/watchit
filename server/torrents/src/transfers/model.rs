@@ -51,6 +51,34 @@ pub struct TransferFile {
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export_to = "torrents/")]
+pub struct TrackerStats {
+    pub pending: usize,
+    pub with_peers: usize,
+    pub empty: usize,
+    pub failed: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export_to = "torrents/")]
+pub struct PeerStats {
+    pub seen: u32,
+    pub connecting: u32,
+    pub queued: u32,
+    pub dead: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "torrents/")]
+pub enum StallReason {
+    NoPeersSeen,
+    Connecting,
+    NoConnections,
+    NoProgress,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(export_to = "torrents/")]
 pub struct Transfer {
     pub id: String,
     pub info_hash: String,
@@ -71,7 +99,25 @@ pub struct Transfer {
     pub stalled_since: Option<i64>,
     pub download_bps: u64,
     pub upload_bps: u64,
-    pub peers: u32,
+    pub peers: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub peer_stats: Option<PeerStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub configured_trackers: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tracker_stats: Option<TrackerStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stall_reason: Option<StallReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recovery_attempts: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retry_at: Option<i64>,
     pub eta_seconds: Option<u64>,
     pub added_at: i64,
     pub notify_when_ready: bool,

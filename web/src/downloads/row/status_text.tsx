@@ -1,4 +1,4 @@
-export type Part = string | { text: string; tone: 'ready' | 'failed' | 'waiting' };
+export type Part = string | { text: string; tone: 'ready' | 'failed' | 'waiting' | 'peers' };
 
 export function present<T>(parts: Array<T | null | false>) {
   return parts.filter((part): part is T => part !== null && part !== false);

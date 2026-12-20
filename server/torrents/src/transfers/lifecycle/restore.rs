@@ -54,6 +54,35 @@ async fn a_missing_public_file_can_resolve_while_other_downloads_are_available()
 }
 
 #[tokio::test]
+async fn paused_download_with_missing_metadata_waits_for_resume_before_contacting_tracker() {
+    use crate::transfers::control::Change;
+
+    let folder = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let transfers = open(&folder).await;
+    let id = super::pending_magnet(&transfers, &listener).await;
+    let (announce, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new().route("/announce", axum::routing::get(move || {
+        announce.send(()).unwrap();
+        async { "d8:intervali3600e5:peers0:e" }
+    }));
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+    let pause = |paused| Change { paused: Some(paused), kind: None, notify_when_ready: None, queue_position: None };
+    tokio::time::timeout(Duration::from_secs(3), requests.recv()).await.unwrap().unwrap();
+    transfers.change(&id, pause(true)).await.unwrap();
+    transfers.session.stop().await;
+    drop(transfers);
+    let transfers = open(&folder).await;
+    assert_eq!(transfers.transfer(&id).unwrap().state, super::State::Paused);
+    assert!(tokio::time::timeout(Duration::from_millis(300), requests.recv()).await.is_err());
+    transfers.change(&id, pause(false)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), requests.recv()).await.unwrap().unwrap();
+    server.abort();
+    transfers.remove(&id, false).await.unwrap();
+    transfers.session.stop().await;
+}
+
+#[tokio::test]
 async fn missing_private_metadata_is_isolated_until_the_original_file_is_readded() {
     let folder = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

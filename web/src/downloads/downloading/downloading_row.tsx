@@ -7,23 +7,20 @@ import { present, StatusText } from '../row/status_text';
 import { episode_ids, episode_number, use_quality, use_transfer_title } from '../titles';
 import { ProgressRing } from './progress_ring';
 import { QueueNumber } from '../queue/queue_number';
-import { meta_lines, narrow_parts, wide_parts } from './status_parts';
-
-function peers(count: number) {
-  return count === 1 ? '1 peer' : `${count} peers`;
-}
+import { meta_lines, narrow_parts, transfer_detail, wide_parts } from './status_parts';
 
 export function DownloadingRow({ transfer, place, reorder }: { transfer: Transfer; place: number | null; reorder?: Reorder }) {
   const { id, title, name, episode } = use_transfer_title(transfer);
   const quality = use_quality(transfer);
   const href = `#/title/${id}`;
   const label = episode ? `${name} ${episode}` : name;
-  const detail = present([quality, bytes(transfer.size_bytes), transfer.state === 'downloading' && peers(transfer.peers)]).join(' · ');
+  const detail = present([quality, bytes(transfer.size_bytes)]).join(' · ');
 
   return <DownloadRow
     lead={<Poster src={title?.artwork ?? ''} name={name} href={href} />}
     name={<><a href={href}>{name}</a>{episode && <span className="download-episode">{episode}</span>}</>}
     sub={<StatusText narrow={narrow_parts(transfer, place)} wide={wide_parts(transfer, place, quality)} />}
+    detail={transfer_detail(transfer)}
     meta={meta_lines(transfer).map(line => <span key={line}>{line}</span>)}
     progress={transfer.state === 'queued' || transfer.state === 'error' ? undefined : transfer}
     trailing={run => {

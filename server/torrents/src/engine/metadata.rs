@@ -1,10 +1,13 @@
+#[cfg(test)]
+mod tests;
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
 use bytes::Bytes;
-use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session};
+use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, TrackerHandoff};
 use serde::{Deserialize, Serialize};
 
 use super::magnet::magnet;
@@ -67,11 +70,13 @@ pub struct AddRequest {
     pub only_files: Vec<usize>,
     pub paused: bool,
     pub trackers: Trackers,
+    pub tracker_handoff: Option<TrackerHandoff>,
 }
 
-async fn list_torrent(session: &Arc<Session>, source: AddTorrent<'_>, fallback_name: Option<&str>) -> anyhow::Result<(String, Metadata)> {
+async fn list_torrent(session: &Arc<Session>, source: AddTorrent<'_>, tracker_handoff: Option<TrackerHandoff>) -> anyhow::Result<(String, Metadata)> {
     let options = AddTorrentOptions {
         list_only: true,
+        tracker_handoff,
         ..Default::default()
     };
     let response = session.add_torrent(source, Some(options)).await?;
@@ -90,11 +95,7 @@ async fn list_torrent(session: &Arc<Session>, source: AddTorrent<'_>, fallback_n
             size_bytes: details.len,
         })
         .collect();
-    let name = listed
-        .info
-        .name()
-        .map(|name| name.into_owned())
-        .unwrap_or_else(|| fallback_name.unwrap_or(&info_hash).to_owned());
+    let name = listed.info.name().map(|name| name.into_owned()).unwrap_or_else(|| info_hash.clone());
     Ok((
         info_hash,
         Metadata {
@@ -118,13 +119,13 @@ pub async fn cached_metadata(session: &Arc<Session>, folder: &Path, hash: &str) 
     Ok(metadata)
 }
 
-pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &Trackers) -> anyhow::Result<Metadata> {
+pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &Trackers, handoff: TrackerHandoff) -> anyhow::Result<Metadata> {
     let sources = match trackers {
         Trackers::Magnet(sources) => sources.clone(),
         Trackers::Public(sources) => public_sources(session, sources.clone()),
         Trackers::Private | Trackers::Legacy(_) => anyhow::bail!("Missing torrent metadata. Add the original .torrent file again."),
     };
-    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, &sources)), Some(info_hash)).await?;
+    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, &sources)), Some(handoff)).await?;
     Ok(metadata)
 }
 
@@ -161,6 +162,7 @@ pub async fn add_resolved(session: &Arc<Session>, metadata: &Metadata, request: 
         overwrite: true,
         output_folder: Some(request.output_folder.to_str().context("download folder is not valid unicode")?.to_owned()),
         initial_peers: (!metadata.private).then(|| metadata.seen_peers.clone()),
+        tracker_handoff: request.tracker_handoff,
         trackers: match request.trackers {
             Trackers::Public(sources) if !metadata.private => Some(public_sources(session, sources)),
             _ => None,

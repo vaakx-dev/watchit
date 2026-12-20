@@ -1,7 +1,11 @@
+mod diagnostics;
 mod follow;
+mod metadata;
+mod recovery;
 mod replacement;
 mod restore;
 mod scheduling;
+mod tracker;
 
 use std::sync::Arc;
 use std::time::Duration;

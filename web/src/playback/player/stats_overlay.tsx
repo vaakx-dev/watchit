@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { peer_parts } from './stage_message';
 import { speed as format_speed } from '../../torrents/format';
 import type { Transfer } from '../../torrents/types';
 import type { Engine, EngineState } from '../engine/types';
@@ -42,7 +43,7 @@ function StatsOverlay({ engine_kind, state, session, transfer, on_close }: {
       <div><dt>Speed</dt><dd>{state.speed}x</dd></div>
       <div><dt>Buffered</dt><dd>{buffered_ahead(state)}s ahead</dd></div>
       {transfer && (
-        <div><dt>Torrent</dt><dd>{format_speed(transfer.download_bps)} · {transfer.peers} peers</dd></div>
+        <div><dt>Torrent</dt><dd>{[format_speed(transfer.download_bps), ...peer_parts(transfer.peers)].join(' · ')}</dd></div>
       )}
     </dl>
   </aside>;

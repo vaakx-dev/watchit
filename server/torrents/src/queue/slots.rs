@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use librqbit::TorrentStatsState;
+use librqbit::{TorrentStats, TorrentStatsState};
 
 use super::admission::Admission;
 use crate::locations::root_of;
@@ -38,35 +38,120 @@ impl Slot {
     }
 }
 
-const STALL_SECS: i64 = 90;
-const RETRY_SECS: i64 = 60;
+const RECOVERY_SECS: i64 = 2;
+const YIELD_SECS: i64 = 9;
+const RETRY_SECS: i64 = 8;
 const STALLED: &str = "No progress. Retrying automatically.";
 
 #[derive(Default)]
 pub enum Activity {
     #[default]
     Idle,
-    Tracking { bytes: (u64, u64), since: i64, stalled: bool },
-    RetryAt(i64),
+    Tracking {
+        bytes: (u64, u64),
+        since: i64,
+        confirmed: bool,
+        attempts: u32,
+        retry_at: Option<i64>,
+    },
+    Yielded(Option<i64>),
 }
 
 impl Activity {
-    fn observe(&mut self, sample: Option<(u64, u64)>, now: i64) {
-        let Some(bytes) = sample else {
+    fn sample(stats: &TorrentStats) -> Option<(u64, u64)> {
+        if stats.finished {
+            return None;
+        }
+        Some((stats.live.as_ref()?.snapshot.fetched_bytes, stats.progress_bytes))
+    }
+
+    fn observe(&mut self, stats: Option<&TorrentStats>, now: i64) {
+        let Some(bytes) = stats.and_then(Self::sample) else {
             *self = Self::Idle;
             return;
         };
         match self {
-            Self::Tracking { bytes: previous, since, stalled } if *previous == bytes => {
-                *stalled = now.saturating_sub(*since) >= STALL_SECS;
+            Self::Tracking {
+                bytes: previous,
+                since,
+                confirmed,
+                retry_at,
+                ..
+            } if *previous == bytes && now >= *since => {
+                let idle = now.saturating_sub(*since);
+                if idle >= RECOVERY_SECS {
+                    retry_at.get_or_insert(now);
+                    let connected = stats
+                        .and_then(|stats| stats.live.as_ref())
+                        .is_some_and(|live| live.snapshot.peer_stats.live > 0);
+                    let stalled = !connected || idle >= YIELD_SECS;
+                    if stalled && !*confirmed {
+                        *retry_at = Some(now);
+                    }
+                    *confirmed = stalled;
+                }
             }
-            _ => *self = Self::Tracking { bytes, since: now, stalled: false },
+            _ => {
+                *self = Self::Tracking {
+                    bytes,
+                    since: now,
+                    confirmed: false,
+                    attempts: 0,
+                    retry_at: None,
+                }
+            }
         }
+    }
+
+    pub fn retry_at(&self) -> Option<i64> {
+        match self {
+            Self::Tracking {
+                confirmed: true, retry_at, ..
+            } => *retry_at,
+            Self::Yielded(at) => *at,
+            _ => None,
+        }
+    }
+
+    pub fn attempts(&self) -> u32 {
+        match self {
+            Self::Tracking {
+                confirmed: true, attempts, ..
+            } => *attempts,
+            _ => 0,
+        }
+    }
+
+    fn should_yield(&self, now: i64) -> bool {
+        self.stalled_since().is_some_and(|since| now.saturating_sub(since) >= YIELD_SECS)
+    }
+
+    pub fn reserve_recovery(&mut self, now: i64) -> bool {
+        let Self::Tracking { retry_at: Some(at), .. } = self else { return false };
+        if now < *at {
+            return false;
+        }
+        *at = now + RETRY_SECS;
+        true
+    }
+
+    pub fn still_stalled(&self, stats: &TorrentStats) -> bool {
+        matches!(self, Self::Tracking { bytes, retry_at: Some(_), .. } if Self::sample(stats) == Some(*bytes))
+    }
+
+    pub fn record_recovery(&mut self) {
+        if let Self::Tracking { attempts, .. } = self {
+            *attempts = attempts.saturating_add(1);
+        }
+    }
+
+    pub fn recovering(&self) -> bool {
+        matches!(self, Self::Tracking { retry_at: Some(_), .. })
     }
 
     pub fn stalled_since(&self) -> Option<i64> {
         match self {
-            Self::Tracking { since, stalled: true, .. } => Some(*since),
+            Self::Tracking { since, confirmed: true, .. } => Some(*since),
             _ => None,
         }
     }
@@ -109,7 +194,7 @@ fn slot(entry: &Entry, settings: &Settings, admission: &mut Admission, now: i64,
         }
     } else if paused {
         Slot::Queued(Some("Paused while you're watching."))
-    } else if matches!(entry.activity, Activity::RetryAt(at) if now < at) {
+    } else if matches!(entry.activity, Activity::Yielded(Some(at)) if now < at) {
         Slot::Queued(Some(STALLED))
     } else {
         match admission.admit(&root_of(&entry.record.download_dir), progress.remaining()) {
@@ -138,31 +223,47 @@ pub fn assign_slots(
     let mut admission = Admission::new(settings, used);
     let mut line: Vec<&mut Entry> = entries.values_mut().collect();
     let mut last_active = None;
+    let mut last_yielding = None;
     for entry in &mut line {
         if entry.slot != Slot::Active {
             continue;
         }
-        let sample = entry.engine.as_ref().and_then(|view| {
-            let live = view.stats.live.as_ref()?;
-            Some((live.snapshot.fetched_bytes, view.stats.progress_bytes))
-        });
-        entry.activity.observe(sample, now);
-        if entry.activity.stalled_since().is_none() {
+        let sample = entry.engine.as_ref().map(|view| view.stats.as_ref());
+        let protected = entry.has_leases() || prebuffering.contains(&entry.record.info_hash);
+        entry.activity.observe(sample.filter(|_| !protected), now);
+        if entry.activity.should_yield(now) {
+            last_yielding = last_yielding.max(Some(entry.queue_rank));
+        } else {
             last_active = last_active.max(Some(entry.queue_rank));
         }
     }
     line.sort_by_key(|entry| {
-        let retry = matches!(entry.activity, Activity::RetryAt(_));
-        let rank = if retry { last_active.unwrap_or(entry.queue_rank).max(entry.queue_rank) } else { entry.queue_rank };
-        (entry.activity.stalled_since().is_some(), rank, retry, entry.queue_rank, entry.record.added_at)
+        let retry = matches!(entry.activity, Activity::Yielded(_));
+        let rank = if retry {
+            last_active.unwrap_or(entry.queue_rank).max(entry.queue_rank)
+        } else {
+            entry.queue_rank
+        };
+        let wraps = retry && last_yielding.is_some_and(|last| entry.queue_rank <= last);
+        (
+            entry.activity.should_yield(now),
+            wraps,
+            rank,
+            retry,
+            entry.queue_rank,
+            entry.record.added_at,
+        )
     });
     for entry in line {
         let protected = prebuffering.contains(&entry.record.info_hash);
         entry.slot = slot(entry, settings, &mut admission, now, protected, paused);
         match entry.slot {
-            Slot::Active if !matches!(entry.activity, Activity::RetryAt(_)) => {}
-            Slot::Queued(_) if entry.activity.stalled_since().is_some() => entry.activity = Activity::RetryAt(now + RETRY_SECS),
-            Slot::Queued(_) if matches!(entry.activity, Activity::RetryAt(_)) => {}
+            Slot::Active if !matches!(entry.activity, Activity::Yielded(_)) => {}
+            Slot::Queued(_) if paused => entry.activity = Activity::Idle,
+            Slot::Queued(_) if entry.activity.stalled_since().is_some() => entry.activity = Activity::Yielded(Some(now + RETRY_SECS)),
+            Slot::Queued(_) if matches!(entry.activity, Activity::Yielded(_)) => {
+                entry.activity = Activity::Yielded(entry.activity.retry_at().filter(|at| now < *at));
+            }
             _ => entry.activity = Activity::Idle,
         }
     }
