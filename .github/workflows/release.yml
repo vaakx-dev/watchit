@@ -8,9 +8,18 @@ on:
 permissions:
   contents: write
 
+env:
+  WATCHIT_GIT_SHA: ${{ github.sha }}
+
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      NOTES_0_5_5: |-
+        - Stalled downloads retry and free up queue slots. Progress appears sooner.
+        - Discover loads more results faster, and artwork appears sooner.
+        - Fixed session handling and controls in narrow windows.
+        - Fixed Windows nightly update signatures and Android update channel switching.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -37,7 +46,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install the Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.1" --locked
 
       - name: Fetch libmpv
         shell: pwsh
@@ -59,9 +68,10 @@ jobs:
           tauriScript: cargo tauri
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.5' && env.NOTES_0_5_5 || '' }}
           releaseDraft: false
           prerelease: false
-          uploadUpdaterJson: true
+          includeUpdaterJson: true
           updaterJsonPreferNsis: true
 
   android:
@@ -129,7 +139,7 @@ jobs:
           VERSION="${TAG#v}"
           PUBLISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           APK_SHA256=$(sha256sum "$RUNNER_TEMP/watchit-android.apk" | awk '{print $1}')
-          NOTES=$(gh release view "$TAG" --json body --jq '.body // ""' 2>/dev/null || true)
+          NOTES=$(gh release view "$TAG" --json body --jq '.body // ""')
           jq -n \
             --arg tag "$TAG" \
             --arg version "$VERSION" \
