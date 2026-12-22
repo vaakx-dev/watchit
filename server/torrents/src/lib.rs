@@ -21,7 +21,7 @@ use axum::routing::{get, patch, post, put};
 use ts_rs::{Config, ExportError, TS};
 
 pub use media::{MediaSource, TorrentFile};
-pub use service::Torrents;
+pub use service::{Torrents, configured_listen_port};
 pub use transfers::notification::{DownloadAction, DownloadStatus};
 pub use settings::Settings;
 pub use titles::{TitleName, Titles};

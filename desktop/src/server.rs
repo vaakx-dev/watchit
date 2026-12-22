@@ -45,6 +45,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<u16> {
         listen,
         web_dir: Some(web_dir),
         ffmpeg_dir: tools::ffmpeg_dir(),
+        torrent_port: watchit_server::default_torrent_port(),
     }))?;
     let port = server.addr().port();
     app.manage(EmbeddedServer {

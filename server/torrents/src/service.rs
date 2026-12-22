@@ -39,7 +39,7 @@ pub struct Torrents {
     startup: watch::Receiver<Startup>,
 }
 
-fn listen_port() -> Option<u16> {
+pub fn configured_listen_port() -> Option<u16> {
     match std::env::var(LISTEN_PORT_VARIABLE) {
         Ok(value) if value == "off" => None,
         Ok(value) => Some(value.parse().unwrap_or(DEFAULT_LISTEN_PORT)),
@@ -55,6 +55,7 @@ struct Launch {
     search: Search,
     titles: Arc<dyn Titles>,
     ready: watch::Sender<Startup>,
+    listen_port: Option<u16>,
 }
 
 async fn launch(launch: Launch) {
@@ -66,9 +67,10 @@ async fn launch(launch: Launch) {
         search,
         titles,
         ready,
+        listen_port,
     } = launch;
     let bandwidth = Bandwidth::new(&settings, alternative);
-    let session = match engine::start(&folder, listen_port(), settings.download_dir(), bandwidth.limits()).await {
+    let session = match engine::start(&folder, listen_port, settings.download_dir(), bandwidth.limits()).await {
         Ok(session) => session,
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "torrent engine failed to start");
@@ -101,7 +103,7 @@ async fn launch(launch: Launch) {
 }
 
 impl Torrents {
-    pub fn open(context: &Context, titles: Arc<dyn Titles>) -> AppResult<Self> {
+    pub fn open(context: &Context, titles: Arc<dyn Titles>, listen_port: Option<u16>) -> AppResult<Self> {
         context.db.run_blocking(|conn| {
             settings::create_table(conn)?;
             bandwidth::create_table(conn)?;
@@ -132,6 +134,7 @@ impl Torrents {
             search: search.clone(),
             titles,
             ready,
+            listen_port,
         };
         context.background.spawn(launch(launching));
         Ok(Self {

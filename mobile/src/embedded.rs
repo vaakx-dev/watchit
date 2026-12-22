@@ -138,6 +138,7 @@ async fn start_server_async(app: AppHandle) -> Result<u16, String> {
             port: 0,
             web_dir,
             ffmpeg_dir: None,
+            torrent_port: watchit_server::default_torrent_port(),
         })
         .await
         .map_err(|err| err.to_string())

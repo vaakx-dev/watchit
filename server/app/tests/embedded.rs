@@ -63,6 +63,7 @@ async fn maintenance_server(dir: &std::path::Path) -> watchit_server::EmbeddedSe
         port: 0,
         web_dir: None,
         ffmpeg_dir: None,
+        torrent_port: None,
     })
     .await
     .unwrap()
@@ -135,11 +136,13 @@ async fn maintenance_restore_commits_library_and_live_settings_together_and_surv
     let token = create_session(addr).await;
     let session = Some(token.as_str());
     let settings = |addr| async move {
-        let (_, body) = http_request(addr, "GET", "/api/torrents/settings", None, session, &[]).await;
+        let (status, body) = http_request(addr, "GET", "/api/torrents/settings", None, session, &[]).await;
+        assert_eq!(status, 200, "settings failed: {body}");
         serde_json::from_str::<Value>(&body).unwrap()
     };
     let original = settings(addr).await;
-    let (_, body) = http_request(addr, "GET", "/api/backup/export", None, session, &[]).await;
+    let (status, body) = http_request(addr, "GET", "/api/backup/export", None, session, &[]).await;
+    assert_eq!(status, 200, "export failed: {body}");
     let mut backup: Value = serde_json::from_str(&body).unwrap();
     backup["settings"]["max_active"] = json!(7);
     backup["settings"]["download_dir"] = json!(dir.join("foreign"));
@@ -187,6 +190,7 @@ async fn embedded_server_serves_ping_and_qol_endpoints() {
         port: 0,
         web_dir: None,
         ffmpeg_dir: None,
+        torrent_port: None,
     })
     .await
     .unwrap();

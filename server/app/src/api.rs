@@ -60,7 +60,7 @@ async fn not_found() -> AppError {
     AppError::not_found("API route not found.")
 }
 
-pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppResult<(Router, Torrents)> {
+pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path, torrent_port: Option<u16>) -> AppResult<(Router, Torrents)> {
     let profiles = Profiles::open(context)?;
     let auth = Auth {
         profiles: profiles.clone(),
@@ -69,7 +69,7 @@ pub fn router(context: &Context, listen: SocketAddr, ffmpeg_dir: &Path) -> AppRe
     let artwork = Artwork::open(context)?;
     let catalog = Catalog::open(context, artwork.clone())?;
     let library = Library::open(context, catalog.clone())?;
-    let torrents = Torrents::open(context, Arc::new(CatalogTitles::new(catalog.clone(), context.db.clone())))?;
+    let torrents = Torrents::open(context, Arc::new(CatalogTitles::new(catalog.clone(), context.db.clone())), torrent_port)?;
     let sources = Arc::new(TorrentSources::new(torrents.clone(), listen));
     let sync = SyncService::open(context, listen)?.with_profile_mutation_hook(Arc::new({
         let profiles = profiles.clone();

@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
         listen,
         web_dir,
         ffmpeg_dir,
+        torrent_port: watchit_server::default_torrent_port(),
     })
     .await?;
     tracing::info!(addr = %server.addr(), "watchit server listening");

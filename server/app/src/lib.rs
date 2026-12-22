@@ -9,7 +9,7 @@ mod torrent_titles;
 mod web;
 
 pub use watchit_playback::SOURCE_FFMPEG_DIR;
-pub use watchit_torrents::{DownloadAction, DownloadStatus};
+pub use watchit_torrents::{DownloadAction, DownloadStatus, configured_listen_port as default_torrent_port};
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -56,6 +56,7 @@ pub struct Config {
     pub listen: SocketAddr,
     pub web_dir: Option<PathBuf>,
     pub ffmpeg_dir: PathBuf,
+    pub torrent_port: Option<u16>,
 }
 
 pub struct Server {
@@ -84,6 +85,7 @@ pub struct EmbeddedConfig {
     pub port: u16,
     pub web_dir: Option<PathBuf>,
     pub ffmpeg_dir: Option<PathBuf>,
+    pub torrent_port: Option<u16>,
 }
 
 #[derive(Clone)]
@@ -136,6 +138,7 @@ pub async fn start_embedded(config: EmbeddedConfig) -> anyhow::Result<EmbeddedSe
         listen: SocketAddr::from(([127, 0, 0, 1], config.port)),
         web_dir: config.web_dir,
         ffmpeg_dir,
+        torrent_port: config.torrent_port,
     })
     .await?;
     let addr = server.addr();
@@ -154,7 +157,7 @@ pub async fn start(config: Config) -> anyhow::Result<Server> {
     let context = Context::open(config.data_dir)?;
     let listener = TcpListener::bind(config.listen).await?;
     let addr = listener.local_addr()?;
-    let (mut router, torrents) = api::router(&context, addr, &config.ffmpeg_dir)?;
+    let (mut router, torrents) = api::router(&context, addr, &config.ffmpeg_dir, config.torrent_port)?;
     start_checkpointing(&context);
     if let Some(web_dir) = &config.web_dir {
         router = router.merge(web::router(web_dir));
