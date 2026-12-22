@@ -1,0 +1,279 @@
+.season-picker {
+  position: relative;
+}
+
+.season-picker .sp-c {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.season-picker .sp-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t2);
+  flex: none;
+  white-space: nowrap;
+  margin-right: 4px;
+  padding-bottom: 1px;
+}
+
+.season-picker .sp-c-rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior-x: contain;
+  cursor: grab;
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+}
+
+.season-picker .sp-c-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.season-picker .sp-c-rail.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.season-picker .sp-c-rail.fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 84%, transparent 100%);
+}
+
+.season-picker .sp-c-rail.fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 16%, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 16%, #000 100%);
+}
+
+.season-picker .sp-c-rail.fade-both {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%);
+}
+
+.season-picker .sp-c-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 34px;
+  padding: 0 6px;
+  color: var(--t2);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  transition: color .14s ease;
+}
+
+.season-picker .sp-c-tab:hover {
+  color: var(--t1-soft);
+}
+
+.season-picker .sp-c-tab:focus-visible {
+  outline: 2px solid var(--indicator);
+  outline-offset: -2px;
+  border-radius: var(--radius-inner);
+}
+
+.season-picker .sp-c-tab[aria-pressed="true"] {
+  color: var(--t1);
+  font-weight: 700;
+}
+
+.season-picker .sp-c-tab[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+
+.season-picker .sp-c-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 34px;
+  border-radius: var(--radius);
+  color: var(--t2);
+  flex: none;
+  transition: background-color .14s ease, color .14s ease;
+}
+
+.season-picker .sp-c-chevron:hover,
+.season-picker .sp-c-chevron[aria-expanded="true"] {
+  background: var(--raised);
+  color: var(--t1);
+}
+
+.season-picker .sp-c-chevron:focus-visible {
+  outline: 2px solid var(--indicator);
+  outline-offset: -2px;
+}
+
+.season-picker .sp-c-chevron .chevron {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  transition: transform .16s ease;
+}
+
+.season-picker .sp-c-chevron[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.season-picker .sp-c-specials {
+  padding: 0 6px;
+  font-size: 12.5px;
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+}
+
+.season-picker .sp-c-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  background: #232325;
+  border: 1px solid color-mix(in srgb, var(--surface), var(--text) 16%);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+  padding: 10px;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+}
+
+.season-picker .sp-c-dropdown.is-open {
+  display: flex;
+}
+
+.season-picker .sp-c-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+
+.season-picker .sp-c-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border-radius: var(--radius-inner);
+  background: var(--raised);
+  color: var(--t1-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.season-picker .sp-c-cell:hover {
+  background: var(--raised-hover);
+  color: var(--t1);
+}
+
+.season-picker .sp-c-cell:focus-visible {
+  outline: 2px solid var(--indicator);
+  outline-offset: -2px;
+}
+
+.season-picker .sp-c-cell[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 700;
+}
+
+.season-picker .sp-c-drop-foot {
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.season-picker .sp-c-drop-specials {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 30px;
+  border-radius: var(--radius-inner);
+  color: var(--t2);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color .12s ease, color .12s ease;
+}
+
+.season-picker .sp-c-drop-specials:hover {
+  background: var(--raised);
+  color: var(--t1);
+}
+
+.season-picker .sp-c-drop-specials:focus-visible {
+  outline: 2px solid var(--indicator);
+  outline-offset: -2px;
+}
+
+.season-picker .sp-c-drop-specials[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 700;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .season-picker .sp-c-tab {
+    min-width: 36px;
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .season-picker .sp-c-chevron {
+    width: 36px;
+    height: 40px;
+  }
+
+  .season-picker .sp-c-specials {
+    font-size: 13px;
+    padding: 0 6px;
+  }
+
+  .season-picker .sp-c-grid {
+    grid-template-columns: repeat(7, 1fr);
+    gap: 5px;
+  }
+
+  .season-picker .sp-c-cell {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  .season-picker .sp-c-drop-specials {
+    height: 36px;
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .season-picker .sp-c-tab,
+  .season-picker .sp-c-chevron,
+  .season-picker .sp-c-chevron .chevron,
+  .season-picker .sp-c-cell,
+  .season-picker .sp-c-drop-specials {
+    transition: none;
+  }
+}

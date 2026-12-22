@@ -55,12 +55,15 @@ export function EpisodesPanel({ episode, seasons, library }: { episode: Title; s
   const { navigation, season } = seasons;
   const summary = navigation?.season === season ? watched_summary(navigation, library.entries) : null;
   const series_id = episode.series?.id;
+  const show_watched = navigation?.season === season && Boolean(series_id);
 
   return <div className="watch-episodes">
     <div className="watch-episodes-bar">
       <SeasonPicker seasons={navigation?.seasons ?? [season]} value={season} on_change={seasons.select_season} />
-      {summary && <span className="season-summary">{summary}</span>}
-      {navigation?.season === season && series_id && <SeasonWatchedButton series_id={series_id} navigation={navigation} library={library} />}
+      {(summary || show_watched) && <div className="season-meta-row">
+        {summary && <span className="season-summary">{summary}</span>}
+        {show_watched && series_id && <SeasonWatchedButton series_id={series_id} navigation={navigation} library={library} />}
+      </div>}
     </div>
     <Body episode={episode} seasons={seasons} library={library} />
   </div>;
