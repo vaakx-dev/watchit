@@ -3,9 +3,10 @@ import { Hero } from '../components/hero';
 import { HeroSkeleton } from '../components/skeleton';
 import { CatalogStatus } from '../components/status';
 import { awaiting_items, use_title, use_visible } from '../api';
+import { use_picked } from '../use_picked';
 import { use_rotation } from '../use_rotation';
 import { use_trending } from '../use_trending';
-import type { TrendingEntry } from '../types';
+import type { CatalogEntry, TrendingEntry } from '../types';
 import { STATUSES } from '../../library/types';
 import type { Library } from '../../library/use_library';
 
@@ -13,22 +14,44 @@ const PICKS = 5;
 const SWIPE_THRESHOLD_PX = 42;
 export const HERO_QUERY = { hide: [...STATUSES], hero: true };
 
-function Reason({ pick }: { pick: TrendingEntry }) {
-  return <><strong>#{pick.rank} trending</strong> in {pick.kind === 'movie' ? 'Movies' : 'Series'}</>;
+type HeroCandidate = CatalogEntry & { rank?: number; backdrop?: string; synopsis?: string };
+
+function is_trending_entry(entry: HeroCandidate): entry is TrendingEntry {
+  return typeof entry.rank === 'number';
+}
+
+function Reason({ pick, personalized, profile_name }: { pick: HeroCandidate; personalized: boolean; profile_name?: string }) {
+  if (personalized) {
+    return <><strong>Picked for {profile_name?.trim() || 'you'}</strong></>;
+  }
+  if (is_trending_entry(pick)) {
+    return <><strong>#{pick.rank} trending</strong> in {pick.kind === 'movie' ? 'Movies' : 'Series'}</>;
+  }
+  return <><strong>Featured</strong> in {pick.kind === 'movie' ? 'Movies' : 'Series'}</>;
 }
 
 function Failure({ error, retry }: { error: string; retry: () => void }) {
   return <div className="home-loading"><CatalogStatus error={error} retry={retry} /></div>;
 }
 
-export function needs_hero_title(pick: TrendingEntry | undefined): boolean {
+export function needs_hero_title(pick: HeroCandidate | undefined): boolean {
   if (!pick) return false;
   return pick.kind === 'series' || !pick.backdrop || !pick.synopsis;
 }
 
-export function TrendingHero({ library }: { library: Library }) {
+export interface TrendingHeroProps {
+  library: Library;
+  favorite_ids?: readonly string[];
+  profile_name?: string;
+}
+
+export function TrendingHero({ library, favorite_ids = [], profile_name }: TrendingHeroProps) {
   const trending = use_trending(HERO_QUERY);
-  const picks = trending.resource.status === 'ready' ? trending.resource.data.items.slice(0, PICKS) : [];
+  const picked = use_picked(favorite_ids, library, [], PICKS);
+  const personalized = picked.has_favorites && picked.items.length > 0;
+  const trending_picks: HeroCandidate[] = trending.resource.status === 'ready' ? trending.resource.data.items.slice(0, PICKS) : [];
+  const picks: HeroCandidate[] = personalized ? picked.items.slice(0, PICKS) : trending_picks;
+
   const [held, set_held] = useState(false);
   const [still] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const visible = use_visible();
@@ -62,8 +85,12 @@ export function TrendingHero({ library }: { library: Library }) {
     show(next);
   }
 
-  if (trending.resource.status === 'error') return <Failure error={trending.resource.error} retry={trending.retry} />;
-  if (awaiting_items(trending.resource)) return <HeroSkeleton />;
+  if (!personalized && trending.resource.status === 'error') {
+    return <Failure error={trending.resource.error} retry={trending.retry} />;
+  }
+  if (!picks.length && (picked.loading || awaiting_items(trending.resource))) {
+    return <HeroSkeleton />;
+  }
   if (!pick) return null;
 
   const hydrated = resource.status === 'ready' && resource.data.title.id === pick.id ? resource.data : null;
@@ -72,8 +99,8 @@ export function TrendingHero({ library }: { library: Library }) {
 
   return <div className="trending-hero" onPointerEnter={() => set_held(true)} onPointerLeave={() => set_held(false)}
     onFocus={() => set_held(true)} onBlur={release} onTouchStart={on_touch_start} onTouchEnd={on_touch_end} onTouchCancel={() => { swipe.current = null; }}>
-    <Hero key={pick.id} title={title} progress={progress} reason={<Reason pick={pick} />} library={library}>
-      {picks.length > 1 && <div className="hero-picks" role="group" aria-label="Trending picks">
+    <Hero key={pick.id} title={title} progress={progress} reason={<Reason pick={pick} personalized={personalized} profile_name={profile_name} />} library={library}>
+      {picks.length > 1 && <div className="hero-picks" role="group" aria-label={personalized ? 'Picked for you' : 'Trending picks'}>
         {picks.map((item, position) => <button type="button" key={item.id} aria-label={item.title} aria-pressed={position === index}
           onClick={() => show(position)} />)}
       </div>}

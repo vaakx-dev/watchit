@@ -67,7 +67,7 @@ main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; background
 .chips > button { height: 30px; padding: 0 10px; border: 0; border-radius: var(--radius); background: var(--raised); color: var(--muted); font-size: var(--type-card); }
 .chips > button:hover { background: var(--raised-hover); color: var(--text); }
 .chips > button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
-.segmented { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 2px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); }
+.segmented { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 2px; height: 30px; padding: 2px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); }
 .segmented > button { height: 100%; padding: 0 10px; border-radius: var(--radius-inner); color: var(--muted); font-size: var(--type-card); }
 .segmented > button:hover { color: var(--text); }
 .segmented > button[aria-pressed="true"] { background: var(--selected); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .16); }

@@ -80,7 +80,7 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
       window.location.hash = hash;
     };
     const base: CommandItem[] = [
-      { id: 'nav-tonight', label: 'Tonight', hint: 'Home', group: 'Navigate', icon: Home, keywords: 'home tonight continue', run: go('#/') },
+      { id: 'nav-tonight', label: 'Home page', hint: 'Home', group: 'Navigate', icon: Home, keywords: 'home page tonight continue', run: go('#/') },
       { id: 'nav-discover', label: 'Discover', hint: 'Browse catalog', group: 'Navigate', icon: Compass, keywords: 'discover browse genres', run: go('#/discover') },
       { id: 'nav-mine', label: 'My Shows', hint: 'Library', group: 'Navigate', icon: Bookmark, keywords: 'my shows library watching', run: go('#/mine') },
       { id: 'nav-rankings', label: 'Rankings', hint: 'Ratings & duels', group: 'Navigate', icon: Trophy, keywords: 'rankings ratings duels tiers', run: go('#/rankings') },

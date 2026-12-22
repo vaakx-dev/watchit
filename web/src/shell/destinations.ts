@@ -3,7 +3,7 @@ import type { Route } from '../navigation/route';
 
 type Destination = { view: Route['view']; href: string; label: string; icon: LucideIcon };
 
-export const TONIGHT: Destination = { view: 'tonight', href: '#/', label: 'Tonight', icon: House };
+export const TONIGHT: Destination = { view: 'tonight', href: '#/', label: 'Home page', icon: House };
 export const DISCOVER: Destination = { view: 'discover', href: '#/discover', label: 'Discover', icon: Compass };
 export const SEARCH: Destination = { view: 'search', href: '#/search', label: 'Search', icon: Search };
 export const MINE: Destination = { view: 'mine', href: '#/mine', label: 'My shows', icon: Bookmark };

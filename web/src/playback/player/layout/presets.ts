@@ -45,11 +45,18 @@ const ALL_CONTROL_IDS: readonly ControlId[] = [
   'fullscreen',
 ];
 
+const PRESET_LABELS: Record<PresetId, string> = {
+  default: 'Default',
+  youtube: 'Preset 1',
+  netflix: 'Preset 2',
+  vlc: 'Preset 3',
+};
+
 const PRESET_META: readonly { id: PresetId; label: string; summary: string }[] = [
-  { id: 'default', label: 'Default', summary: 'Compact Watchit V4 pills and full-width bottom timeline' },
-  { id: 'youtube', label: 'YouTube', summary: 'Rounded capsules, inline volume, and red timeline' },
-  { id: 'netflix', label: 'Netflix', summary: 'Borderless ghost controls with centered bottom title' },
-  { id: 'vlc', label: 'VLC', summary: 'Centered floating dock with split timestamps' },
+  { id: 'default', label: PRESET_LABELS.default, summary: 'Compact Watchit V4 pills and full-width bottom timeline' },
+  { id: 'youtube', label: PRESET_LABELS.youtube, summary: 'Rounded capsules, inline volume, and red timeline' },
+  { id: 'netflix', label: PRESET_LABELS.netflix, summary: 'Borderless ghost controls with centered bottom title' },
+  { id: 'vlc', label: PRESET_LABELS.vlc, summary: 'Centered floating dock with split timestamps' },
 ];
 
 function item(id: ControlId, visible = true, extra: Partial<ControlItem> = {}): ControlItem {
@@ -427,5 +434,6 @@ export {
   ALL_CONTROL_IDS,
   build_preset_layout,
   CONTROL_LABELS,
+  PRESET_LABELS,
   PRESET_META,
 };

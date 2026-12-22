@@ -27,7 +27,7 @@ function ProfileGate() {
   }
 
   if (profiles.resource.status === 'ready' && session.resource.status === 'ready' && session.resource.data.profile) {
-    return <App profile={session.resource.data.profile} profiles={profiles.resource.data} on_profiles_changed={refresh} />;
+    return <App key={session.resource.data.profile.id} profile={session.resource.data.profile} profiles={profiles.resource.data} on_profiles_changed={refresh} />;
   }
   return <main className="profile-gate page-gutter">
     {framed && <WindowStrip />}

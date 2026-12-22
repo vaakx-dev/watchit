@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import { mark_onboarding_pending } from '../onboarding/state';
 import { AdminSetting } from './admin_setting';
-import { create_profile, update_profile } from './api';
+import { create_profile, sign_in, update_profile } from './api';
 import { AvatarSettings } from './avatar_settings';
 import { PinSettings } from './pin_settings';
 import { ProfileDelete } from './profile_delete';
+import { start_session } from './session';
 import { PROFILE_NAME_LIMIT, type Profile } from './types';
 import { use_action } from './use_action';
 
@@ -15,7 +17,26 @@ export function ProfileForm({ profile, viewer, profiles, on_close, on_changed }:
 
   function save(event: FormEvent) {
     event.preventDefault();
-    void action.run(() => profile ? update_profile(profile.id, { name }) : create_profile(name), () => {
+    if (profile) {
+      void action.run(() => update_profile(profile.id, { name }), () => {
+        on_changed();
+        on_close();
+      });
+      return;
+    }
+    void action.run(async () => {
+      const created = await create_profile(name);
+      mark_onboarding_pending(created.id);
+      if (!viewer) {
+        const session = await sign_in(created.id);
+        return { session };
+      }
+      return { session: null };
+    }, result => {
+      if (result.session) {
+        start_session(result.session);
+        return;
+      }
       on_changed();
       on_close();
     });

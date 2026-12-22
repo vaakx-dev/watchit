@@ -22,6 +22,7 @@ import type { ContinuePage } from './library/types';
 import { use_library } from './library/use_library';
 import { use_library_refresh } from './library/use_library_refresh';
 import { parse_route, use_route } from './navigation/route';
+import { complete_onboarding, is_onboarding_pending } from './onboarding/state';
 import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
@@ -41,6 +42,7 @@ const QuickRatePage = lazy(() => import('./library/rankings/rate/quick_rate_page
 const RankingsPage = lazy(() => import('./library/rankings/rankings_page').then(module => ({ default: module.RankingsPage })));
 const WatchPage = lazy(() => load_watch_page().then(module => ({ default: module.WatchPage })));
 const SettingsPage = lazy(() => import('./settings/settings_page').then(module => ({ default: module.SettingsPage })));
+const OnboardingFlow = lazy(() => import('./onboarding/onboarding_flow').then(module => ({ default: module.OnboardingFlow })));
 const CommandPalette = lazy(() => import('./ui/command_palette/command_palette').then(module => ({ default: module.CommandPalette })));
 const ShortcutsModal = lazy(() => import('./ui/shortcuts/shortcuts_modal').then(module => ({ default: module.ShortcutsModal })));
 
@@ -79,6 +81,17 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const [last_watch, set_last_watch] = useState<TitleResult | null>(null);
   const [palette_open, set_palette_open] = useState(false);
   const [shortcuts_open, set_shortcuts_open] = useState(false);
+  const [onboarding, set_onboarding] = useState(() => is_onboarding_pending(profile.id));
+
+  useEffect(() => {
+    set_onboarding(is_onboarding_pending(profile.id));
+  }, [profile.id]);
+
+  function finish_onboarding() {
+    complete_onboarding(profile.id);
+    set_onboarding(false);
+    if (window.location.hash !== '#/') window.location.hash = '#/';
+  }
   const saved_title = use_saved_title(route.view === 'watch' ? route.id : undefined, route.view === 'watch' ? route.pc : undefined);
   const failed = resource.status === 'error' && !resource.missing && !saved_title;
   const result = resource.status === 'ready' ? resource.data : saved_title;
@@ -201,6 +214,20 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     document.title = name ? `${name} | Watchit` : 'Watchit';
   }, [name]);
 
+  if (onboarding) {
+    return <>
+      <Suspense fallback={null}>
+        <OnboardingFlow
+          profile={profile}
+          library={library}
+          on_profile_changed={on_profiles_changed}
+          on_complete={finish_onboarding}
+        />
+      </Suspense>
+      <ToastHost />
+    </>;
+  }
+
   return <>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); main.current?.focus(); }}>Skip to content</a>
     {!watching && <Header route={route} profile={profile} />}
@@ -208,7 +235,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     <main id="main-content" ref={main} tabIndex={-1}>
       {library.error && <div className="library-notice" role="alert"><p>Your library request failed: {library.error} Changes are not confirmed until the server saves them.</p><button className="button secondary small" disabled={library.pending || library.loading} onClick={library.retry}>Reload library</button></div>}
       <Suspense fallback={<RouteFallback view={route.view} />}>
-        {route.view === 'tonight' && <Home library={library} />}
+        {route.view === 'tonight' && <Home library={library} profile={profile} />}
         {route.view === 'discover' && <DiscoverPage query={route.query} library={library} />}
         {route.view === 'search' && <SearchPage query={route.query} library={library} />}
         {route.view === 'mine' && <MyShows shelf={route.shelf} library={library} />}
@@ -222,7 +249,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         {route.view === 'downloads' && <DownloadsPage show={route.show} />}
         {route.view === 'settings' && <SettingsPage section={route.section} profile={profile} profiles={profiles} on_profiles_changed={on_profiles_changed} />}
         {route.view === 'profiles' && <div className="page-gutter"><ProfilePicker profiles={profiles} current={profile} on_changed={on_profiles_changed} /></div>}
-        {route.view === 'missing' && <div className="not-found"><EmptyState title="That page is not in the catalog."><a className="button primary" href="#/">Back to Tonight</a></EmptyState></div>}
+        {route.view === 'missing' && <div className="not-found"><EmptyState title="That page is not in the catalog."><a className="button primary" href="#/">Back to Home page</a></EmptyState></div>}
       </Suspense>
     </main>
     {!watching && <TabBar route={route} />}

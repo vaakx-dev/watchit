@@ -17,7 +17,7 @@ export function Header({ route, profile }: { route: Route; profile: Profile }) {
   return (
     <header className={`top-bar page-gutter${searching ? ' searching' : ''}`} data-tauri-drag-region={framed ? 'deep' : undefined} onContextMenu={framed ? open_system_menu : undefined}>
       {framed && <HistoryButtons />}
-      <a href="#/" aria-label="Watchit, Tonight"><Brand /></a>
+      <a href="#/" aria-label="Watchit, Home page"><Brand /></a>
       <nav aria-label="Main navigation">
         {[TONIGHT, DISCOVER, MINE, RANKINGS, DOWNLOADS].map(item => <a key={item.view} href={item.href}
           aria-current={section(route) === item.view ? 'page' : undefined}>{item.label}</a>)}

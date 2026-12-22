@@ -62,7 +62,7 @@ import {
   set_timeline_visible,
   split_control_into_group,
 } from './operations';
-import { build_preset_layout, CONTROL_LABELS, PRESET_META } from './presets';
+import { build_preset_layout, CONTROL_LABELS, PRESET_LABELS, PRESET_META } from './presets';
 import { delete_named_layout, save_named_layout, use_device_layout } from './store';
 import type {
   AppearanceOverride,
@@ -699,8 +699,13 @@ function LayoutEditor(props: LayoutEditorProps) {
     return stack.present !== initial_by_device.current[target_device];
   }
 
+  function default_export_name(): string {
+    const device_label = DEVICES.find(entry => entry.value === device)?.label ?? device;
+    return `${PRESET_LABELS[layout.preset]} (${device_label})`;
+  }
+
   function handle_save_named() {
-    const target_name = (save_name || `${layout.preset} custom`).trim().slice(0, 48) || 'Custom layout';
+    const target_name = (save_name.trim() || `${PRESET_LABELS[layout.preset]} custom`).slice(0, 48) || 'Custom layout';
     const existing = device_state.saved.find(item => item.name.toLowerCase() === target_name.toLowerCase());
     if (existing && confirm_overwrite !== target_name.toLowerCase()) {
       set_confirm_overwrite(target_name.toLowerCase());
@@ -714,7 +719,7 @@ function LayoutEditor(props: LayoutEditorProps) {
   }
 
   function handle_export_copy() {
-    const json = serialize_layout_export(layout, save_name || `${layout.preset}-${device}`);
+    const json = serialize_layout_export(layout, save_name.trim() || default_export_name());
     set_import_text(json);
     void navigator.clipboard?.writeText(json).then(
       () => set_io_message({ kind: 'ok', text: 'Copied JSON to clipboard.' }),
@@ -723,7 +728,7 @@ function LayoutEditor(props: LayoutEditorProps) {
   }
 
   function handle_export_download() {
-    const json = serialize_layout_export(layout, save_name || `${layout.preset}-${device}`);
+    const json = serialize_layout_export(layout, save_name.trim() || default_export_name());
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

@@ -1,0 +1,463 @@
+.ob-shell {
+  min-height: 100dvh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--page);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.ob-shell[data-framed] {
+  grid-template-rows: auto auto 1fr auto;
+}
+
+.ob-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 18px 28px 12px;
+}
+
+.ob-brand {
+  display: flex;
+  align-items: center;
+}
+
+.ob-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.ob-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--radius-full);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ob-step-pill:hover {
+  color: var(--text);
+}
+
+.ob-step-pill[data-active] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.ob-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ob-step-pill[data-active] .ob-step-num {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.ob-step-pill[data-done] .ob-step-num {
+  background: color-mix(in srgb, var(--accent) 20%, var(--raised));
+  color: var(--accent);
+}
+
+.ob-step-num .lucide {
+  width: 12px;
+  height: 12px;
+}
+
+.ob-skip {
+  justify-self: end;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.ob-skip:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.ob-main {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 8px 28px 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ob-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ob-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ob-heading-copy h1 {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.ob-heading-copy p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ob-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px 5px 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.ob-avatar-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  flex: none;
+}
+
+.ob-avatar-btn:disabled {
+  opacity: 0.6;
+}
+
+.ob-avatar-btn .profile-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-full);
+}
+
+.ob-avatar-shuffle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background: var(--page);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+}
+
+.ob-avatar-shuffle .lucide {
+  width: 9px;
+  height: 9px;
+}
+
+.ob-name-input {
+  width: 112px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  outline: none;
+}
+
+.ob-name-input:focus {
+  color: var(--white);
+}
+
+.ob-poster-grid {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  align-content: center;
+}
+
+.ob-poster-card {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  border-radius: var(--radius-poster);
+  overflow: hidden;
+  border: 2px solid transparent;
+  background: var(--surface);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.ob-poster-card:hover {
+  transform: translateY(-2px);
+}
+
+.ob-poster-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.ob-poster-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ob-poster-fallback {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(160deg, var(--raised), var(--surface));
+}
+
+.ob-poster-skeleton {
+  pointer-events: none;
+  background: linear-gradient(110deg, var(--surface) 25%, var(--raised) 50%, var(--surface) 75%);
+  background-size: 200% 100%;
+  animation: ob-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes ob-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ob-stage-message {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 24px;
+}
+
+.ob-poster-scrim {
+  position: absolute;
+  inset: 55% 0 0 0;
+  background: linear-gradient(transparent, rgb(8 8 10 / 0.88));
+  pointer-events: none;
+}
+
+.ob-poster-title {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.8);
+}
+
+.ob-poster-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.45);
+}
+
+.ob-poster-check .lucide {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.8;
+}
+
+.ob-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 12px 28px 20px;
+}
+
+.ob-btn-primary,
+.ob-btn-secondary {
+  height: 40px;
+  padding: 0 22px;
+  border-radius: var(--radius-button);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ob-btn-primary {
+  background: var(--text);
+  color: var(--on-ink);
+}
+
+.ob-btn-primary:hover {
+  background: var(--white-hover);
+}
+
+.ob-btn-secondary {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.ob-btn-secondary:hover {
+  background: var(--raised);
+}
+
+@media (max-width: 759px) {
+  .ob-shell {
+    height: 100dvh;
+  }
+
+  .ob-header {
+    grid-template-columns: auto 1fr auto;
+    padding: 12px 16px 8px;
+    gap: 8px;
+  }
+
+  .ob-brand .brand {
+    font-size: 15px;
+  }
+
+  .ob-steps {
+    justify-self: center;
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .ob-step-pill {
+    height: 36px;
+    padding: 0 8px 0 6px;
+    font-size: 12px;
+    gap: 5px;
+  }
+
+  .ob-skip {
+    height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .ob-main {
+    padding: 6px 16px 8px;
+    overflow-y: auto;
+  }
+
+  .ob-stage {
+    flex: none;
+    gap: 12px;
+  }
+
+  .ob-heading-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .ob-heading-copy h1 {
+    font-size: 21px;
+  }
+
+  .ob-heading-copy p {
+    font-size: 13px;
+  }
+
+  .ob-profile-pill {
+    width: 100%;
+    padding: 4px 12px 4px 6px;
+  }
+
+  .ob-avatar-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .ob-name-input {
+    flex: 1;
+    height: 44px;
+    font-size: 15px;
+  }
+
+  .ob-poster-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    align-content: start;
+  }
+
+  .ob-poster-title {
+    left: 7px;
+    right: 7px;
+    bottom: 6px;
+    font-size: 11px;
+  }
+
+  .ob-footer {
+    padding: 10px 16px 16px;
+  }
+
+  .ob-btn-primary,
+  .ob-btn-secondary {
+    height: 44px;
+    padding: 0 20px;
+  }
+}

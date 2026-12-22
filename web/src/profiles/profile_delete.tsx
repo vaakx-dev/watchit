@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { complete_onboarding } from '../onboarding/state';
 import { delete_profile } from './api';
 import { is_only_admin } from './rules';
 import { end_session } from './session';
@@ -20,7 +21,11 @@ export function ProfileDelete({ profile, profiles, viewer, on_deleted }: Props) 
   const blocked = blocker(profile, profiles);
 
   function remove() {
-    void action.run(() => delete_profile(profile.id, typed), () => profile.id === viewer.id ? end_session() : on_deleted());
+    void action.run(() => delete_profile(profile.id, typed), () => {
+      complete_onboarding(profile.id);
+      if (profile.id === viewer.id) end_session();
+      else on_deleted();
+    });
   }
 
   if (!confirming) {

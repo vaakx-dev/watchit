@@ -3,7 +3,7 @@ import { parse_route } from './route';
 type Entry = { came_from?: string };
 
 const LABELS: Partial<Record<ReturnType<typeof parse_route>['view'], string>> = {
-  tonight: 'Tonight',
+  tonight: 'Home page',
   discover: 'Discover',
   search: 'Search',
   mine: 'My shows',
