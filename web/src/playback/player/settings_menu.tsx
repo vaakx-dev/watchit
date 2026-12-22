@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Activity,
   AudioLines,
@@ -16,7 +16,6 @@ import {
   Pin,
   Repeat,
   RotateCw,
-  SlidersHorizontal,
   Speaker,
   Type,
   Undo2,
@@ -28,6 +27,7 @@ import { set_binge_preferences, use_binge_preferences } from '../binge/preferenc
 import { format_speed, format_subtitle_offset, PLAYBACK_SPEEDS } from '../engine/subtitle_offset';
 import type { AudioDevice } from '../engine/types';
 import type { ExternalSubtitle } from '../subtitles/external';
+import { default_preferred_languages, find_online_selection, group_online_subtitles } from '../subtitles/picker';
 import { SLEEP_OPTIONS, sleep_mode_label, type SleepMode } from './sleep_timer';
 import { SUBTITLE_OPACITIES, SUBTITLE_POSITIONS, SUBTITLE_SIZES, type SubtitleStyle } from './subtitle_style';
 import type { PipState } from './use_pip';
@@ -82,7 +82,6 @@ type Props = {
   on_sleep_mode: (mode: SleepMode) => void;
   on_toggle_stats: () => void;
   on_open_shortcuts: () => void;
-  on_customize_layout?: () => void;
   on_page: (page: SettingsMenuPage | null) => void;
   on_sources: () => void;
 };
@@ -134,7 +133,7 @@ function MenuItem({ icon: Glyph, label, value, shortcut, checked, submenu, on_cl
 
 function PageHeader({ title, on_back }: { title: string; on_back: () => void }) {
   return <div className="settings-header">
-    <button type="button" className="settings-back" aria-label="Back" onClick={on_back}><ChevronLeft /></button>
+    <button type="button" className="settings-menu-back" aria-label="Back" onClick={on_back}><ChevronLeft /></button>
     <h2>{title}</h2>
   </div>;
 }
@@ -151,9 +150,9 @@ function AutoSkipPage({ on_back, on_undo }: { on_back: () => void; on_undo?: () 
   return <>
     <PageHeader title={TITLES.auto_skip} on_back={on_back} />
     <div className="settings-list">
-      <AutoSkipRow label="Auto-skip intros" checked={binge.auto_skip_intros}
+      <AutoSkipRow label="Intros" checked={binge.auto_skip_intros}
         on_toggle={() => set_binge_preferences({ auto_skip_intros: !binge.auto_skip_intros })} />
-      <AutoSkipRow label="Auto-skip recaps" checked={binge.auto_skip_recaps}
+      <AutoSkipRow label="Recaps" checked={binge.auto_skip_recaps}
         on_toggle={() => set_binge_preferences({ auto_skip_recaps: !binge.auto_skip_recaps })} />
       <AutoSkipRow label="Auto-play next episode" checked={binge.auto_play_next}
         on_toggle={() => set_binge_preferences({ auto_play_next: !binge.auto_play_next })} />
@@ -174,7 +173,6 @@ function MainPage(props: Props) {
     <MenuItem submenu icon={Expand} label={TITLES.resize} value={capitalize(resize_mode)} on_click={() => on_page('resize')} />
     <MenuItem submenu icon={Moon} label={TITLES.sleep} value={sleep_mode_label(sleep_mode)} on_click={() => on_page('sleep')} />
     <MenuItem submenu icon={FastForward} label={TITLES.auto_skip} value={active.join(' · ') || 'Off'} on_click={() => on_page('auto_skip')} />
-    {props.on_customize_layout && <MenuItem icon={SlidersHorizontal} label="Customize player" shortcut={props.touch ? undefined : 'Shift+E'} on_click={props.on_customize_layout} />}
   </div>;
 }
 
@@ -188,7 +186,6 @@ function AdvancedPage(props: Props) {
     {on_toggle_pin && <MenuItem icon={Pin} label="Pin on top" checked={always_on_top} value={always_on_top ? 'On' : 'Off'} on_click={on_toggle_pin} />}
     <MenuItem icon={Activity} label="Stats for nerds" checked={stats_open} shortcut={touch ? undefined : 'I'} on_click={() => { props.on_toggle_stats(); on_page(null); }} />
     <MenuItem submenu icon={Wrench} label={TITLES.troubleshoot} value={capitalize(props.playback_mode ?? props.source_label)} on_click={() => on_page('troubleshoot')} />
-    {props.on_customize_layout && <MenuItem icon={SlidersHorizontal} label="Customize player" shortcut={touch ? undefined : 'Shift+E'} on_click={props.on_customize_layout} />}
     {!touch && <MenuItem icon={Keyboard} label="Shortcuts" shortcut="?" on_click={props.on_open_shortcuts} />}
   </div>;
 }
@@ -293,43 +290,148 @@ function SubtitleTimingBar({ timing }: { timing: SubtitleTimingControls }) {
   </div>;
 }
 
-function TrackPage({ title, menu, allow_off, external, children, on_back, on_close }: {
-  title: string;
+type SubtitleView = { kind: 'root' } | { kind: 'online' } | { kind: 'language'; code: string };
+
+function online_summary(loading: boolean, language_count: number) {
+  if (loading && language_count === 0) return 'Searching…';
+  if (language_count === 0) return 'None';
+  return language_count === 1 ? '1 language' : `${language_count} languages`;
+}
+
+function SubtitlesPage({ menu, external, on_close }: {
   menu: TrackMenu;
-  allow_off: boolean;
-  external?: ExternalSubtitleMenu;
-  children?: ReactNode;
-  on_back: () => void;
+  external: ExternalSubtitleMenu;
   on_close: () => void;
 }) {
-  const options = [...(allow_off ? [{ id: null, label: 'Off', detail: null }] : []), ...menu.options];
-  const external_active = external?.selected_id ?? null;
+  const [view, set_view] = useState<SubtitleView>({ kind: 'root' });
+  const list_ref = useRef<HTMLDivElement>(null);
+  const preferred_languages = useMemo(() => default_preferred_languages(), []);
+  const groups = useMemo(
+    () => group_online_subtitles(external.items, { preferred_languages, active_id: external.selected_id }),
+    [external.items, external.selected_id, preferred_languages],
+  );
+  const active_online = useMemo(
+    () => find_online_selection(groups, external.selected_id),
+    [groups, external.selected_id],
+  );
+  const selected_group = view.kind === 'language'
+    ? groups.find(group => group.code === view.code) ?? null
+    : null;
+
+  useEffect(() => {
+    const target = list_ref.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
+      ?? list_ref.current?.querySelector<HTMLElement>('button');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [view]);
+
+  if (view.kind === 'language' && selected_group) {
+    return <>
+      <PageHeader title={`${selected_group.label} · Versions`} on_back={() => set_view({ kind: 'online' })} />
+      <div ref={list_ref} className="settings-list">
+        {selected_group.versions.map(version => {
+          const checked = external.selected_id === version.subtitle.id;
+          return <button type="button" role="menuitemradio" className="settings-option" key={version.subtitle.id}
+            aria-checked={checked} aria-label={version.accessible_label}
+            onClick={() => { external.select(version.subtitle); on_close(); }}>
+            {checked && <Check />}
+            <span className="settings-label">{version.label}</span>
+          </button>;
+        })}
+      </div>
+    </>;
+  }
+
+  if (view.kind === 'online') {
+    return <>
+      <PageHeader title="Online" on_back={() => set_view({ kind: 'root' })} />
+      <div ref={list_ref} className="settings-list">
+        {external.loading && groups.length === 0 && <p className="settings-empty">Searching…</p>}
+        {!external.loading && groups.length === 0 && <p className="settings-empty">No online subtitles found.</p>}
+        {groups.map(group => {
+          const single = group.versions.length === 1 ? group.versions[0] : null;
+          const active_version = group.versions.find(version => version.subtitle.id === external.selected_id) ?? null;
+          if (single) {
+            const checked = active_version !== null;
+            return <button type="button" role="menuitemradio" className="settings-option" key={group.code} aria-checked={checked}
+              onClick={() => { external.select(single.subtitle); on_close(); }}>
+              {checked && <Check />}
+              <span className="settings-label">{group.label}</span>
+            </button>;
+          }
+          return <button type="button" role="menuitem" aria-haspopup="true" className="settings-option settings-option-sub" key={group.code}
+            onClick={() => set_view({ kind: 'language', code: group.code })}>
+            {active_version && <Check />}
+            <span className="settings-label">{group.label}</span>
+            <span className="settings-value">
+              <span>{active_version ? `#${active_version.index}` : String(group.versions.length)}</span>
+              <ChevronRight />
+            </span>
+          </button>;
+        })}
+      </div>
+    </>;
+  }
+
+  const options = [{ id: null, label: 'Off', detail: null }, ...menu.options];
+  const online_disabled = !external.loading && groups.length === 0;
 
   return <>
-    <PageHeader title={title} on_back={on_back} />
-    <div className="settings-list">
-      {children}
+    <div className="settings-header settings-header-root">
+      <h2>{TITLES.subtitles}</h2>
+    </div>
+    <div ref={list_ref} className="settings-list">
       {options.map(option => {
-        const checked = external_active === null && option.id === menu.selected;
+        const checked = external.selected_id === null && option.id === menu.selected;
         return <button type="button" role="menuitemradio" className="settings-option" key={option.id ?? 'off'} aria-checked={checked}
           onClick={() => { menu.select(option.id); on_close(); }}>
           {checked && <Check />}
           <span className="settings-label">{option.label}{option.detail && <small>{option.detail}</small>}</span>
         </button>;
       })}
-      {external && <>
-        <div className="settings-subhead"><Globe /><span>Online subtitles</span></div>
-        {external.loading && <p className="settings-empty">Searching…</p>}
-        {!external.loading && !external.items.length && <p className="settings-empty">No online subtitles found.</p>}
-        {external.items.map(sub => {
-          const checked = external_active === sub.id;
-          return <button type="button" role="menuitemradio" className="settings-option" key={sub.id} aria-checked={checked}
-            onClick={() => { external.select(sub); on_close(); }}>
-            {checked && <Check />}
-            <span className="settings-label">{sub.label}<small>{sub.lang.toUpperCase()}</small></span>
-          </button>;
-        })}
-      </>}
+      {active_online && <button type="button" role="menuitemradio" className="settings-option" aria-checked="true" onClick={on_close}>
+        <Check />
+        <span className="settings-label">
+          {active_online.group.label}
+          <small>{active_online.group.versions.length > 1 ? `Online · #${active_online.version.index}` : 'Online'}</small>
+        </span>
+      </button>}
+      <div className="settings-divider" role="separator" />
+      <button type="button" role="menuitem" className="settings-item" data-sub-online="" aria-haspopup="true"
+        disabled={online_disabled} onClick={() => set_view({ kind: 'online' })}>
+        <span className="settings-icon"><Globe /></span>
+        <span className="settings-label">Online</span>
+        <span className="settings-value">
+          <span>{online_summary(external.loading, groups.length)}</span>
+          {!online_disabled && <ChevronRight />}
+        </span>
+      </button>
+    </div>
+  </>;
+}
+
+function TrackPage({ title, menu, allow_off, children, on_back, on_close }: {
+  title: string;
+  menu: TrackMenu;
+  allow_off: boolean;
+  children?: ReactNode;
+  on_back: () => void;
+  on_close: () => void;
+}) {
+  const options = [...(allow_off ? [{ id: null, label: 'Off', detail: null }] : []), ...menu.options];
+
+  return <>
+    <PageHeader title={title} on_back={on_back} />
+    <div className="settings-list">
+      {children}
+      {options.map(option => {
+        const checked = option.id === menu.selected;
+        return <button type="button" role="menuitemradio" className="settings-option" key={option.id ?? 'off'} aria-checked={checked}
+          onClick={() => { menu.select(option.id); on_close(); }}>
+          {checked && <Check />}
+          <span className="settings-label">{option.label}{option.detail && <small>{option.detail}</small>}</span>
+        </button>;
+      })}
     </div>
   </>;
 }
@@ -357,7 +459,10 @@ export function SettingsMenu(props: Props) {
   const close = () => on_page(null);
   const device = props.audio_devices.find(item => item.name === props.audio_device)?.description ?? 'Default';
   return <>
-    <div className="settings-scrim" aria-hidden="true" onPointerDown={event => { event.stopPropagation(); close(); }} />
+    <div className="settings-scrim" aria-hidden="true" onPointerDown={event => {
+      event.stopPropagation();
+      if (event.button === 0) close();
+    }} />
     <div ref={panel} className="settings-menu" data-page={page} onKeyDown={navigate_menu} role="menu" aria-label={TITLES[page]}
       onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
       {page === 'main' && <MainPage {...props} />}
@@ -385,9 +490,9 @@ export function SettingsMenu(props: Props) {
       {page === 'sleep' && <SleepPage mode={props.sleep_mode} on_select={props.on_sleep_mode} on_back={back} on_close={close} />}
       {page === 'audio_device' && <AudioDevicePage devices={props.audio_devices} selected={props.audio_device} on_select={props.on_audio_device} on_back={() => on_page('audio')} on_close={close} />}
       {page === 'sub_style' && <><SubtitleStylePage style={props.subtitle_style} on_update={props.on_subtitle_style} on_back={back} /><SubtitleTimingBar timing={subtitle_timing} /></>}
-      {page === 'subtitles' && <TrackPage title={TITLES.subtitles} menu={subtitles} allow_off external={external_subtitles} on_back={close} on_close={close} />}
+      {page === 'subtitles' && <SubtitlesPage menu={subtitles} external={external_subtitles} on_close={close} />}
       {page === 'audio' && <TrackPage title={TITLES.audio} menu={audio} allow_off={false} on_back={back} on_close={close}>
-        {props.audio_devices.length > 0 && <MenuItem submenu icon={Speaker} label={TITLES.audio_device} value={device} on_click={() => on_page('audio_device')} />}
+        {props.audio_devices.length > 0 && <MenuItem submenu icon={Speaker} label="Output device" value={device} on_click={() => on_page('audio_device')} />}
       </TrackPage>}
     </div>
   </>;

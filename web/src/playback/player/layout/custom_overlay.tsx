@@ -12,6 +12,7 @@ import {
   Moon,
   Pause,
   PictureInPicture2,
+  Pin,
   Play,
   RotateCcw,
   RotateCw,
@@ -64,6 +65,7 @@ interface CustomOverlayProps {
   party_active: boolean;
   fullscreen: { active: boolean; toggle: () => void };
   pip: PipState;
+  always_on_top?: boolean;
   captioned: boolean;
   editing: boolean;
   previewing: boolean;
@@ -84,6 +86,7 @@ interface CustomOverlayProps {
   on_volume: (volume: number) => void;
   on_mute: (muted: boolean) => void;
   on_lock_screen: () => void;
+  on_toggle_always_on_top?: () => void;
   on_open_editor: () => void;
   on_select_target?: (target: EditorTarget) => void;
   on_drag_start?: (event: PointerEvent, payload: { kind: 'item'; group_id: string; item_id: ControlId } | { kind: 'group'; group_id: string } | { kind: 'timeline' }) => void;
@@ -94,6 +97,7 @@ function item_available_in_playback(id: ControlId, props: CustomOverlayProps): b
   if (id === 'episodes' && !props.has_episodes) return false;
   if (id === 'next' && !props.has_next) return false;
   if (id === 'pip' && !props.pip.supported) return false;
+  if (id === 'pin' && !props.on_toggle_always_on_top) return false;
   if (id === 'fullscreen' && IS_ANDROID_TAURI) return false;
   if (id === 'sleep' && !props.sleep_badge) return false;
   return true;
@@ -141,6 +145,9 @@ function CustomOverlay(props: CustomOverlayProps) {
         break;
       case 'party':
         node = <PlayerButton label="Watch Party" pressed={panel === 'party' || props.party_active} on_click={() => { if (!active_edit) props.on_panel(panel === 'party' ? null : 'party'); }}><Users /></PlayerButton>;
+        break;
+      case 'pin':
+        node = <PlayerButton label={props.always_on_top ? 'Unpin from top' : 'Pin on top'} pressed={Boolean(props.always_on_top)} on_click={() => { if (!active_edit) props.on_toggle_always_on_top?.(); }}><Pin /></PlayerButton>;
         break;
       case 'lock':
         node = <PlayerButton label="Lock screen" on_click={() => { if (!active_edit) props.on_lock_screen(); }}><Lock /></PlayerButton>;

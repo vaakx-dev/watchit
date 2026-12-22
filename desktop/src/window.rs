@@ -79,7 +79,10 @@ pub fn create(app: &AppHandle, port: u16, hidden: bool) -> anyhow::Result<()> {
     let wid = window.hwnd()?.0 as isize;
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let url = WebviewUrl::External(format!("http://127.0.0.1:{port}").parse()?);
-    let ui = WebviewBuilder::new(UI, url).transparent(true).auto_resize();
+    let mut ui = WebviewBuilder::new(UI, url).transparent(true).auto_resize();
+    if let Some(dir) = std::env::var_os("WATCHIT_DATA_DIR") {
+        ui = ui.data_directory(PathBuf::from(dir).join("webview"));
+    }
     let webview = window.add_child(ui, LogicalPosition::new(0.0, 0.0), LogicalSize::new(size.width, size.height))?;
     title_bar::attach(&window)?;
     app.manage(Taskbar::start());

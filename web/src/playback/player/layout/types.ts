@@ -30,6 +30,7 @@ type ControlId =
   | 'title'
   | 'sources'
   | 'party'
+  | 'pin'
   | 'lock'
   | 'play'
   | 'skip_back'

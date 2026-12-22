@@ -57,8 +57,8 @@ function dispatch_shortcut(event: Pick<KeyboardEvent, 'key' | 'shiftKey'>, actio
   if (key === '>' && actions.step_speed) return actions.step_speed(1);
   if (key === '[' && actions.nudge_subtitle) return actions.nudge_subtitle(-SUBTITLE_OFFSET_STEP);
   if (key === ']' && actions.nudge_subtitle) return actions.nudge_subtitle(SUBTITLE_OFFSET_STEP);
-  if (key === 'E' && event.shiftKey && actions.toggle_editor) return actions.toggle_editor();
-  if (key === 'N' && event.shiftKey && actions.next) return actions.next();
+  if ((key === 'e' || key === 'E') && event.shiftKey && actions.toggle_editor) return actions.toggle_editor();
+  if ((key === 'n' || key === 'N') && event.shiftKey && actions.next) return actions.next();
   if (key === 's' || key === 'S') return actions.open_menu('subtitles');
   if (key === 'a' || key === 'A') return actions.open_menu('audio');
   if (key === 'c' || key === 'C') return actions.toggle_subtitles();

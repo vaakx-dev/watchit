@@ -249,7 +249,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         {route.view === 'downloads' && <DownloadsPage show={route.show} />}
         {route.view === 'settings' && <SettingsPage section={route.section} profile={profile} profiles={profiles} on_profiles_changed={on_profiles_changed} />}
         {route.view === 'profiles' && <div className="page-gutter"><ProfilePicker profiles={profiles} current={profile} on_changed={on_profiles_changed} /></div>}
-        {route.view === 'missing' && <div className="not-found"><EmptyState title="That page is not in the catalog."><a className="button primary" href="#/">Back to Home page</a></EmptyState></div>}
+        {route.view === 'missing' && <div className="not-found"><EmptyState title="That page is not in the catalog."><a className="button primary" href="#/">Back to Home</a></EmptyState></div>}
       </Suspense>
     </main>
     {!watching && <TabBar route={route} />}

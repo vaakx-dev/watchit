@@ -1,6 +1,7 @@
 .player-button[aria-expanded="true"] { background: rgb(255 255 255 / .14); }
 .settings-scrim { position: absolute; inset: 0; z-index: 4; }
 .settings-menu {
+  --menu-top: calc(56px + max(12px, var(--inset-top)));
   --menu-bottom: calc(72px + max(10px, var(--inset-bottom)));
   position: absolute;
   right: max(16px, var(--inset-right));
@@ -9,32 +10,39 @@
   display: flex;
   flex-direction: column;
   width: min(292px, 100% - 28px);
-  max-height: calc(100% - var(--menu-bottom) - max(12px, var(--inset-top)));
+  max-height: min(360px, calc(100% - var(--menu-bottom) - var(--menu-top)));
   overflow: hidden;
+  border: 1px solid rgb(255 255 255 / .1);
   border-radius: 10px;
-  background: rgb(26 29 34 / .68);
+  background: rgb(18 20 24 / .86);
   backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: 0 12px 36px rgb(0 0 0 / .48);
   color: var(--player-ink);
   text-shadow: none;
 }
 .settings-menu[data-page="advanced"] { width: min(276px, 100% - 28px); }
-.settings-tools-heading { display: flex; justify-content: space-between; padding: 6px 10px 10px; font-size: 11px; font-weight: 600; color: var(--t2); }
+.settings-tools-heading { display: flex; justify-content: space-between; padding: 6px 10px 10px; font-size: 11px; font-weight: 600; color: rgb(255 255 255 / .72); }
 .settings-tools-heading strong { text-transform: uppercase; }
-.settings-item kbd { margin-right: 10px; min-width: 20px; line-height: 20px; text-align: center; font-size: 11px; font-family: inherit; color: var(--t2); border-radius: 4px; background: rgb(255 255 255 / .12); }
+.settings-item kbd { flex: none; margin-right: 10px; min-width: 22px; padding: 0 6px; line-height: 20px; text-align: center; font-size: 11px; font-family: inherit; white-space: nowrap; color: rgb(255 255 255 / .8); border-radius: 4px; background: rgb(255 255 255 / .14); }
 .settings-value span { overflow: hidden; text-overflow: ellipsis; }
-.settings-header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px; }
-.settings-header h2 { font-size: 11.5px; font-weight: 600; color: var(--t2); }
-.settings-back { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-pill); }
-.settings-back:hover { background: var(--s2); }
+.settings-header { display: flex; flex: none; align-items: center; gap: 6px; padding: 8px 10px 8px 6px; border-bottom: 1px solid rgb(255 255 255 / .08); }
+.settings-header-root { padding: 12px 14px 10px; }
+.settings-header h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--t1); }
+.settings-menu-back { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-pill); color: var(--player-ink); transition: background-color .12s var(--ease-out); }
+.settings-menu-back .lucide { width: 16px; height: 16px; }
+.settings-menu-back:is(:hover, :focus-visible) { outline: none; background: rgb(255 255 255 / .14); }
 .settings-list { padding: 8px; overflow-y: auto; }
 .settings-item, .settings-option { position: relative; display: flex; align-items: center; width: 100%; min-height: 42px; border-radius: var(--radius-row); color: var(--t1); font-size: 13.5px; font-weight: 550; text-align: left; transition: background-color .12s var(--ease-out); }
-.settings-item:is(:hover, :focus-visible), .settings-option:is(:hover, :focus-visible) { outline: none; background: var(--s2); }
-.settings-icon { display: flex; flex: none; padding: 0 14px 0 10px; color: var(--t2); }
+.settings-item:disabled { opacity: .55; cursor: default; }
+.settings-item:is(:hover, :focus-visible):not(:disabled), .settings-option:is(:hover, :focus-visible) { outline: none; background: var(--s2); }
+.settings-icon { display: flex; flex: none; padding: 0 14px 0 10px; color: rgb(255 255 255 / .72); }
 .settings-icon .lucide { width: 15px; height: 15px; flex-shrink: 0; }
 .settings-item .settings-label { flex: 1 0 auto; padding-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-value { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 48%; padding: 0 8px 0 10px; color: var(--t2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-value { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 48%; padding: 0 8px 0 10px; color: rgb(255 255 255 / .72); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-value .lucide { flex: none; width: 14px; height: 14px; }
 .settings-option { padding: 6px 16px 6px 34px; }
+.settings-option-sub { justify-content: space-between; gap: 8px; padding-right: 8px; }
+.settings-option-sub .settings-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-option > .lucide { position: absolute; left: 10px; width: 15px; height: 15px; }
 .settings-option .settings-label { display: grid; }
 .settings-option small { color: var(--t2); font-size: 12px; }
@@ -44,8 +52,7 @@
 .settings-nudge { height: 28px; padding: 0 9px; border: 0; border-radius: var(--radius-pill); background: var(--s2); color: var(--t1); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background-color .12s var(--ease-out); }
 .settings-nudge:hover:not(:disabled) { background: var(--s3); }
 .settings-nudge-reset { min-width: 52px; text-align: center; }
-.settings-subhead { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px 4px; color: var(--t2); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.settings-subhead .lucide { width: 13px; height: 13px; }
+.settings-divider { height: 1px; margin: 6px 8px; background: rgb(255 255 255 / .08); }
 .settings-empty { padding: 8px 12px; color: var(--t2); font-size: 12px; }
 .settings-style-body { display: grid; gap: 12px; padding: 12px; overflow-y: auto; }
 .settings-style-group { display: grid; gap: 6px; }
@@ -63,6 +70,10 @@
   .settings-menu[data-page="advanced"] { width: min(256px, 100% - 28px); }
   .settings-item, .settings-option { min-height: 36px; }
   .settings-nudge { min-height: 32px; min-width: 36px; }
+}
+
+@media (max-width: 560px) and (min-height: 521px) {
+  .settings-menu { --menu-bottom: calc(120px + max(10px, var(--inset-bottom))); }
 }
 
 @media (max-height: 340px) {

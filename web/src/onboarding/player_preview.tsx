@@ -4,7 +4,7 @@ import type { EngineState } from '../playback/engine/types';
 import { CustomOverlay } from '../playback/player/layout/custom_overlay';
 import '../playback/player/layout/layout_editor.css';
 import { build_preset_layout } from '../playback/player/layout/presets';
-import type { DeviceKind, PresetId } from '../playback/player/layout/types';
+import type { DeviceKind, PlayerLayout, PresetId } from '../playback/player/layout/types';
 import '../playback/player/player.css';
 import './player_step.css';
 
@@ -19,6 +19,7 @@ interface PlayerPreviewMedia {
 interface PlayerPresetPreviewProps {
   preset: PresetId;
   device: DeviceKind;
+  layout?: PlayerLayout;
   preview_media?: PlayerPreviewMedia | null;
 }
 
@@ -82,14 +83,14 @@ function build_preview_title(media?: PlayerPreviewMedia | null): Title {
   };
 }
 
-function PlayerPresetPreview({ preset, device, preview_media }: PlayerPresetPreviewProps) {
+function PlayerPresetPreview({ preset, device, layout: custom_layout, preview_media }: PlayerPresetPreviewProps) {
   const frame_ref = useRef<HTMLDivElement>(null);
   const stage_width = device === 'mobile' ? 844 : 1280;
   const stage_height = device === 'mobile' ? 475 : 720;
   const [fit, set_fit] = useState({ scale: 0.36, left: 0, top: 0 });
   const [failed_backdrop, set_failed_backdrop] = useState<string | null>(null);
 
-  const layout = useMemo(() => build_preset_layout(preset, device), [preset, device]);
+  const layout = useMemo(() => custom_layout ?? build_preset_layout(preset, device), [custom_layout, preset, device]);
   const title = useMemo(() => build_preview_title(preview_media), [preview_media]);
   const backdrop_url = preview_media?.backdrop?.trim() || null;
   const show_backdrop = Boolean(backdrop_url && failed_backdrop !== backdrop_url);
@@ -182,6 +183,7 @@ function PlayerPresetPreview({ preset, device, preview_media }: PlayerPresetPrev
               on_volume={NOOP}
               on_mute={NOOP}
               on_lock_screen={NOOP}
+              on_toggle_always_on_top={device === 'desktop' ? NOOP : undefined}
               on_open_editor={NOOP}
             />
           </div>
@@ -192,7 +194,11 @@ function PlayerPresetPreview({ preset, device, preview_media }: PlayerPresetPrev
 }
 
 export {
+  build_preview_title,
+  FULLSCREEN_STUB,
+  PIP_STUB,
   PlayerPresetPreview,
+  PREVIEW_ENGINE_STATE,
   type PlayerPresetPreviewProps,
   type PlayerPreviewMedia,
 };

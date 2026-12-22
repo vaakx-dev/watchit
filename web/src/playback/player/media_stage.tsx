@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { FastForward, LockOpen, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
 import { read } from '../../catalog/client';
 import { episode_code } from '../../catalog/episodes';
@@ -48,6 +48,7 @@ import type { DeviceKind, DockZone, PlayerLayout, TimelinePlacement } from './la
 import './layout/layout_editor.css';
 import { is_touch_player } from './layout_controls';
 import { SettingsMenu, type SettingsMenuPage } from './settings_menu';
+import { resolve_stage_context_menu_action } from './stage_context_menu';
 import { ShortcutsModal } from './shortcuts_modal';
 import { use_sleep_timer } from './sleep_timer';
 import { buffering_pill_text, stage_loading_layout, stage_locks_hud } from './stage_message';
@@ -455,11 +456,9 @@ export function MediaStage({ title, source, start, position, next, library, pane
   };
 
   const toggle_always_on_top = () => {
-    set_always_on_top_state(current => {
-      const next_value = !current;
-      void set_always_on_top(next_value);
-      return next_value;
-    });
+    const next_value = !always_on_top;
+    set_always_on_top_state(next_value);
+    void set_always_on_top(next_value);
   };
 
   const reveal_unlock_hint = () => {
@@ -653,9 +652,34 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const retry = source.kind === 'pc' ? undefined : source_error ? retry_source : () => restart({});
   const switched_note = switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`;
 
+  const handle_stage_context_menu = (event: MouseEvent<HTMLDivElement>) => {
+    const pointer_type = 'pointerType' in event.nativeEvent && typeof event.nativeEvent.pointerType === 'string'
+      ? event.nativeEvent.pointerType
+      : undefined;
+    const action = resolve_stage_context_menu_action({
+      default_prevented: event.defaultPrevented,
+      target: event.target,
+      pointer_type,
+      locked,
+      editing: active_edit_mode,
+      menu,
+    });
+    if (action === 'allow_default') return;
+    event.preventDefault();
+    if (action === 'close_advanced') {
+      set_menu(null);
+      return;
+    }
+    if (action === 'open_advanced') {
+      idle.wake();
+      open_menu('advanced');
+    }
+  };
+
   return <div ref={stage_ref} className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
     data-editing={active_edit_mode || undefined}
     onPointerMove={idle.move} onPointerLeave={leave_stage}
+    onContextMenu={handle_stage_context_menu}
     onWheel={event => {
       if (editing_layout) return;
       const target = event.target as HTMLElement | null;
@@ -663,15 +687,12 @@ export function MediaStage({ title, source, start, position, next, library, pane
       adjust_volume(event.deltaY < 0 ? 5 : -5);
     }}>
     {!desktop && !IS_ANDROID_TAURI && <video key={video_key} ref={video} className="stage-video" data-resize={resize_mode} playsInline aria-label={`${title.title} video`} />}
-    <div className="stage-surface" {...(active_edit_mode ? {} : clicks)} onContextMenu={event => {
-      event.preventDefault();
-      if (!locked && !active_edit_mode && event.button === 2 && !('pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch')) open_menu('advanced');
-    }} onPointerDown={event => {
+    <div className="stage-surface" {...(active_edit_mode ? {} : clicks)} onPointerDown={event => {
       if (active_edit_mode) {
         set_selected_target({ kind: 'global' });
         return;
       }
-      set_menu(null);
+      if (event.button === 0) set_menu(null);
       clicks.onPointerDown(event);
     }} />
     {loading.show_status_card && <StageStatus message={loading.message} error={error} transfer={transfer}
@@ -727,6 +748,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
         party_active={party.state !== null}
         fullscreen={fullscreen}
         pip={pip}
+        always_on_top={always_on_top}
         captioned={captioned}
         editing={editing_layout}
         previewing={previewing_layout}
@@ -747,6 +769,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
         on_volume={set_volume}
         on_mute={muted => engine?.set_muted(muted)}
         on_lock_screen={() => { void native_haptic('medium'); set_menu(null); set_locked(true); reveal_unlock_hint(); }}
+        on_toggle_always_on_top={IS_DESKTOP ? toggle_always_on_top : undefined}
         on_open_editor={open_editor}
         on_select_target={set_selected_target}
         on_drag_start={(event, payload) => drag_trigger_ref.current?.(event, payload)}
@@ -837,7 +860,6 @@ export function MediaStage({ title, source, start, position, next, library, pane
       }}
       on_toggle_stats={() => set_stats_open(open => !open)}
       on_open_shortcuts={() => { set_menu(null); set_shortcuts_open(true); }}
-      on_customize_layout={open_editor}
       on_page={open_menu}
       on_sources={() => open_panel(panel === 'sources' ? null : 'sources')}
     />}

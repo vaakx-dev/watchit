@@ -6,6 +6,7 @@ const CONTROL_LABELS: Record<ControlId, string> = {
   title: 'Title',
   sources: 'Sources',
   party: 'Watch Party',
+  pin: 'Pin on top',
   lock: 'Lock screen',
   play: 'Play / Pause',
   skip_back: 'Skip back 10s',
@@ -28,6 +29,7 @@ const ALL_CONTROL_IDS: readonly ControlId[] = [
   'title',
   'sources',
   'party',
+  'pin',
   'lock',
   'play',
   'skip_back',
@@ -83,6 +85,7 @@ function build_default_preset(device: DeviceKind): PlayerLayout {
       items: [
         item('sources'),
         item('party'),
+        item('pin', device === 'desktop'),
         item('lock', mobile),
       ],
     },
@@ -165,7 +168,7 @@ function build_youtube_preset(device: DeviceKind): PlayerLayout {
       zone: 'top-right',
       pill: true,
       scale: 1,
-      items: [item('sources'), item('party'), item('lock', mobile)],
+      items: [item('sources'), item('party'), item('pin', device === 'desktop'), item('lock', mobile)],
     },
     {
       id: 'transport',
@@ -256,7 +259,7 @@ function build_netflix_preset(device: DeviceKind): PlayerLayout {
       zone: 'top-right',
       pill: false,
       scale: 1,
-      items: [item('sources'), item('party'), item('lock', mobile)],
+      items: [item('sources'), item('party'), item('pin', device === 'desktop'), item('lock', mobile)],
     },
     {
       id: 'transport',
@@ -347,7 +350,7 @@ function build_vlc_preset(device: DeviceKind): PlayerLayout {
       zone: 'top-right',
       pill: true,
       scale: 1,
-      items: [item('sources'), item('party'), item('lock', mobile)],
+      items: [item('sources'), item('party'), item('pin', device === 'desktop'), item('lock', mobile)],
     },
     {
       id: 'dock_transport',

@@ -134,7 +134,11 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
   const utilities = groups.find(group => group.id === 'utilities') ?? groups[groups.length - 1];
   if (missing.length > 0 && utilities) {
     for (const id of missing) {
-      utilities.items.push({ id, visible: false, scale: 1 });
+      const baseline_group = baseline.groups.find(group => group.items.some(item => item.id === id));
+      const baseline_item = baseline_group?.items.find(item => item.id === id);
+      const target_group = baseline_group ? (groups.find(group => group.id === baseline_group.id) ?? utilities) : utilities;
+      const visible = id === 'pin' ? Boolean(baseline_item?.visible) : false;
+      target_group.items.push({ id, visible, scale: 1 });
     }
   }
 

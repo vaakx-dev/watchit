@@ -91,7 +91,7 @@ export function TasteStep({
       <div className="ob-heading-row">
         <div className="ob-heading-copy">
           <h1 id="ob-taste-heading">Pick a few favourites</h1>
-          <p>Optional — helps tune your Home page right away.</p>
+          <p>Optional — helps tune Home right away.</p>
         </div>
         <div className="ob-profile-pill">
           <button

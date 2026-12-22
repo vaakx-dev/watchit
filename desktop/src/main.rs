@@ -25,15 +25,19 @@ use tauri_plugin_autostart::MacosLauncher;
 const HIDDEN_ARG: &str = "--hidden";
 
 fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+    let isolated = std::env::var_os("WATCHIT_DATA_DIR").is_some();
+    let mut builder = tauri::Builder::default();
+    if !isolated {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             window::show(app);
             window::forward_launch_args(app, &args);
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle();
             logging::init(handle);
             recovery::init(handle);
@@ -41,7 +45,9 @@ fn main() {
             let args: Vec<String> = std::env::args().collect();
             let hidden = args.iter().any(|arg| arg == HIDDEN_ARG);
             window::create(handle, port, hidden)?;
-            autostart::enable_on_first_run(handle)?;
+            if !isolated {
+                autostart::enable_on_first_run(handle)?;
+            }
             tray::create(handle)?;
             notifications::open_window_on_click(handle)?;
             updates::init(handle);

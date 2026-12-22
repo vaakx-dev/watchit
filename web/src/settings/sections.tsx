@@ -63,7 +63,7 @@ export const GROUPS: SectionGroup[] = [
       id: 'playback',
       label: 'Playback',
       icon: MonitorPlay,
-      keywords: 'skip intro recap credits auto play next countdown subtitles binge',
+      keywords: 'skip intro recap credits auto play next countdown subtitles binge player layout preset customize controls',
       summary: playback_summary,
       render: () => <PlaybackSection />,
     },

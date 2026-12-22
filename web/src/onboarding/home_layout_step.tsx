@@ -123,12 +123,12 @@ export function HomeLayoutStep({
   return (
     <section className="ob-stage ob-stage-home" aria-labelledby="ob-home-heading">
       <div className="ob-heading-copy">
-        <h1 id="ob-home-heading">Arrange your Home page</h1>
+        <h1 id="ob-home-heading">Arrange Home</h1>
         <p>Reorder or hide rows. Everything updates live.</p>
       </div>
 
       <div className="ob-home-split">
-        <div className="ob-mini-home" aria-label="Live Home page preview">
+        <div className="ob-mini-home" aria-label="Live Home preview">
           <div className="ob-mini-chrome">
             <Brand icon_only={true} />
             <span className="ob-mini-nav" aria-hidden="true">
@@ -174,7 +174,7 @@ export function HomeLayoutStep({
           <div className="ob-toggle-row">
             <div>
               <strong>Featured banner</strong>
-              <span>Show a spotlight pick at the top of your Home page</span>
+              <span>Show a spotlight pick at the top of Home</span>
             </div>
             <button
               type="button"
@@ -188,7 +188,7 @@ export function HomeLayoutStep({
             </button>
           </div>
 
-          <div className="ob-row-list" role="list" aria-label="Home page rows">
+          <div className="ob-row-list" role="list" aria-label="Home rows">
             {rows.map((row, index) => (
               <div key={row.id} className="ob-row-item" role="listitem" data-hidden={!row.visible || undefined}>
                 <span className="ob-row-name">{row.label}</span>

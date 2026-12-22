@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { native_set_system_bars_theme } from './platform/android_player';
+import { install_desktop_context_menu_guard } from './platform/desktop_context_menu';
 import { preload_profiles, ProfileGate } from './profiles/profile_gate';
 import { listen_for_install } from './pwa/install';
 import { register_service_worker } from './pwa/register';
@@ -28,6 +29,7 @@ void preload_profiles();
 init_accent_theme();
 void native_set_system_bars_theme('dark');
 mark_frame();
+install_desktop_context_menu_guard();
 listen_for_install();
 register_service_worker();
 createRoot(document.getElementById('root')!).render(<StrictMode><ErrorBoundary><ProfileGate /></ErrorBoundary></StrictMode>);

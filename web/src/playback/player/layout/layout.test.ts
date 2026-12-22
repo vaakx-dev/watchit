@@ -64,10 +64,12 @@ describe('player layout presets and operations', () => {
     const desktop_v4 = build_preset_layout('default', 'desktop');
     expect(desktop_v4.timeline.placement).toBe('bottom-full');
     expect(is_control_visible(desktop_v4, 'lock')).toBe(false);
+    expect(is_control_visible(desktop_v4, 'pin')).toBe(true);
     expect(is_control_visible(desktop_v4, 'fullscreen')).toBe(true);
 
     const mobile_v4 = build_preset_layout('default', 'mobile');
     expect(is_control_visible(mobile_v4, 'lock')).toBe(true);
+    expect(is_control_visible(mobile_v4, 'pin')).toBe(false);
     expect(is_control_visible(mobile_v4, 'fullscreen')).toBe(true);
     for (const preset of ['default', 'youtube', 'netflix', 'vlc'] as const) {
       expect(is_control_visible(build_preset_layout(preset, 'mobile'), 'fullscreen')).toBe(true);
@@ -336,6 +338,21 @@ describe('player layout presets and operations', () => {
       expect(get_layout_store().desktop.active.preset).toBe('default');
 
       expect(resolve_device_kind({ touch: false, tv: true, android: true })).toBe('tv');
+    });
+
+    it('restores Pin on top visibly in top_utils when migrating a saved desktop layout without pin', () => {
+      const legacy = build_preset_layout('default', 'desktop');
+      legacy.groups = legacy.groups.map(group => ({
+        ...group,
+        items: group.items.filter(item => item.id !== 'pin'),
+      }));
+      const imported = parse_layout_import(serialize_layout_export(legacy), 'desktop');
+      expect(imported.ok).toBe(true);
+      if (imported.ok) {
+        const pin = find_control(imported.layout, 'pin');
+        expect(pin?.group.id).toBe('top_utils');
+        expect(pin?.item.visible).toBe(true);
+      }
     });
   });
 });

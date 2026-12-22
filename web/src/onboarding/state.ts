@@ -6,7 +6,7 @@ export type StepId = 1 | 2 | 3;
 
 export const STEP_LABELS: readonly { id: StepId; label: string }[] = [
   { id: 1, label: 'Taste' },
-  { id: 2, label: 'Home page' },
+  { id: 2, label: 'Home' },
   { id: 3, label: 'Player' },
 ];
 

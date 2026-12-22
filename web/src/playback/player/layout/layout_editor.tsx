@@ -469,6 +469,12 @@ function LayoutEditor(props: LayoutEditorProps) {
         return;
       }
       if (is_text_input(event.target)) return;
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && event.shiftKey && (event.key === 'e' || event.key === 'E')) {
+        event.preventDefault();
+        event.stopPropagation();
+        on_cancel();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         event.stopPropagation();

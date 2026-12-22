@@ -44,7 +44,7 @@ describe('split-bar control placement and binge auto-skip preferences', () => {
       touch: false,
       has_episodes: true,
     });
-    expect(desktop_layout.top_right).toEqual(['sources', 'party']);
+    expect(desktop_layout.top_right).toEqual(['sources', 'party', 'pin']);
     expect(desktop_layout.top_right).not.toContain('lock');
     expect(desktop_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings', 'fullscreen']);
 
