@@ -15,10 +15,11 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_9: |-
-        - Redesigned compact player controls (V4), split settings menu, and silent intro/recap auto-skip.
-        - Auto-play next episode now advances immediately when credits begin (or at episode end) without a countdown.
-        - Added a player layout customization editor with Default, YouTube, Netflix, and VLC presets, drag-and-drop snapping and free placement, vertical and inline timelines, independent global, group, item, and timeline appearance styling, per-device saved layouts, and validated JSON import/export.
+      NOTES_0_5_10: |-
+        - Added a new profile onboarding flow to pick favorite titles, customize Home page shelves and hero, and choose a player layout preset with live preview.
+        - Personalized the Home page with "Picked for you" recommendations and configurable shelf order and visibility.
+        - Refined player layout presets and layout editor behavior.
+        - Fixed the season picker dropdown and chip layout for multi-season shows and cleared stale episode navigation when switching titles.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -71,7 +72,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.9' && env.NOTES_0_5_9 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.10' && env.NOTES_0_5_10 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
