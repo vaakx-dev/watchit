@@ -15,9 +15,10 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_7: |-
-        - Stalled downloads look for new peers and free up space in the queue for other downloads.
-        - Downloads and the player show why a transfer is waiting, with more detail about peers and trackers.
+      NOTES_0_5_8: |-
+        - Redesigned compact player controls, split settings menu, and silent intro/recap auto-skip.
+        - Auto-play next episode now advances immediately when credits begin (or at episode end) without a countdown.
+        - Added a full player layout customization editor with Default, YouTube, Netflix, and VLC presets, drag-and-drop snapping and free placement, vertical and inline timelines, independent global/group/item appearance styling, per-device saved layouts, and validated JSON import/export.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -70,7 +71,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.7' && env.NOTES_0_5_7 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.8' && env.NOTES_0_5_8 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
