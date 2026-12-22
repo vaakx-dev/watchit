@@ -15,11 +15,11 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_10: |-
+      NOTES_0_5_11: |-
         - Added a new profile onboarding flow to pick favorite titles, customize Home page shelves and hero, and choose a player layout preset with live preview.
         - Personalized the Home page with "Picked for you" recommendations and configurable shelf order and visibility.
         - Refined player layout presets and layout editor behavior.
-        - Fixed the season picker dropdown and chip layout for multi-season shows and cleared stale episode navigation when switching titles.
+        - Redesigned the season picker for multi-season shows and cleared stale episode navigation when switching titles.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -72,7 +72,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.10' && env.NOTES_0_5_10 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.11' && env.NOTES_0_5_11 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
