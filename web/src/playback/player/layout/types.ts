@@ -104,6 +104,7 @@ interface PlayerLayout {
     global: AppearanceStyle;
     groups: Record<string, AppearanceOverride>;
     items: Partial<Record<ControlId, AppearanceOverride>>;
+    timeline?: AppearanceOverride;
   };
   floating_dock_width?: number;
 }

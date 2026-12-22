@@ -54,6 +54,18 @@ function prune_empty_groups(groups: ControlGroup[]): ControlGroup[] {
   return groups.filter(group => group.items.length > 0);
 }
 
+function prune_group_overrides(
+  groups: ControlGroup[],
+  overrides: Record<string, AppearanceOverride>,
+): Record<string, AppearanceOverride> {
+  const active_ids = new Set(groups.map(group => group.id));
+  const next: Record<string, AppearanceOverride> = {};
+  for (const [id, override] of Object.entries(overrides)) {
+    if (active_ids.has(id)) next[id] = override;
+  }
+  return next;
+}
+
 function update_item(layout: PlayerLayout, id: ControlId, transform: (item: ControlItem) => ControlItem): PlayerLayout {
   return {
     ...layout,
@@ -151,9 +163,14 @@ function move_control_to_group(
     return { ...group, items: next_items };
   });
 
+  const next_groups = prune_empty_groups(inserted);
   return {
     ...layout,
-    groups: prune_empty_groups(inserted),
+    groups: next_groups,
+    appearance: {
+      ...layout.appearance,
+      groups: prune_group_overrides(next_groups, layout.appearance.groups),
+    },
   };
 }
 
@@ -221,9 +238,20 @@ function split_control_into_group(
     ...(free ? { free: clamp_free_position(free) } : {}),
   };
 
+  const next_groups = [...stripped, created];
+  const source_override = layout.appearance.groups[found.group.id];
+  const next_group_overrides = prune_group_overrides(next_groups, layout.appearance.groups);
+  if (source_override && Object.keys(source_override).length > 0) {
+    next_group_overrides[new_id] = { ...source_override };
+  }
+
   return {
     ...layout,
-    groups: [...stripped, created],
+    groups: next_groups,
+    appearance: {
+      ...layout.appearance,
+      groups: next_group_overrides,
+    },
   };
 }
 
@@ -239,15 +267,12 @@ function merge_groups(layout: PlayerLayout, source_group_id: string, target_grou
       ? { ...group, items: [...group.items, ...source.items] }
       : group);
 
-  const next_group_overrides = { ...layout.appearance.groups };
-  delete next_group_overrides[source_group_id];
-
   return {
     ...layout,
     groups,
     appearance: {
       ...layout.appearance,
-      groups: next_group_overrides,
+      groups: prune_group_overrides(groups, layout.appearance.groups),
     },
   };
 }

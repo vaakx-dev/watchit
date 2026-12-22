@@ -23,18 +23,24 @@ import {
   X,
 } from 'lucide-react';
 import {
+  APPEARANCE_LIMITS,
   apply_surface_preset,
+  clamp_number,
+  DEFAULT_APPEARANCE,
   has_override,
   resolve_group_appearance,
   resolve_item_appearance,
+  resolve_timeline_appearance,
 } from './appearance';
 import type { EditorTarget } from './custom_overlay';
-import { can_redo, can_undo, create_history, push_history, redo_history, undo_history, type HistoryStack } from './history';
+import { can_redo, can_undo, create_history, push_history, redo_history, replace_history, undo_history, type HistoryStack } from './history';
 import {
   clear_group_free_position,
   find_control,
   hidden_controls,
+  MAX_SCALE,
   merge_groups,
+  MIN_SCALE,
   move_control_to_group,
   reorder_control,
   reset_group_appearance,
@@ -79,15 +85,25 @@ type DragPayload =
 
 type ActivePopover = 'presets' | 'hidden' | 'saved' | null;
 type InspectorTab = 'layout' | 'appearance';
+type AppearanceScope = 'global' | 'timeline' | 'group' | 'item';
 
 interface DragState {
   payload: DragPayload;
   label: string;
+  pointer_id: number;
+  capture_el: HTMLElement | null;
   start_x: number;
   start_y: number;
   x: number;
   y: number;
   moved: boolean;
+}
+
+interface GestureState {
+  key: string;
+  at: number;
+  pointer_active: boolean;
+  pushed: boolean;
 }
 
 interface LayoutEditorProps {
@@ -98,7 +114,7 @@ interface LayoutEditorProps {
   on_change_device: (device: DeviceKind) => void;
   on_live_layout: (layout: PlayerLayout) => void;
   on_preview_change: (previewing: boolean) => void;
-  on_done: (layout: PlayerLayout) => void;
+  on_done: (layout: PlayerLayout, extra_commits?: Partial<Record<DeviceKind, PlayerLayout>>) => void;
   on_cancel: () => void;
   selected: EditorTarget;
   on_select: (target: EditorTarget) => void;
@@ -140,6 +156,99 @@ const DEVICES: readonly { value: DeviceKind; label: string }[] = [
   { value: 'mobile', label: 'Mobile' },
   { value: 'tv', label: 'TV' },
 ];
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
+const CONTINUOUS_COALESCE_MS = 800;
+const DEFAULT_FLOATING_DOCK_WIDTH = 688;
+const MIN_FLOATING_DOCK_WIDTH = 360;
+const MAX_FLOATING_DOCK_WIDTH = 1100;
+
+function is_text_input(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has(target.type);
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
+function with_timeline_appearance(layout: PlayerLayout, override: AppearanceOverride | undefined): PlayerLayout {
+  const { timeline: _removed, ...rest } = layout.appearance;
+  return {
+    ...layout,
+    appearance: override && has_override(override) ? { ...rest, timeline: override } : rest,
+  };
+}
+
+function appearances_equal(left: AppearanceStyle, right: AppearanceStyle): boolean {
+  return left.surface === right.surface
+    && left.radius === right.radius
+    && left.bg_opacity === right.bg_opacity
+    && left.blur === right.blur
+    && left.bg_color.toLowerCase() === right.bg_color.toLowerCase()
+    && left.icon_color.toLowerCase() === right.icon_color.toLowerCase()
+    && left.accent_color.toLowerCase() === right.accent_color.toLowerCase()
+    && left.border_width === right.border_width
+    && left.border_color.toLowerCase() === right.border_color.toLowerCase()
+    && left.border_opacity === right.border_opacity
+    && left.spacing === right.spacing;
+}
+
+function set_group_pill(layout: PlayerLayout, group_id: string, pill: boolean): PlayerLayout {
+  return {
+    ...layout,
+    groups: layout.groups.map(group => group.id === group_id ? { ...group, pill } : group),
+  };
+}
+
+function set_floating_dock_width(layout: PlayerLayout, width: number): PlayerLayout {
+  return {
+    ...layout,
+    floating_dock_width: Math.round(clamp_number(width, MIN_FLOATING_DOCK_WIDTH, MAX_FLOATING_DOCK_WIDTH)),
+  };
+}
+
+function release_pointer_capture(element: HTMLElement | null, pointer_id: number) {
+  if (!element) return;
+  try {
+    if (element.hasPointerCapture(pointer_id)) element.releasePointerCapture(pointer_id);
+  } catch {
+    return;
+  }
+}
+
+function compute_insert_index(
+  layout: PlayerLayout,
+  target_group_id: string,
+  dragged_item_id: ControlId,
+  x: number,
+  y: number,
+): number {
+  const target_group = layout.groups.find(group => group.id === target_group_id);
+  if (!target_group) return 0;
+  const remaining = target_group.items.filter(item => item.id !== dragged_item_id);
+  const group_el = Array.from(document.querySelectorAll<HTMLElement>('[data-group-id]'))
+    .find(el => el.dataset.groupId === target_group_id);
+  if (!group_el) return remaining.length;
+
+  const group_rect = group_el.getBoundingClientRect();
+  const is_vertical = target_group.zone === 'left-rail'
+    || target_group.zone === 'right-rail'
+    || (remaining.length > 0 && group_rect.height > group_rect.width * 1.35);
+
+  const item_els = Array.from(group_el.querySelectorAll<HTMLElement>('.pl-item[data-control-id]'))
+    .filter(el => el.dataset.controlId !== dragged_item_id);
+
+  for (const el of item_els) {
+    const control_id = el.dataset.controlId as ControlId | undefined;
+    if (!control_id) continue;
+    const rect = el.getBoundingClientRect();
+    const before = is_vertical
+      ? y < rect.top + rect.height / 2
+      : x < rect.left + rect.width / 2;
+    if (before) {
+      const idx = remaining.findIndex(item => item.id === control_id);
+      if (idx !== -1) return idx;
+    }
+  }
+  return remaining.length;
+}
 
 function payload_id(payload: DragPayload): string {
   if (payload.kind === 'timeline') return 'timeline';
@@ -226,7 +335,15 @@ function PresetWireframe({ preset }: { preset: PresetId }) {
 function LayoutEditor(props: LayoutEditorProps) {
   const { device, touch, stage_ref, selected, on_select, on_live_layout, on_preview_change, on_done, on_cancel, on_drag_meta } = props;
   const device_state = use_device_layout(device);
-  const [history, set_history] = useState<HistoryStack<PlayerLayout>>(() => create_history(props.initial_layout));
+  const [histories, set_histories] = useState<Partial<Record<DeviceKind, HistoryStack<PlayerLayout>>>>(() => ({
+    [device]: create_history(props.initial_layout),
+  }));
+  const initial_by_device = useRef<Partial<Record<DeviceKind, PlayerLayout>>>({
+    [device]: props.initial_layout,
+  });
+  const initial_layout_ref = useRef(props.initial_layout);
+  initial_layout_ref.current = props.initial_layout;
+
   const [popover, set_popover] = useState<ActivePopover>(null);
   const [inspector_tab, set_inspector_tab] = useState<InspectorTab>('layout');
   const [inspector_open, set_inspector_open] = useState(!touch);
@@ -234,17 +351,28 @@ function LayoutEditor(props: LayoutEditorProps) {
   const [previewing, set_previewing] = useState(false);
   const [drag, set_drag] = useState<DragState | null>(null);
   const [save_name, set_save_name] = useState('');
+  const [confirm_overwrite, set_confirm_overwrite] = useState<string | null>(null);
   const [import_text, set_import_text] = useState('');
   const [io_message, set_io_message] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const file_input = useRef<HTMLInputElement>(null);
+  const gesture_ref = useRef<GestureState | null>(null);
 
+  const history = histories[device] ?? create_history(props.initial_layout);
   const layout = history.present;
   const layout_ref = useRef(layout);
   layout_ref.current = layout;
 
   useEffect(() => {
-    set_history(create_history(props.initial_layout));
-  }, [device, props.initial_layout]);
+    if (!initial_by_device.current[device]) {
+      initial_by_device.current[device] = initial_layout_ref.current;
+    }
+    set_histories(current => {
+      if (current[device]) return current;
+      return { ...current, [device]: create_history(initial_layout_ref.current) };
+    });
+    set_confirm_overwrite(null);
+    gesture_ref.current = null;
+  }, [device]);
 
   useEffect(() => {
     on_live_layout(layout);
@@ -254,47 +382,121 @@ function LayoutEditor(props: LayoutEditorProps) {
     on_preview_change(previewing);
   }, [previewing, on_preview_change]);
 
-  const apply_edit = useCallback((transform: (current: PlayerLayout) => PlayerLayout) => {
-    set_history(current => push_history(current, transform(current.present)));
+  const end_continuous_edit = useCallback(() => {
+    gesture_ref.current = null;
   }, []);
+
+  const begin_continuous_pointer = useCallback((key: string) => {
+    gesture_ref.current = { key, at: Date.now(), pointer_active: true, pushed: false };
+  }, []);
+
+  const apply_edit = useCallback((transform: (current: PlayerLayout) => PlayerLayout) => {
+    gesture_ref.current = null;
+    set_histories(current => {
+      const stack = current[device] ?? create_history(initial_layout_ref.current);
+      const next = push_history(stack, transform(stack.present));
+      if (next === stack) return current;
+      return { ...current, [device]: next };
+    });
+  }, [device]);
+
+  const apply_continuous_edit = useCallback((key: string, transform: (current: PlayerLayout) => PlayerLayout) => {
+    const now = Date.now();
+    const active = gesture_ref.current;
+    const should_coalesce = active !== null
+      && active.key === key
+      && active.pushed
+      && (active.pointer_active || now - active.at < CONTINUOUS_COALESCE_MS);
+
+    gesture_ref.current = {
+      key,
+      at: now,
+      pointer_active: active?.key === key ? active.pointer_active : false,
+      pushed: true,
+    };
+
+    set_histories(current => {
+      const stack = current[device] ?? create_history(initial_layout_ref.current);
+      const next_value = transform(stack.present);
+      const next = should_coalesce ? replace_history(stack, next_value) : push_history(stack, next_value);
+      if (next === stack) return current;
+      return { ...current, [device]: next };
+    });
+  }, [device]);
 
   const handle_undo = useCallback(() => {
-    set_history(current => undo_history(current));
-  }, []);
+    gesture_ref.current = null;
+    set_histories(current => {
+      const stack = current[device];
+      if (!stack) return current;
+      const next = undo_history(stack);
+      if (next === stack) return current;
+      return { ...current, [device]: next };
+    });
+  }, [device]);
 
   const handle_redo = useCallback(() => {
-    set_history(current => redo_history(current));
-  }, []);
+    gesture_ref.current = null;
+    set_histories(current => {
+      const stack = current[device];
+      if (!stack) return current;
+      const next = redo_history(stack);
+      if (next === stack) return current;
+      return { ...current, [device]: next };
+    });
+  }, [device]);
+
+  const handle_done = useCallback(() => {
+    const extra_commits: Partial<Record<DeviceKind, PlayerLayout>> = {};
+    for (const entry of DEVICES) {
+      const stack = histories[entry.value];
+      if (!stack) continue;
+      if (stack.present !== initial_by_device.current[entry.value]) {
+        extra_commits[entry.value] = stack.present;
+      }
+    }
+    on_done(layout, extra_commits);
+  }, [histories, layout, on_done]);
 
   useEffect(() => {
     function key_down(event: KeyboardEvent) {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (previewing) set_previewing(false);
+        else if (popover) set_popover(null);
+        else on_cancel();
         return;
       }
+      if (is_text_input(event.target)) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
+        event.stopPropagation();
         if (event.shiftKey) handle_redo();
         else handle_undo();
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
         event.preventDefault();
+        event.stopPropagation();
         handle_redo();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        if (previewing) set_previewing(false);
-        else if (popover) set_popover(null);
-        else on_cancel();
       }
     }
-    window.addEventListener('keydown', key_down);
-    return () => window.removeEventListener('keydown', key_down);
+    window.addEventListener('keydown', key_down, true);
+    return () => window.removeEventListener('keydown', key_down, true);
   }, [handle_redo, handle_undo, on_cancel, popover, previewing]);
 
   const start_drag = useCallback((event: ReactPointerEvent, payload: DragPayload) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
+    const capture_el = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    try {
+      capture_el?.setPointerCapture(event.pointerId);
+    } catch {
+    }
     set_popover(null);
     set_drag({
       payload,
       label: payload_label(layout_ref.current, payload),
+      pointer_id: event.pointerId,
+      capture_el,
       start_x: event.clientX,
       start_y: event.clientY,
       x: event.clientX,
@@ -316,16 +518,21 @@ function LayoutEditor(props: LayoutEditorProps) {
 
     function on_move(event: PointerEvent) {
       set_drag(current => {
-        if (!current) return null;
+        if (!current || event.pointerId !== current.pointer_id) return current;
         const moved = current.moved || Math.hypot(event.clientX - current.start_x, event.clientY - current.start_y) > 6;
         if (moved) {
           const stage_rect = stage_ref.current?.getBoundingClientRect();
-          if (current.payload.kind === 'timeline' && stage_rect) {
+          if (!snap) {
+            on_drag_meta({ dragging_id: payload_id(current.payload), hover_zone: null, hover_group_id: null });
+          } else if (current.payload.kind === 'timeline' && stage_rect) {
             const placement = detect_timeline_drop(event.clientX, event.clientY, stage_rect, snap);
             on_drag_meta({ dragging_id: 'timeline', hover_zone: placement, hover_group_id: null });
           } else {
             const hit = detect_drop_target(event.clientX, event.clientY, current.payload);
-            on_drag_meta({ dragging_id: payload_id(current.payload), hover_zone: hit.zone, hover_group_id: hit.group_id });
+            const hover_group_id = current.payload.kind === 'item' && hit.group_id === current.payload.group_id
+              ? null
+              : hit.group_id;
+            on_drag_meta({ dragging_id: payload_id(current.payload), hover_zone: hit.zone, hover_group_id });
           }
         }
         return { ...current, x: event.clientX, y: event.clientY, moved };
@@ -334,7 +541,9 @@ function LayoutEditor(props: LayoutEditorProps) {
 
     function on_up(event: PointerEvent) {
       set_drag(current => {
-        if (!current || !current.moved) return null;
+        if (!current || event.pointerId !== current.pointer_id) return current;
+        release_pointer_capture(current.capture_el, current.pointer_id);
+        if (!current.moved) return null;
         const stage_rect = stage_ref.current?.getBoundingClientRect();
         const rel_x = stage_rect ? (event.clientX - stage_rect.left) / Math.max(stage_rect.width, 1) : 0.5;
         const rel_y = stage_rect ? (event.clientY - stage_rect.top) / Math.max(stage_rect.height, 1) : 0.5;
@@ -344,25 +553,50 @@ function LayoutEditor(props: LayoutEditorProps) {
           apply_edit(prev => set_timeline_placement(prev, placement, placement === 'free' ? { x: rel_x, y: rel_y } : undefined));
         } else if (current.payload.kind === 'item') {
           const { item_id, group_id } = current.payload;
-          const hit = detect_drop_target(event.clientX, event.clientY, current.payload);
-          if (hit.group_id && hit.group_id !== group_id) {
-            apply_edit(prev => move_control_to_group(prev, item_id, hit.group_id!));
-            on_select({ kind: 'item', group_id: hit.group_id, item_id });
-          } else if (snap && hit.zone) {
-            apply_edit(prev => split_control_into_group(prev, item_id, hit.zone!));
+          const source_group = layout_ref.current.groups.find(group => group.id === group_id);
+          const is_sole_item = source_group ? source_group.items.length === 1 : false;
+
+          if (!snap) {
+            if (is_sole_item) {
+              apply_edit(prev => set_group_free_position(prev, group_id, { x: rel_x, y: rel_y }));
+            } else {
+              apply_edit(prev => split_control_into_group(prev, item_id, 'bottom-left', { x: rel_x, y: rel_y }));
+            }
           } else {
-            apply_edit(prev => split_control_into_group(prev, item_id, 'bottom-left', { x: rel_x, y: rel_y }));
+            const hit = detect_drop_target(event.clientX, event.clientY, current.payload);
+            if (hit.group_id) {
+              const target_index = compute_insert_index(layout_ref.current, hit.group_id, item_id, event.clientX, event.clientY);
+              const current_index = source_group?.items.findIndex(item => item.id === item_id) ?? -1;
+              if (hit.group_id !== group_id || (current_index !== -1 && target_index !== current_index)) {
+                apply_edit(prev => move_control_to_group(prev, item_id, hit.group_id!, target_index));
+                on_select({ kind: 'item', group_id: hit.group_id, item_id });
+              }
+            } else if (hit.zone) {
+              if (is_sole_item) {
+                apply_edit(prev => set_group_zone(prev, group_id, hit.zone!));
+              } else {
+                apply_edit(prev => split_control_into_group(prev, item_id, hit.zone!));
+              }
+            } else if (is_sole_item) {
+              apply_edit(prev => set_group_free_position(prev, group_id, { x: rel_x, y: rel_y }));
+            } else {
+              apply_edit(prev => split_control_into_group(prev, item_id, 'bottom-left', { x: rel_x, y: rel_y }));
+            }
           }
         } else if (current.payload.kind === 'group') {
           const { group_id } = current.payload;
-          const hit = detect_drop_target(event.clientX, event.clientY, current.payload);
-          if (hit.group_id && hit.group_id !== group_id) {
-            apply_edit(prev => merge_groups(prev, group_id, hit.group_id!));
-            on_select({ kind: 'group', group_id: hit.group_id });
-          } else if (snap && hit.zone) {
-            apply_edit(prev => set_group_zone(prev, group_id, hit.zone!));
-          } else {
+          if (!snap) {
             apply_edit(prev => set_group_free_position(prev, group_id, { x: rel_x, y: rel_y }));
+          } else {
+            const hit = detect_drop_target(event.clientX, event.clientY, current.payload);
+            if (hit.group_id && hit.group_id !== group_id) {
+              apply_edit(prev => merge_groups(prev, group_id, hit.group_id!));
+              on_select({ kind: 'group', group_id: hit.group_id });
+            } else if (hit.zone) {
+              apply_edit(prev => set_group_zone(prev, group_id, hit.zone!));
+            } else {
+              apply_edit(prev => set_group_free_position(prev, group_id, { x: rel_x, y: rel_y }));
+            }
           }
         }
         return null;
@@ -382,40 +616,60 @@ function LayoutEditor(props: LayoutEditorProps) {
 
   const hidden_list = hidden_controls(layout);
   const hidden_count = hidden_list.length + (layout.timeline.visible ? 0 : 1);
+  const has_floating_dock = layout.groups.some(group => !group.free && group.zone === 'floating-dock');
 
   const selected_item_info = selected.kind === 'item' ? find_control(layout, selected.item_id) : null;
   const selected_group = selected.kind === 'group'
     ? layout.groups.find(group => group.id === selected.group_id) ?? null
     : selected_item_info?.group ?? null;
 
-  const appearance_scope: 'global' | 'group' | 'item' =
+  const appearance_scope: AppearanceScope =
     selected.kind === 'item' && selected_item_info
       ? 'item'
       : selected.kind === 'group' && selected_group
         ? 'group'
-        : 'global';
+        : selected.kind === 'timeline'
+          ? 'timeline'
+          : 'global';
+
+  const preset_global_appearance = build_preset_layout(layout.preset, device).appearance.global;
+  const timeline_override = layout.appearance.timeline;
 
   const effective_appearance: AppearanceStyle =
     appearance_scope === 'item' && selected_item_info
       ? resolve_item_appearance(layout, selected_item_info.group.id, selected_item_info.item.id)
       : appearance_scope === 'group' && selected_group
         ? resolve_group_appearance(layout, selected_group.id)
-        : layout.appearance.global;
+        : appearance_scope === 'timeline'
+          ? resolve_timeline_appearance(layout)
+          : layout.appearance.global;
 
   const scope_has_override =
     appearance_scope === 'item' && selected_item_info
       ? has_override(layout.appearance.items[selected_item_info.item.id])
       : appearance_scope === 'group' && selected_group
         ? has_override(layout.appearance.groups[selected_group.id])
-        : false;
+        : appearance_scope === 'timeline'
+          ? has_override(timeline_override)
+          : !appearances_equal(layout.appearance.global, preset_global_appearance);
 
-  function patch_appearance(patch: AppearanceOverride) {
-    if (appearance_scope === 'item' && selected_item_info) {
-      apply_edit(prev => set_item_appearance(prev, selected_item_info.item.id, patch));
-    } else if (appearance_scope === 'group' && selected_group) {
-      apply_edit(prev => set_group_appearance(prev, selected_group.id, patch));
+  function patch_appearance(patch: AppearanceOverride, continuous_key?: string) {
+    const transform = (prev: PlayerLayout): PlayerLayout => {
+      if (appearance_scope === 'item' && selected_item_info) {
+        return set_item_appearance(prev, selected_item_info.item.id, patch);
+      }
+      if (appearance_scope === 'group' && selected_group) {
+        return set_group_appearance(prev, selected_group.id, patch);
+      }
+      if (appearance_scope === 'timeline') {
+        return with_timeline_appearance(prev, { ...prev.appearance.timeline, ...patch });
+      }
+      return set_global_appearance(prev, patch);
+    };
+    if (continuous_key) {
+      apply_continuous_edit(`appearance:${appearance_scope}:${continuous_key}`, transform);
     } else {
-      apply_edit(prev => set_global_appearance(prev, patch));
+      apply_edit(transform);
     }
   }
 
@@ -424,7 +678,39 @@ function LayoutEditor(props: LayoutEditorProps) {
       apply_edit(prev => reset_item_appearance(prev, selected_item_info.item.id));
     } else if (appearance_scope === 'group' && selected_group) {
       apply_edit(prev => reset_group_appearance(prev, selected_group.id));
+    } else if (appearance_scope === 'timeline') {
+      apply_edit(prev => with_timeline_appearance(prev, undefined));
+    } else {
+      apply_edit(prev => set_global_appearance(prev, preset_global_appearance));
     }
+  }
+
+  function range_gesture_props(key: string) {
+    return {
+      onPointerDown: () => begin_continuous_pointer(key),
+      onPointerUp: end_continuous_edit,
+      onBlur: end_continuous_edit,
+    };
+  }
+
+  function is_device_dirty(target_device: DeviceKind): boolean {
+    const stack = histories[target_device];
+    if (!stack) return false;
+    return stack.present !== initial_by_device.current[target_device];
+  }
+
+  function handle_save_named() {
+    const target_name = (save_name || `${layout.preset} custom`).trim().slice(0, 48) || 'Custom layout';
+    const existing = device_state.saved.find(item => item.name.toLowerCase() === target_name.toLowerCase());
+    if (existing && confirm_overwrite !== target_name.toLowerCase()) {
+      set_confirm_overwrite(target_name.toLowerCase());
+      set_io_message({ kind: 'error', text: `"${existing.name}" already exists. Click Overwrite to replace it.` });
+      return;
+    }
+    const saved = save_named_layout(device, target_name, layout);
+    set_save_name('');
+    set_confirm_overwrite(null);
+    set_io_message({ kind: 'ok', text: `Saved "${saved.name}".` });
   }
 
   function handle_export_copy() {
@@ -455,16 +741,27 @@ function LayoutEditor(props: LayoutEditorProps) {
       return;
     }
     apply_edit(() => ({ ...result.layout, device }));
-    set_io_message({ kind: 'ok', text: result.name ? `Imported "${result.name}".` : 'Imported layout.' });
+    set_confirm_overwrite(null);
+    if (result.name) {
+      set_save_name(result.name);
+      set_io_message({ kind: 'ok', text: `Imported "${result.name}". Click Save to keep it.` });
+    } else {
+      set_io_message({ kind: 'ok', text: 'Imported layout.' });
+    }
   }
 
   function handle_import_file(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
-    void file.text().then(text => {
-      set_import_text(text);
-      handle_import_text(text);
-    });
+    void file.text().then(
+      text => {
+        set_import_text(text);
+        handle_import_text(text);
+      },
+      () => {
+        set_io_message({ kind: 'error', text: 'Could not read the selected file.' });
+      },
+    );
     event.target.value = '';
   }
 
@@ -474,7 +771,11 @@ function LayoutEditor(props: LayoutEditorProps) {
         <EyeOff />
         <span>Exit preview</span>
       </button>
-      <button type="button" className="le-btn" onClick={() => on_done(layout)}>
+      <button type="button" className="le-btn" onClick={on_cancel}>
+        <X />
+        <span>Cancel</span>
+      </button>
+      <button type="button" className="le-btn" onClick={handle_done}>
         <Check />
         <span>Done</span>
       </button>
@@ -534,7 +835,17 @@ function LayoutEditor(props: LayoutEditorProps) {
           <Eye />
           <span>Preview</span>
         </button>
-        <button type="button" className="le-btn primary" onClick={() => on_done(layout)}>
+      </div>
+
+      <div
+        className="le-toolbar-group"
+        style={{ position: 'sticky', right: -8, marginRight: -8, paddingRight: 8, background: 'rgb(18 19 22 / .96)' }}
+      >
+        <button type="button" className="le-btn" onClick={on_cancel}>
+          <X />
+          <span>Cancel</span>
+        </button>
+        <button type="button" className="le-btn primary" onClick={handle_done}>
           <Check />
           <span>Done</span>
         </button>
@@ -548,7 +859,10 @@ function LayoutEditor(props: LayoutEditorProps) {
           <div className="le-chip-row">
             {DEVICES.map(entry => (
               <button key={entry.value} type="button" className="le-chip" data-active={device === entry.value || undefined}
-                onClick={() => props.on_change_device(entry.value)}>{entry.label}</button>
+                onClick={() => props.on_change_device(entry.value)}>
+                {entry.label}
+                {is_device_dirty(entry.value) && <span className="le-override-dot" />}
+              </button>
             ))}
           </div>
           <button type="button" className="le-icon-close" aria-label="Close presets" onClick={() => set_popover(null)}><X /></button>
@@ -609,19 +923,27 @@ function LayoutEditor(props: LayoutEditorProps) {
     {popover === 'saved' && (
       <div className="le-popover le-saved-popover" role="dialog" aria-label="Saved layouts and import export">
         <div className="le-popover-head">
-          <strong>{device.toUpperCase()} layouts</strong>
+          <strong>Layouts</strong>
+          <div className="le-chip-row">
+            {DEVICES.map(entry => (
+              <button key={entry.value} type="button" className="le-chip" data-active={device === entry.value || undefined}
+                onClick={() => props.on_change_device(entry.value)}>
+                {entry.label}
+                {is_device_dirty(entry.value) && <span className="le-override-dot" />}
+              </button>
+            ))}
+          </div>
           <button type="button" className="le-icon-close" aria-label="Close saved layouts" onClick={() => set_popover(null)}><X /></button>
         </div>
         <div className="le-save-row">
           <input type="text" className="le-input" placeholder="Layout name…" value={save_name}
-            onChange={event => set_save_name(event.target.value)} />
-          <button type="button" className="le-btn primary" onClick={() => {
-            const saved = save_named_layout(device, save_name || `${layout.preset} custom`, layout);
-            set_save_name('');
-            set_io_message({ kind: 'ok', text: `Saved "${saved.name}".` });
-          }}>
+            onChange={event => {
+              set_save_name(event.target.value);
+              set_confirm_overwrite(null);
+            }} />
+          <button type="button" className="le-btn primary" onClick={handle_save_named}>
             <Save />
-            <span>Save</span>
+            <span>{confirm_overwrite ? 'Overwrite' : 'Save'}</span>
           </button>
         </div>
         {device_state.saved.length > 0 && (
@@ -725,8 +1047,12 @@ function LayoutEditor(props: LayoutEditorProps) {
                       <span className="le-label">Item scale</span>
                       <span className="le-val">{selected_item_info.item.scale.toFixed(2)}x</span>
                     </div>
-                    <input type="range" className="le-range" min={0.75} max={1.5} step={0.05} value={selected_item_info.item.scale}
-                      onChange={event => apply_edit(prev => set_control_scale(prev, selected_item_info.item.id, Number(event.target.value)))} />
+                    <input type="range" className="le-range" min={MIN_SCALE} max={MAX_SCALE} step={0.05} value={selected_item_info.item.scale}
+                      {...range_gesture_props(`item:scale:${selected_item_info.item.id}`)}
+                      onChange={event => apply_continuous_edit(
+                        `item:scale:${selected_item_info.item.id}`,
+                        prev => set_control_scale(prev, selected_item_info.item.id, Number(event.target.value)),
+                      )} />
                   </div>
 
                   {selected_item_info.item.id === 'volume' && (
@@ -740,8 +1066,11 @@ function LayoutEditor(props: LayoutEditorProps) {
 
                   <div className="le-section">
                     <button type="button" className="le-btn danger" onClick={() => {
+                      const has_other_visible = selected_item_info.group.items.some(
+                        item => item.id !== selected_item_info.item.id && item.visible,
+                      );
                       apply_edit(prev => set_control_visible(prev, selected_item_info.item.id, false));
-                      on_select({ kind: 'group', group_id: selected_item_info.group.id });
+                      on_select(has_other_visible ? { kind: 'group', group_id: selected_item_info.group.id } : { kind: 'global' });
                     }}>
                       <EyeOff />
                       <span>Hide {CONTROL_LABELS[selected_item_info.item.id]}</span>
@@ -772,13 +1101,43 @@ function LayoutEditor(props: LayoutEditorProps) {
                   </div>
 
                   <div className="le-section">
+                    <span className="le-label">Container</span>
+                    <div className="le-chip-row">
+                      <button type="button" className="le-chip" data-active={selected_group.pill || undefined}
+                        onClick={() => apply_edit(prev => set_group_pill(prev, selected_group.id, !selected_group.pill))}>
+                        {selected_group.pill ? 'Pill container' : 'Plain container'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="le-section">
                     <div className="le-row-between">
                       <span className="le-label">Group scale</span>
                       <span className="le-val">{selected_group.scale.toFixed(2)}x</span>
                     </div>
-                    <input type="range" className="le-range" min={0.75} max={1.5} step={0.05} value={selected_group.scale}
-                      onChange={event => apply_edit(prev => set_group_scale(prev, selected_group.id, Number(event.target.value)))} />
+                    <input type="range" className="le-range" min={MIN_SCALE} max={MAX_SCALE} step={0.05} value={selected_group.scale}
+                      {...range_gesture_props(`group:scale:${selected_group.id}`)}
+                      onChange={event => apply_continuous_edit(
+                        `group:scale:${selected_group.id}`,
+                        prev => set_group_scale(prev, selected_group.id, Number(event.target.value)),
+                      )} />
                   </div>
+
+                  {has_floating_dock && selected_group.zone === 'floating-dock' && (
+                    <div className="le-section">
+                      <div className="le-row-between">
+                        <span className="le-label">Dock width</span>
+                        <span className="le-val">{layout.floating_dock_width ?? DEFAULT_FLOATING_DOCK_WIDTH}px</span>
+                      </div>
+                      <input type="range" className="le-range" min={MIN_FLOATING_DOCK_WIDTH} max={MAX_FLOATING_DOCK_WIDTH} step={16}
+                        value={layout.floating_dock_width ?? DEFAULT_FLOATING_DOCK_WIDTH}
+                        {...range_gesture_props('dock:width')}
+                        onChange={event => apply_continuous_edit(
+                          'dock:width',
+                          prev => set_floating_dock_width(prev, Number(event.target.value)),
+                        )} />
+                    </div>
+                  )}
 
                   {layout.groups.length > 1 && (
                     <div className="le-section">
@@ -848,9 +1207,29 @@ function LayoutEditor(props: LayoutEditorProps) {
                       <span className="le-label">Timeline scale</span>
                       <span className="le-val">{layout.timeline.scale.toFixed(2)}x</span>
                     </div>
-                    <input type="range" className="le-range" min={0.75} max={1.5} step={0.05} value={layout.timeline.scale}
-                      onChange={event => apply_edit(prev => set_timeline_scale(prev, Number(event.target.value)))} />
+                    <input type="range" className="le-range" min={MIN_SCALE} max={MAX_SCALE} step={0.05} value={layout.timeline.scale}
+                      {...range_gesture_props('timeline:scale')}
+                      onChange={event => apply_continuous_edit(
+                        'timeline:scale',
+                        prev => set_timeline_scale(prev, Number(event.target.value)),
+                      )} />
                   </div>
+
+                  {has_floating_dock && (
+                    <div className="le-section">
+                      <div className="le-row-between">
+                        <span className="le-label">Dock width</span>
+                        <span className="le-val">{layout.floating_dock_width ?? DEFAULT_FLOATING_DOCK_WIDTH}px</span>
+                      </div>
+                      <input type="range" className="le-range" min={MIN_FLOATING_DOCK_WIDTH} max={MAX_FLOATING_DOCK_WIDTH} step={16}
+                        value={layout.floating_dock_width ?? DEFAULT_FLOATING_DOCK_WIDTH}
+                        {...range_gesture_props('dock:width')}
+                        onChange={event => apply_continuous_edit(
+                          'dock:width',
+                          prev => set_floating_dock_width(prev, Number(event.target.value)),
+                        )} />
+                    </div>
+                  )}
 
                   <div className="le-section">
                     <button type="button" className="le-btn" onClick={() => apply_edit(prev => set_timeline_visible(prev, !prev.timeline.visible))}>
@@ -869,12 +1248,19 @@ function LayoutEditor(props: LayoutEditorProps) {
                 <div className="le-row-between">
                   <span className="le-label">Target scope</span>
                   {scope_has_override && (
-                    <button type="button" className="le-link-btn" onClick={reset_scope_appearance}>Reset to inherited</button>
+                    <button type="button" className="le-link-btn" onClick={reset_scope_appearance}>
+                      {appearance_scope === 'global' ? 'Reset to preset' : 'Reset to inherited'}
+                    </button>
                   )}
                 </div>
                 <div className="le-chip-row">
                   <button type="button" className="le-chip" data-active={appearance_scope === 'global' || undefined}
                     onClick={() => on_select({ kind: 'global' })}>Global</button>
+                  <button type="button" className="le-chip" data-active={appearance_scope === 'timeline' || undefined}
+                    onClick={() => on_select({ kind: 'timeline' })}>
+                    Timeline
+                    {has_override(timeline_override) && <span className="le-override-dot" />}
+                  </button>
                   {selected_group && (
                     <button type="button" className="le-chip" data-active={appearance_scope === 'group' || undefined}
                       onClick={() => on_select({ kind: 'group', group_id: selected_group.id })}>
@@ -907,14 +1293,19 @@ function LayoutEditor(props: LayoutEditorProps) {
                 <div className="le-row-between">
                   <span className="le-label">Corners</span>
                   <div className="le-chip-row">
-                    <span className="le-val">{effective_appearance.radius >= 999 ? 'Pill' : `${effective_appearance.radius}px`}</span>
-                    <button type="button" className="le-chip small" data-active={effective_appearance.radius >= 999 || undefined}
-                      onClick={() => patch_appearance({ radius: effective_appearance.radius >= 999 ? 6 : 999 })}>Pill</button>
+                    <span className="le-val">{effective_appearance.radius >= APPEARANCE_LIMITS.radius.pill ? 'Pill' : `${effective_appearance.radius}px`}</span>
+                    <button type="button" className="le-chip small" data-active={effective_appearance.radius >= APPEARANCE_LIMITS.radius.pill || undefined}
+                      onClick={() => patch_appearance({
+                        radius: effective_appearance.radius >= APPEARANCE_LIMITS.radius.pill
+                          ? DEFAULT_APPEARANCE.radius
+                          : APPEARANCE_LIMITS.radius.pill,
+                      })}>Pill</button>
                   </div>
                 </div>
-                <input type="range" className="le-range" min={0} max={24} step={1}
-                  value={effective_appearance.radius >= 999 ? 24 : effective_appearance.radius}
-                  onChange={event => patch_appearance({ radius: Number(event.target.value) })} />
+                <input type="range" className="le-range" min={APPEARANCE_LIMITS.radius.min} max={APPEARANCE_LIMITS.radius.max} step={1}
+                  value={effective_appearance.radius >= APPEARANCE_LIMITS.radius.pill ? APPEARANCE_LIMITS.radius.max : effective_appearance.radius}
+                  {...range_gesture_props(`appearance:${appearance_scope}:radius`)}
+                  onChange={event => patch_appearance({ radius: Number(event.target.value) }, 'radius')} />
               </div>
 
               <div className="le-section">
@@ -922,8 +1313,9 @@ function LayoutEditor(props: LayoutEditorProps) {
                   <span className="le-label">Background opacity</span>
                   <span className="le-val">{effective_appearance.bg_opacity}%</span>
                 </div>
-                <input type="range" className="le-range" min={0} max={100} step={1} value={effective_appearance.bg_opacity}
-                  onChange={event => patch_appearance({ bg_opacity: Number(event.target.value) })} />
+                <input type="range" className="le-range" min={APPEARANCE_LIMITS.bg_opacity.min} max={APPEARANCE_LIMITS.bg_opacity.max} step={1} value={effective_appearance.bg_opacity}
+                  {...range_gesture_props(`appearance:${appearance_scope}:bg_opacity`)}
+                  onChange={event => patch_appearance({ bg_opacity: Number(event.target.value) }, 'bg_opacity')} />
               </div>
 
               <div className="le-section">
@@ -931,8 +1323,9 @@ function LayoutEditor(props: LayoutEditorProps) {
                   <span className="le-label">Blur</span>
                   <span className="le-val">{effective_appearance.blur}px</span>
                 </div>
-                <input type="range" className="le-range" min={0} max={28} step={1} value={effective_appearance.blur}
-                  onChange={event => patch_appearance({ blur: Number(event.target.value) })} />
+                <input type="range" className="le-range" min={APPEARANCE_LIMITS.blur.min} max={APPEARANCE_LIMITS.blur.max} step={1} value={effective_appearance.blur}
+                  {...range_gesture_props(`appearance:${appearance_scope}:blur`)}
+                  onChange={event => patch_appearance({ blur: Number(event.target.value) }, 'blur')} />
               </div>
 
               <div className="le-section">
@@ -940,15 +1333,21 @@ function LayoutEditor(props: LayoutEditorProps) {
                 <div className="le-color-row">
                   <label className="le-color-field">
                     <span>Bg</span>
-                    <input type="color" value={effective_appearance.bg_color} onChange={event => patch_appearance({ bg_color: event.target.value })} />
+                    <input type="color" value={effective_appearance.bg_color}
+                      onBlur={end_continuous_edit}
+                      onChange={event => patch_appearance({ bg_color: event.target.value }, 'bg_color')} />
                   </label>
                   <label className="le-color-field">
                     <span>Icons</span>
-                    <input type="color" value={effective_appearance.icon_color} onChange={event => patch_appearance({ icon_color: event.target.value })} />
+                    <input type="color" value={effective_appearance.icon_color}
+                      onBlur={end_continuous_edit}
+                      onChange={event => patch_appearance({ icon_color: event.target.value }, 'icon_color')} />
                   </label>
                   <label className="le-color-field">
                     <span>Accent</span>
-                    <input type="color" value={effective_appearance.accent_color} onChange={event => patch_appearance({ accent_color: event.target.value })} />
+                    <input type="color" value={effective_appearance.accent_color}
+                      onBlur={end_continuous_edit}
+                      onChange={event => patch_appearance({ accent_color: event.target.value }, 'accent_color')} />
                   </label>
                 </div>
                 <div className="le-swatch-row">
@@ -966,12 +1365,17 @@ function LayoutEditor(props: LayoutEditorProps) {
                   <span className="le-val">{effective_appearance.border_width}px · {effective_appearance.border_opacity}%</span>
                 </div>
                 <div className="le-border-row">
-                  <input type="range" className="le-range" min={0} max={3} step={1} value={effective_appearance.border_width}
-                    aria-label="Border width" onChange={event => patch_appearance({ border_width: Number(event.target.value) })} />
+                  <input type="range" className="le-range" min={APPEARANCE_LIMITS.border_width.min} max={APPEARANCE_LIMITS.border_width.max} step={1} value={effective_appearance.border_width}
+                    aria-label="Border width"
+                    {...range_gesture_props(`appearance:${appearance_scope}:border_width`)}
+                    onChange={event => patch_appearance({ border_width: Number(event.target.value) }, 'border_width')} />
                   <input type="color" value={effective_appearance.border_color} aria-label="Border color"
-                    onChange={event => patch_appearance({ border_color: event.target.value })} />
-                  <input type="range" className="le-range" min={0} max={100} step={5} value={effective_appearance.border_opacity}
-                    aria-label="Border opacity" onChange={event => patch_appearance({ border_opacity: Number(event.target.value) })} />
+                    onBlur={end_continuous_edit}
+                    onChange={event => patch_appearance({ border_color: event.target.value }, 'border_color')} />
+                  <input type="range" className="le-range" min={APPEARANCE_LIMITS.border_opacity.min} max={APPEARANCE_LIMITS.border_opacity.max} step={5} value={effective_appearance.border_opacity}
+                    aria-label="Border opacity"
+                    {...range_gesture_props(`appearance:${appearance_scope}:border_opacity`)}
+                    onChange={event => patch_appearance({ border_opacity: Number(event.target.value) }, 'border_opacity')} />
                 </div>
               </div>
 
@@ -980,8 +1384,9 @@ function LayoutEditor(props: LayoutEditorProps) {
                   <span className="le-label">Spacing</span>
                   <span className="le-val">{effective_appearance.spacing}px</span>
                 </div>
-                <input type="range" className="le-range" min={0} max={16} step={1} value={effective_appearance.spacing}
-                  onChange={event => patch_appearance({ spacing: Number(event.target.value) })} />
+                <input type="range" className="le-range" min={APPEARANCE_LIMITS.spacing.min} max={APPEARANCE_LIMITS.spacing.max} step={1} value={effective_appearance.spacing}
+                  {...range_gesture_props(`appearance:${appearance_scope}:spacing`)}
+                  onChange={event => patch_appearance({ spacing: Number(event.target.value) }, 'spacing')} />
               </div>
             </>
           )}

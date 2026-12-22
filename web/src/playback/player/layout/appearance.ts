@@ -1,5 +1,14 @@
 import type { AppearanceOverride, AppearanceStyle, ControlId, PlayerLayout, SurfaceKind } from './types';
 
+const APPEARANCE_LIMITS = {
+  radius: { min: 0, max: 48, pill: 999 },
+  bg_opacity: { min: 0, max: 100 },
+  blur: { min: 0, max: 28 },
+  border_width: { min: 0, max: 4 },
+  border_opacity: { min: 0, max: 100 },
+  spacing: { min: 0, max: 20 },
+} as const;
+
 const DEFAULT_APPEARANCE: AppearanceStyle = {
   surface: 'translucent',
   radius: 6,
@@ -43,7 +52,7 @@ function hex_to_rgb(hex: string): [number, number, number] {
 
 function rgba_string(hex: string, opacity_percent: number): string {
   const [r, g, b] = hex_to_rgb(hex);
-  const alpha = clamp_number(opacity_percent, 0, 100) / 100;
+  const alpha = clamp_number(opacity_percent, APPEARANCE_LIMITS.bg_opacity.min, APPEARANCE_LIMITS.bg_opacity.max) / 100;
   return `rgb(${r} ${g} ${b} / ${Number(alpha.toFixed(3))})`;
 }
 
@@ -66,6 +75,13 @@ function resolve_item_appearance(layout: PlayerLayout, group_id: string, item_id
   };
 }
 
+function resolve_timeline_appearance(layout: PlayerLayout): AppearanceStyle {
+  return {
+    ...layout.appearance.global,
+    ...layout.appearance.timeline,
+  };
+}
+
 function has_override(override: AppearanceOverride | undefined): boolean {
   return override !== undefined && Object.keys(override).length > 0;
 }
@@ -74,17 +90,21 @@ function appearance_css_vars(style: AppearanceStyle): Record<string, string> {
   const bg = style.surface === 'clear' && style.bg_opacity === 0
     ? 'transparent'
     : rgba_string(style.bg_color, style.bg_opacity);
-  const blur = style.blur > 0
+  const blur_px = clamp_number(style.blur, APPEARANCE_LIMITS.blur.min, APPEARANCE_LIMITS.blur.max);
+  const blur = blur_px > 0
     ? (style.surface === 'frosted'
-      ? `blur(${style.blur}px) brightness(1.18) saturate(1.45)`
-      : `blur(${style.blur}px) brightness(1.16) saturate(1.25)`)
+      ? `blur(${blur_px}px) brightness(1.18) saturate(1.45)`
+      : `blur(${blur_px}px) brightness(1.16) saturate(1.25)`)
     : 'none';
-  const radius = style.radius >= 999 ? '999px' : `${clamp_number(style.radius, 0, 48)}px`;
-  const inner_radius = style.radius >= 999 ? '999px' : `${Math.max(0, clamp_number(style.radius, 0, 48) - 2)}px`;
-  const border = style.border_width > 0 && style.border_opacity > 0
-    ? `${clamp_number(style.border_width, 0, 4)}px solid ${rgba_string(style.border_color, style.border_opacity)}`
+  const clamped_radius = clamp_number(style.radius, APPEARANCE_LIMITS.radius.min, APPEARANCE_LIMITS.radius.max);
+  const pill_radius = `${APPEARANCE_LIMITS.radius.pill}px`;
+  const radius = style.radius >= APPEARANCE_LIMITS.radius.pill ? pill_radius : `${clamped_radius}px`;
+  const inner_radius = style.radius >= APPEARANCE_LIMITS.radius.pill ? pill_radius : `${Math.max(0, clamped_radius - 2)}px`;
+  const border_px = clamp_number(style.border_width, APPEARANCE_LIMITS.border_width.min, APPEARANCE_LIMITS.border_width.max);
+  const border = border_px > 0 && style.border_opacity > 0
+    ? `${border_px}px solid ${rgba_string(style.border_color, style.border_opacity)}`
     : 'none';
-  const shadow = style.surface === 'clear' && style.bg_opacity === 0 && style.border_width === 0
+  const shadow = style.surface === 'clear' && style.bg_opacity === 0 && border_px === 0
     ? 'none'
     : '0 8px 24px rgb(0 0 0 / .24)';
 
@@ -97,7 +117,7 @@ function appearance_css_vars(style: AppearanceStyle): Record<string, string> {
     '--pl-accent': style.accent_color,
     '--pl-border': border,
     '--pl-shadow': shadow,
-    '--pl-gap': `${clamp_number(style.spacing, 0, 20)}px`,
+    '--pl-gap': `${clamp_number(style.spacing, APPEARANCE_LIMITS.spacing.min, APPEARANCE_LIMITS.spacing.max)}px`,
   };
 }
 
@@ -110,32 +130,35 @@ function sanitize_appearance_override(raw: unknown): AppearanceOverride {
     result.surface = input.surface;
   }
   if (typeof input.radius === 'number' && Number.isFinite(input.radius)) {
-    result.radius = input.radius >= 999 ? 999 : Math.round(clamp_number(input.radius, 0, 48));
+    result.radius = input.radius >= APPEARANCE_LIMITS.radius.pill
+      ? APPEARANCE_LIMITS.radius.pill
+      : Math.round(clamp_number(input.radius, APPEARANCE_LIMITS.radius.min, APPEARANCE_LIMITS.radius.max));
   }
   if (typeof input.bg_opacity === 'number' && Number.isFinite(input.bg_opacity)) {
-    result.bg_opacity = Math.round(clamp_number(input.bg_opacity, 0, 100));
+    result.bg_opacity = Math.round(clamp_number(input.bg_opacity, APPEARANCE_LIMITS.bg_opacity.min, APPEARANCE_LIMITS.bg_opacity.max));
   }
   if (typeof input.blur === 'number' && Number.isFinite(input.blur)) {
-    result.blur = Math.round(clamp_number(input.blur, 0, 28));
+    result.blur = Math.round(clamp_number(input.blur, APPEARANCE_LIMITS.blur.min, APPEARANCE_LIMITS.blur.max));
   }
   if (is_hex_color(input.bg_color)) result.bg_color = input.bg_color;
   if (is_hex_color(input.icon_color)) result.icon_color = input.icon_color;
   if (is_hex_color(input.accent_color)) result.accent_color = input.accent_color;
   if (typeof input.border_width === 'number' && Number.isFinite(input.border_width)) {
-    result.border_width = Math.round(clamp_number(input.border_width, 0, 4));
+    result.border_width = Math.round(clamp_number(input.border_width, APPEARANCE_LIMITS.border_width.min, APPEARANCE_LIMITS.border_width.max));
   }
   if (is_hex_color(input.border_color)) result.border_color = input.border_color;
   if (typeof input.border_opacity === 'number' && Number.isFinite(input.border_opacity)) {
-    result.border_opacity = Math.round(clamp_number(input.border_opacity, 0, 100));
+    result.border_opacity = Math.round(clamp_number(input.border_opacity, APPEARANCE_LIMITS.border_opacity.min, APPEARANCE_LIMITS.border_opacity.max));
   }
   if (typeof input.spacing === 'number' && Number.isFinite(input.spacing)) {
-    result.spacing = Math.round(clamp_number(input.spacing, 0, 20));
+    result.spacing = Math.round(clamp_number(input.spacing, APPEARANCE_LIMITS.spacing.min, APPEARANCE_LIMITS.spacing.max));
   }
   return result;
 }
 
 export {
   appearance_css_vars,
+  APPEARANCE_LIMITS,
   apply_surface_preset,
   clamp_number,
   DEFAULT_APPEARANCE,
@@ -143,6 +166,7 @@ export {
   is_hex_color,
   resolve_group_appearance,
   resolve_item_appearance,
+  resolve_timeline_appearance,
   rgba_string,
   sanitize_appearance_override,
   SURFACE_DEFAULTS,

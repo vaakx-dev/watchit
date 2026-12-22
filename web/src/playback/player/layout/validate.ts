@@ -2,6 +2,7 @@ import { DEFAULT_APPEARANCE, sanitize_appearance_override } from './appearance';
 import { clamp_free_position, clamp_scale } from './operations';
 import { ALL_CONTROL_IDS, build_preset_layout } from './presets';
 import type {
+  AppearanceOverride,
   ControlGroup,
   ControlId,
   ControlItem,
@@ -70,19 +71,21 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
 
   const seen_controls = new Set<ControlId>();
   const seen_group_ids = new Set<string>();
+  const active_group_ids = new Set<string>();
   const groups: ControlGroup[] = [];
 
   for (const entry of raw.groups) {
     if (!is_record(entry)) return { ok: false, error: 'Each control group must be an object.' };
     if (typeof entry.id !== 'string' || !entry.id.trim()) return { ok: false, error: 'Each control group requires a non-empty id.' };
-    if (seen_group_ids.has(entry.id)) return { ok: false, error: `Duplicate control group id "${entry.id}".` };
-    seen_group_ids.add(entry.id);
+    const normalized_id = entry.id.trim().slice(0, 48);
+    if (seen_group_ids.has(normalized_id)) return { ok: false, error: `Duplicate control group id "${normalized_id}".` };
+    seen_group_ids.add(normalized_id);
 
     if (typeof entry.zone !== 'string' || !VALID_ZONES.has(entry.zone as DockZone)) {
       return { ok: false, error: `Invalid dock zone "${String(entry.zone)}".` };
     }
     if (!Array.isArray(entry.items)) {
-      return { ok: false, error: `Group "${entry.id}" must contain an items array.` };
+      return { ok: false, error: `Group "${normalized_id}" must contain an items array.` };
     }
 
     const items: ControlItem[] = [];
@@ -109,10 +112,11 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
     }
 
     if (items.length === 0) continue;
+    active_group_ids.add(normalized_id);
     const free = validate_free(entry.free);
     groups.push({
-      id: entry.id.trim().slice(0, 48),
-      label: typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim().slice(0, 48) : entry.id.trim(),
+      id: normalized_id,
+      label: typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim().slice(0, 48) : normalized_id,
       zone: entry.zone as DockZone,
       items,
       scale: typeof entry.scale === 'number' ? clamp_scale(entry.scale) : 1,
@@ -154,16 +158,17 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
     ...sanitize_appearance_override(raw_appearance.global),
   };
 
-  const group_overrides: Record<string, ReturnType<typeof sanitize_appearance_override>> = {};
+  const group_overrides: Record<string, AppearanceOverride> = {};
   if (is_record(raw_appearance.groups)) {
     for (const [key, value] of Object.entries(raw_appearance.groups)) {
-      if (!seen_group_ids.has(key)) continue;
+      const normalized_key = key.trim().slice(0, 48);
+      if (!active_group_ids.has(normalized_key)) continue;
       const sanitized = sanitize_appearance_override(value);
-      if (Object.keys(sanitized).length > 0) group_overrides[key] = sanitized;
+      if (Object.keys(sanitized).length > 0) group_overrides[normalized_key] = sanitized;
     }
   }
 
-  const item_overrides: Partial<Record<ControlId, ReturnType<typeof sanitize_appearance_override>>> = {};
+  const item_overrides: Partial<Record<ControlId, AppearanceOverride>> = {};
   if (is_record(raw_appearance.items)) {
     for (const [key, value] of Object.entries(raw_appearance.items)) {
       if (!VALID_CONTROL_IDS.has(key as ControlId)) continue;
@@ -171,6 +176,14 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
       if (Object.keys(sanitized).length > 0) item_overrides[key as ControlId] = sanitized;
     }
   }
+
+  const timeline_override = sanitize_appearance_override(raw_appearance.timeline);
+  const appearance: PlayerLayout['appearance'] & { timeline?: AppearanceOverride } = {
+    global: global_appearance,
+    groups: group_overrides,
+    items: item_overrides,
+    ...(Object.keys(timeline_override).length > 0 ? { timeline: timeline_override } : {}),
+  };
 
   const layout: PlayerLayout = {
     version: 1,
@@ -187,11 +200,7 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
         ? { free_orientation: raw.timeline.free_orientation }
         : {}),
     },
-    appearance: {
-      global: global_appearance,
-      groups: group_overrides,
-      items: item_overrides,
-    },
+    appearance,
     ...(typeof raw.floating_dock_width === 'number' && Number.isFinite(raw.floating_dock_width)
       ? { floating_dock_width: Math.min(Math.max(Math.round(raw.floating_dock_width), 360), 1100) }
       : {}),

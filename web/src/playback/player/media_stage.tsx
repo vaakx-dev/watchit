@@ -560,12 +560,16 @@ export function MediaStage({ title, source, start, position, next, library, pane
     set_menu(null);
     on_panel(null);
     set_shortcuts_open(false);
+    if (editing_layout) {
+      set_previewing_layout(false);
+      return;
+    }
     set_editor_device(detected_device);
     set_draft_layout(null);
     set_previewing_layout(false);
     set_selected_target({ kind: 'global' });
     set_editing_layout(true);
-  }, [detected_device, on_panel]);
+  }, [detected_device, editing_layout, on_panel]);
 
   const stop_playback = useCallback(() => {
     pause_action();
@@ -609,7 +613,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
       else window.location.hash = back_href(title);
     },
     activity: idle.wake,
-  });
+  }, { disabled: editing_layout });
 
   const stage_vars = useMemo(() => subtitle_css_vars(subtitle_style) as CSSProperties, [subtitle_style]);
 
@@ -653,7 +657,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     data-editing={active_edit_mode || undefined}
     onPointerMove={idle.move} onPointerLeave={leave_stage}
     onWheel={event => {
-      if (active_edit_mode) return;
+      if (editing_layout) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, .le-layer, [role="dialog"]')) return;
       adjust_volume(event.deltaY < 0 ? 5 : -5);
@@ -767,12 +771,18 @@ export function MediaStage({ title, source, start, position, next, library, pane
         stage_ref={stage_ref}
         on_change_device={next_device => {
           set_editor_device(next_device);
-          set_draft_layout(null);
           set_selected_target({ kind: 'global' });
         }}
         on_live_layout={set_draft_layout}
         on_preview_change={set_previewing_layout}
-        on_done={committed => {
+        on_done={(committed, extra_commits) => {
+          if (extra_commits) {
+            for (const [dev, dev_layout] of Object.entries(extra_commits)) {
+              if (dev !== active_device && dev_layout) {
+                set_active_layout(dev as typeof active_device, dev_layout);
+              }
+            }
+          }
           set_active_layout(active_device, committed);
           set_editing_layout(false);
           set_previewing_layout(false);

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { is_tv } from '../../platform/android_player';
 import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 import { set_binge_preferences, use_binge_preferences } from '../../playback/binge/preferences';
 import { reset_device_layout, resolve_device_kind } from '../../playback/player/layout/store';
@@ -18,8 +19,9 @@ export function PlaybackSection() {
   const binge = use_binge_preferences();
   const [layout_reset_done, set_layout_reset_done] = useState(false);
 
-  function handle_reset_layout() {
-    const device = resolve_device_kind({ touch: is_touch_player(false), tv: false, android: IS_ANDROID_TAURI });
+  async function handle_reset_layout() {
+    const tv = await is_tv();
+    const device = resolve_device_kind({ touch: is_touch_player(tv), tv, android: IS_ANDROID_TAURI });
     reset_device_layout(device, 'default');
     set_layout_reset_done(true);
   }
@@ -48,7 +50,7 @@ export function PlaybackSection() {
         <Switch id="remaining-time" label="Show time left" checked={remaining} on_change={set_remaining_time} />
       </SettingRow>
       <SettingRow id="reset-player-layout" label="Player layout" hint="Restore default controls, timeline position, and appearance on this device.">
-        <button type="button" className="button secondary small" onClick={handle_reset_layout}>
+        <button type="button" className="button secondary small" onClick={() => { void handle_reset_layout(); }}>
           {layout_reset_done ? 'Reset to default' : 'Reset layout'}
         </button>
       </SettingRow>

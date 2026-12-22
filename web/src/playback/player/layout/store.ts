@@ -92,9 +92,42 @@ function reset_device_layout(device: DeviceKind, preset: PresetId = 'default') {
   set_active_layout(device, build_preset_layout(preset, device));
 }
 
-function save_named_layout(device: DeviceKind, name: string, layout: PlayerLayout): SavedLayout {
-  const clean_name = name.trim().slice(0, 48) || 'Custom layout';
-  const existing = current_state[device].saved.find(item => item.name.toLowerCase() === clean_name.toLowerCase());
+interface SaveNamedLayoutOptions {
+  overwrite?: boolean;
+}
+
+type SaveNamedLayoutResult =
+  | { ok: true; entry: SavedLayout; overwritten: boolean }
+  | { ok: false; reason: 'exists'; existing: SavedLayout };
+
+type RenameNamedLayoutResult =
+  | { ok: true; entry: SavedLayout }
+  | { ok: false; reason: 'not_found' }
+  | { ok: false; reason: 'exists'; existing: SavedLayout };
+
+function normalize_layout_name(name: string): string {
+  return name.trim().slice(0, 48) || 'Custom layout';
+}
+
+function find_named_layout(device: DeviceKind, name: string): SavedLayout | null {
+  const target = normalize_layout_name(name).toLowerCase();
+  return current_state[device].saved.find(item => item.name.toLowerCase() === target) ?? null;
+}
+
+function unique_layout_name(device: DeviceKind, name: string): string {
+  const base = normalize_layout_name(name);
+  if (!find_named_layout(device, base)) return base;
+  let counter = 2;
+  while (counter < 1000) {
+    const suffix = ` (${counter})`;
+    const candidate = `${base.slice(0, Math.max(1, 48 - suffix.length))}${suffix}`;
+    if (!find_named_layout(device, candidate)) return candidate;
+    counter += 1;
+  }
+  return `${base.slice(0, 39)} ${Date.now().toString(36).slice(-8)}`;
+}
+
+function write_named_layout(device: DeviceKind, clean_name: string, layout: PlayerLayout, existing: SavedLayout | null): SavedLayout {
   const entry: SavedLayout = {
     id: existing?.id ?? `layout_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     name: clean_name,
@@ -110,11 +143,76 @@ function save_named_layout(device: DeviceKind, name: string, layout: PlayerLayou
     ...current_state,
     [device]: {
       ...current_state[device],
-      active: entry.layout,
       saved: next_saved,
     },
   });
   return entry;
+}
+
+function try_save_named_layout(
+  device: DeviceKind,
+  name: string,
+  layout: PlayerLayout,
+  options?: SaveNamedLayoutOptions,
+): SaveNamedLayoutResult {
+  const clean_name = normalize_layout_name(name);
+  const existing = find_named_layout(device, clean_name);
+  if (existing && !options?.overwrite) {
+    return { ok: false, reason: 'exists', existing };
+  }
+  const entry = write_named_layout(device, clean_name, layout, existing);
+  return { ok: true, entry, overwritten: existing !== null };
+}
+
+function save_named_layout(
+  device: DeviceKind,
+  name: string,
+  layout: PlayerLayout,
+  options?: SaveNamedLayoutOptions,
+): SavedLayout {
+  if (options?.overwrite === false) {
+    const clean_name = unique_layout_name(device, name);
+    return write_named_layout(device, clean_name, layout, null);
+  }
+  const clean_name = normalize_layout_name(name);
+  const existing = find_named_layout(device, clean_name);
+  return write_named_layout(device, clean_name, layout, existing);
+}
+
+function rename_named_layout(
+  device: DeviceKind,
+  id: string,
+  name: string,
+  options?: SaveNamedLayoutOptions,
+): RenameNamedLayoutResult {
+  const target = current_state[device].saved.find(item => item.id === id);
+  if (!target) return { ok: false, reason: 'not_found' };
+
+  const clean_name = normalize_layout_name(name);
+  const existing = current_state[device].saved.find(
+    item => item.id !== id && item.name.toLowerCase() === clean_name.toLowerCase(),
+  ) ?? null;
+  if (existing && !options?.overwrite) {
+    return { ok: false, reason: 'exists', existing };
+  }
+
+  const entry: SavedLayout = {
+    ...target,
+    name: clean_name,
+    updated_at: Date.now(),
+  };
+  const next_saved = current_state[device].saved
+    .filter(item => !existing || item.id !== existing.id)
+    .map(item => item.id === id ? entry : item);
+
+  commit({
+    ...current_state,
+    [device]: {
+      ...current_state[device],
+      saved: next_saved,
+    },
+  });
+  return { ok: true, entry };
 }
 
 function delete_named_layout(device: DeviceKind, id: string) {
@@ -140,12 +238,19 @@ function use_device_layout(device: DeviceKind) {
 
 export {
   delete_named_layout,
+  find_named_layout,
   get_layout_store,
+  normalize_layout_name,
   reload_layout_store,
+  rename_named_layout,
   reset_device_layout,
   resolve_device_kind,
   save_named_layout,
   set_active_layout,
   STORAGE_KEY,
+  try_save_named_layout,
   use_device_layout,
+  type RenameNamedLayoutResult,
+  type SaveNamedLayoutOptions,
+  type SaveNamedLayoutResult,
 };

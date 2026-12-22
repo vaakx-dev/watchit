@@ -18,6 +18,11 @@ function push_history<T>(stack: HistoryStack<T>, next: T): HistoryStack<T> {
   return { past, present: next, future: [] };
 }
 
+function replace_history<T>(stack: HistoryStack<T>, next: T): HistoryStack<T> {
+  if (Object.is(stack.present, next)) return stack;
+  return { past: stack.past, present: next, future: [] };
+}
+
 function undo_history<T>(stack: HistoryStack<T>): HistoryStack<T> {
   const previous = stack.past[stack.past.length - 1];
   if (previous === undefined) return stack;
@@ -52,6 +57,7 @@ export {
   create_history,
   push_history,
   redo_history,
+  replace_history,
   undo_history,
   type HistoryStack,
 };

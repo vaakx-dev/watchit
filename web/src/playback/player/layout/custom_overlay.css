@@ -1,0 +1,120 @@
+.pl-root[data-editing] .pl-group {
+  touch-action: none;
+}
+
+.pl-group-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 24px;
+  margin-right: 2px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / .1);
+  color: rgb(255 255 255 / .76);
+  cursor: grab;
+  touch-action: none;
+  transition: background-color .14s ease, color .14s ease;
+}
+
+.pl-group-handle:hover,
+.pl-group-handle:focus-visible {
+  background: rgb(31 170 255 / .3);
+  color: #fff;
+}
+
+.pl-group-handle:active {
+  cursor: grabbing;
+}
+
+.pl-group-handle .lucide {
+  width: 13px;
+  height: 13px;
+}
+
+.pl-rail .pl-group-handle {
+  width: 24px;
+  height: 18px;
+  margin-right: 0;
+  margin-bottom: 2px;
+}
+
+@media (pointer: coarse) {
+  .pl-group-handle {
+    width: 24px;
+    height: 28px;
+  }
+
+  .pl-rail .pl-group-handle {
+    width: 28px;
+    height: 22px;
+  }
+}
+
+.pl-floating-dock {
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+}
+
+.pl-floating-dock[data-coexist="true"] {
+  bottom: calc(max(16px, var(--inset-bottom)) + 92px);
+}
+
+.pl-floating-dock[data-empty="true"] {
+  width: min(340px, calc(100% - 32px));
+  padding: 8px 14px;
+  align-items: center;
+  justify-content: center;
+}
+
+.pl-floating-dock-empty {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / .68);
+  pointer-events: none;
+  user-select: none;
+}
+
+.pl-floating-dock-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  min-width: 0;
+}
+
+.pl-floating-dock-row > .pl-group {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pl-floating-dock-inline-timeline {
+  flex: 1 1 180px;
+  min-width: 120px;
+}
+
+.pl-floating-dock-inline-timeline > .pl-timeline {
+  width: 100%;
+}
+
+@media (max-width: 560px) {
+  .pl-floating-dock {
+    padding: 8px 10px;
+  }
+
+  .pl-floating-dock[data-coexist="true"] {
+    bottom: calc(max(14px, var(--inset-bottom)) + 96px);
+  }
+
+  .pl-floating-dock-row {
+    justify-content: center;
+    gap: 6px;
+  }
+}
+
+@media (max-height: 480px) {
+  .pl-floating-dock[data-coexist="true"] {
+    bottom: calc(max(10px, var(--inset-bottom)) + 74px);
+  }
+}

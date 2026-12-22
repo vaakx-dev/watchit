@@ -23,12 +23,16 @@ import {
 import { ALL_CONTROL_IDS, build_preset_layout } from './presets';
 import {
   delete_named_layout,
+  find_named_layout,
   get_layout_store,
   reload_layout_store,
+  rename_named_layout,
   reset_device_layout,
+  resolve_device_kind,
   save_named_layout,
   set_active_layout,
   STORAGE_KEY,
+  try_save_named_layout,
 } from './store';
 import { parse_layout_import, serialize_layout_export } from './validate';
 
@@ -64,7 +68,10 @@ describe('player layout presets and operations', () => {
 
     const mobile_v4 = build_preset_layout('default', 'mobile');
     expect(is_control_visible(mobile_v4, 'lock')).toBe(true);
-    expect(is_control_visible(mobile_v4, 'fullscreen')).toBe(false);
+    expect(is_control_visible(mobile_v4, 'fullscreen')).toBe(true);
+    for (const preset of ['default', 'youtube', 'netflix', 'vlc'] as const) {
+      expect(is_control_visible(build_preset_layout(preset, 'mobile'), 'fullscreen')).toBe(true);
+    }
 
     const netflix = build_preset_layout('netflix', 'desktop');
     expect(find_control(netflix, 'title')?.group.zone).toBe('bottom-center');
@@ -140,6 +147,25 @@ describe('player layout presets and operations', () => {
     expect(layout.timeline.placement).toBe('right-vertical');
   });
 
+  it('prunes orphan group overrides on move/split and copies overrides when splitting', () => {
+    let layout = build_preset_layout('default', 'desktop');
+    layout = set_group_appearance(layout, 'utilities', { radius: 18, bg_opacity: 70 });
+    layout = split_control_into_group(layout, 'settings', 'top-center');
+    const split_group = find_control(layout, 'settings')!.group;
+    expect(layout.appearance.groups[split_group.id]).toEqual({ radius: 18, bg_opacity: 70 });
+    expect(layout.appearance.groups.utilities).toEqual({ radius: 18, bg_opacity: 70 });
+
+    const single_id = split_group.id;
+    layout = split_control_into_group(layout, 'settings', 'left-rail');
+    const moved_split = find_control(layout, 'settings')!.group;
+    expect(layout.appearance.groups[moved_split.id]).toEqual({ radius: 18, bg_opacity: 70 });
+    expect(layout.appearance.groups[single_id]).toBeUndefined();
+
+    layout = move_control_to_group(layout, 'settings', 'utilities');
+    expect(layout.appearance.groups[moved_split.id]).toBeUndefined();
+    expect(layout.appearance.groups.utilities).toEqual({ radius: 18, bg_opacity: 70 });
+  });
+
   it('tracks undo and redo history and drops future branch on new edit', () => {
     const base = build_preset_layout('default', 'desktop');
     let stack = create_history(base);
@@ -191,6 +217,47 @@ describe('player layout presets and operations', () => {
       ...custom,
       timeline: { ...custom.timeline, placement: 'sideways' },
     })).ok).toBe(false);
+
+    const long_id = 'custom_group_identifier_that_exceeds_forty_eight_characters_long';
+    const expected_long_id = long_id.slice(0, 48);
+    const trimmed_and_timeline = parse_layout_import(JSON.stringify({
+      ...custom,
+      groups: [
+        { ...custom.groups[0], id: '  top_nav  ' },
+        { ...custom.groups[1], id: long_id },
+        { id: 'empty_orphan', label: 'Empty', zone: 'top-center', items: [], scale: 1, pill: true },
+        ...custom.groups.slice(2),
+      ],
+      appearance: {
+        ...custom.appearance,
+        groups: {
+          '  top_nav  ': { radius: 14 },
+          [long_id]: { bg_opacity: 65 },
+          empty_orphan: { radius: 22 },
+        },
+        timeline: { accent_color: '#00cc88', bg_opacity: 55, radius: 12 },
+      },
+    }), 'desktop');
+    expect(trimmed_and_timeline.ok).toBe(true);
+    if (trimmed_and_timeline.ok) {
+      expect(trimmed_and_timeline.layout.appearance.groups.top_nav).toEqual({ radius: 14 });
+      expect(trimmed_and_timeline.layout.appearance.groups[expected_long_id]).toEqual({ bg_opacity: 65 });
+      expect(trimmed_and_timeline.layout.appearance.groups.empty_orphan).toBeUndefined();
+      const appearance = trimmed_and_timeline.layout.appearance as typeof trimmed_and_timeline.layout.appearance & {
+        timeline?: Record<string, unknown>;
+      };
+      expect(appearance.timeline).toEqual({ accent_color: '#00cc88', bg_opacity: 55, radius: 12 });
+    }
+
+    const dup_trimmed = parse_layout_import(JSON.stringify({
+      ...custom,
+      groups: [
+        { ...custom.groups[0], id: ' transport ' },
+        { ...custom.groups[1], id: 'transport' },
+        ...custom.groups.slice(2),
+      ],
+    }), 'desktop');
+    expect(dup_trimmed.ok).toBe(false);
   });
 
   describe('per-device persistence store', () => {
@@ -224,6 +291,51 @@ describe('player layout presets and operations', () => {
 
       reset_device_layout('desktop', 'default');
       expect(get_layout_store().desktop.active.preset).toBe('default');
+    });
+
+    it('keeps active layout unchanged on named save and supports overwrite confirmation and rename', () => {
+      const active_default = build_preset_layout('default', 'desktop');
+      const draft_vlc = build_preset_layout('vlc', 'desktop');
+      const draft_netflix = build_preset_layout('netflix', 'desktop');
+
+      set_active_layout('desktop', active_default);
+      const first = try_save_named_layout('desktop', 'Cinema', draft_vlc);
+      expect(first.ok).toBe(true);
+      expect(get_layout_store().desktop.active.preset).toBe('default');
+      expect(find_named_layout('desktop', '  cinema ')?.layout.preset).toBe('vlc');
+
+      const collision = try_save_named_layout('desktop', 'cinema', draft_netflix);
+      expect(collision.ok).toBe(false);
+      if (!collision.ok) {
+        expect(collision.reason).toBe('exists');
+        expect(collision.existing.name).toBe('Cinema');
+      }
+      expect(find_named_layout('desktop', 'Cinema')?.layout.preset).toBe('vlc');
+
+      const overwritten = try_save_named_layout('desktop', 'cinema', draft_netflix, { overwrite: true });
+      expect(overwritten.ok).toBe(true);
+      if (overwritten.ok) {
+        expect(overwritten.overwritten).toBe(true);
+        expect(overwritten.entry.layout.preset).toBe('netflix');
+      }
+      expect(get_layout_store().desktop.active.preset).toBe('default');
+
+      const copy = save_named_layout('desktop', 'Cinema', draft_vlc, { overwrite: false });
+      expect(copy.name).toBe('Cinema (2)');
+      expect(get_layout_store().desktop.saved).toHaveLength(2);
+      expect(get_layout_store().desktop.active.preset).toBe('default');
+
+      const rename_conflict = rename_named_layout('desktop', copy.id, 'cinema');
+      expect(rename_conflict.ok).toBe(false);
+
+      const renamed = rename_named_layout('desktop', copy.id, 'Late Night');
+      expect(renamed.ok).toBe(true);
+      if (renamed.ok) {
+        expect(renamed.entry.name).toBe('Late Night');
+      }
+      expect(get_layout_store().desktop.active.preset).toBe('default');
+
+      expect(resolve_device_kind({ touch: false, tv: true, android: true })).toBe('tv');
     });
   });
 });

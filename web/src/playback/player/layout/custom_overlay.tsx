@@ -2,6 +2,8 @@ import { useState, type CSSProperties, type PointerEvent, type ReactNode } from 
 import {
   Captions,
   ChevronLeft,
+  GripHorizontal,
+  GripVertical,
   Layers,
   ListVideo,
   Lock,
@@ -34,7 +36,8 @@ import { TimeDisplay } from '../time_display';
 import { back_href } from '../top_bar';
 import type { PipState } from '../use_pip';
 import { Volume } from '../volume';
-import { appearance_css_vars, has_override, resolve_group_appearance, resolve_item_appearance } from './appearance';
+import { appearance_css_vars, has_override, resolve_group_appearance, resolve_item_appearance, resolve_timeline_appearance } from './appearance';
+import './custom_overlay.css';
 import { is_control_visible } from './operations';
 import type { ControlGroup, ControlId, ControlItem, DockZone, PlayerLayout, TimelinePlacement } from './types';
 
@@ -165,7 +168,7 @@ function CustomOverlay(props: CustomOverlayProps) {
           on_mute={muted => { if (!active_edit) props.on_mute(muted); }} />;
         break;
       case 'time':
-        node = <TimeDisplay time={drag_time ?? state.time} duration={props.duration} />;
+        node = <TimeDisplay time={drag_time ?? state.time} duration={props.duration} time_format={item.time_format} interactive={!active_edit} />;
         break;
       case 'sleep':
         node = <button type="button" className="sleep-badge" onClick={() => { if (!active_edit) props.on_menu('sleep'); }} title="Sleep timer">
@@ -228,11 +231,13 @@ function CustomOverlay(props: CustomOverlayProps) {
     const rendered_items = group.items.map(item => render_control(group, item)).filter(Boolean);
     if (rendered_items.length === 0) return null;
 
+    const group_has_override = has_override(layout.appearance.groups[group.id]);
     const group_style = appearance_css_vars(resolve_group_appearance(layout, group.id));
     const is_selected = active_edit && props.selected?.kind === 'group' && props.selected.group_id === group.id;
     const is_hover_merge = active_edit && props.hover_group_id === group.id;
     const is_top_utils = group.zone === 'top-right' && group.pill;
     const is_play_only = group.items.filter(item => item.visible).length === 1 && group.items.some(item => item.visible && item.id === 'play');
+    const is_rail_group = !group.free && (group.zone === 'left-rail' || group.zone === 'right-rail');
     const style: CSSProperties = {
       ...group_style,
       ...(group.scale !== 1 ? { '--pl-group-scale': String(group.scale) } as CSSProperties : {}),
@@ -242,7 +247,7 @@ function CustomOverlay(props: CustomOverlayProps) {
     const class_names = [
       'pl-group',
       group.pill ? 'player-pill' : 'pl-plain-group',
-      group.pill ? 'control-group' : 'control-group',
+      'control-group',
       is_top_utils ? 'top-utility-pill' : '',
       is_play_only && group.pill ? 'play-pill' : '',
       group.free ? 'pl-free-node' : '',
@@ -253,6 +258,7 @@ function CustomOverlay(props: CustomOverlayProps) {
       className={class_names}
       style={style}
       data-group-id={group.id}
+      data-group-override={group_has_override || undefined}
       data-zone={group.zone}
       data-free={group.free ? 'true' : undefined}
       data-selected={is_selected || undefined}
@@ -263,12 +269,32 @@ function CustomOverlay(props: CustomOverlayProps) {
         props.on_select_target?.({ kind: 'group', group_id: group.id });
       } : undefined}
       onPointerDown={active_edit ? event => {
-        if ((event.target as HTMLElement).closest('.pl-item')) return;
+        if ((event.target as HTMLElement).closest('.pl-item, .pl-group-handle')) return;
         event.stopPropagation();
         props.on_select_target?.({ kind: 'group', group_id: group.id });
         props.on_drag_start?.(event, { kind: 'group', group_id: group.id });
       } : undefined}
     >
+      {active_edit && (
+        <span
+          className="pl-group-handle"
+          role="button"
+          tabIndex={-1}
+          aria-label={`Drag ${group.label} group`}
+          title={`Drag ${group.label} group`}
+          onClick={event => {
+            event.stopPropagation();
+            props.on_select_target?.({ kind: 'group', group_id: group.id });
+          }}
+          onPointerDown={event => {
+            event.stopPropagation();
+            props.on_select_target?.({ kind: 'group', group_id: group.id });
+            props.on_drag_start?.(event, { kind: 'group', group_id: group.id });
+          }}
+        >
+          {is_rail_group ? <GripHorizontal aria-hidden="true" /> : <GripVertical aria-hidden="true" />}
+        </span>
+      )}
       {rendered_items}
     </div>;
   }
@@ -285,7 +311,12 @@ function CustomOverlay(props: CustomOverlayProps) {
     if (!layout.timeline.visible) return null;
     const is_selected = active_edit && props.selected?.kind === 'timeline';
     const is_free = layout.timeline.placement === 'free';
+    const timeline_has_override = has_override(layout.appearance.timeline);
+    const timeline_vars = timeline_has_override
+      ? appearance_css_vars(resolve_timeline_appearance(layout))
+      : {};
     const style: CSSProperties = {
+      ...timeline_vars,
       ...(layout.timeline.scale !== 1 ? { '--pl-timeline-scale': String(layout.timeline.scale) } as CSSProperties : {}),
       ...(is_free && layout.timeline.free ? { left: `${layout.timeline.free.x * 100}%`, top: `${layout.timeline.free.y * 100}%` } : {}),
     };
@@ -295,6 +326,7 @@ function CustomOverlay(props: CustomOverlayProps) {
       style={style}
       data-placement={layout.timeline.placement}
       data-orientation={orientation}
+      data-timeline-override={timeline_has_override || undefined}
       data-selected={is_selected || undefined}
       data-dragging={props.dragging_id === 'timeline' || undefined}
       onClick={active_edit ? event => {
@@ -332,6 +364,20 @@ function CustomOverlay(props: CustomOverlayProps) {
   const bottom_center = groups_in('bottom-center');
   const bottom_right = groups_in('bottom-right');
 
+  const has_bottom_groups = bottom_left.length > 0 || bottom_center.length > 0 || bottom_right.length > 0;
+  const dock_hosts_timeline = has_floating_dock
+    && !has_bottom_groups
+    && (layout.timeline.placement === 'bottom-full' || layout.timeline.placement === 'bottom-inline');
+  const show_floating_dock = has_floating_dock || active_edit;
+  const show_bottom_bar = has_bottom_groups
+    || active_edit
+    || (!dock_hosts_timeline && (layout.timeline.placement === 'bottom-full' || layout.timeline.placement === 'bottom-inline'));
+  const dock_coexists_with_bottom = show_floating_dock && show_bottom_bar;
+  const free_orientation = layout.timeline.free_orientation ?? 'horizontal';
+  const free_rail_side = free_orientation === 'vertical'
+    ? ((layout.timeline.free?.x ?? 0.5) > 0.5 ? 'right' : 'left')
+    : undefined;
+
   return <div
     className="pl-root"
     style={global_vars as CSSProperties}
@@ -361,7 +407,7 @@ function CustomOverlay(props: CustomOverlayProps) {
         )}
         <div className="player-top-actions pl-zone pl-zone-top-right" data-drop-zone="top-right" data-drop-active={props.hover_zone === 'top-right' || undefined}>
           {top_right.map(render_group)}
-          {!active_edit && settings_hidden && (
+          {!editing && settings_hidden && (
             <button
               type="button"
               className="layout-recovery-trigger"
@@ -390,32 +436,43 @@ function CustomOverlay(props: CustomOverlayProps) {
       </div>
     )}
 
-    {has_floating_dock && (
+    {show_floating_dock && (
       <div
         className="pl-floating-dock"
-        style={layout.floating_dock_width ? { width: `min(${layout.floating_dock_width}px, calc(100% - 32px))` } : undefined}
+        style={has_floating_dock && layout.floating_dock_width ? { width: `min(${layout.floating_dock_width}px, calc(100% - 32px))` } : undefined}
         data-drop-zone="floating-dock"
         data-drop-active={props.hover_zone === 'floating-dock' || undefined}
+        data-coexist={dock_coexists_with_bottom || undefined}
+        data-empty={!has_floating_dock || undefined}
         {...props.bottom_bar_hover}
       >
-        {layout.timeline.placement === 'bottom-full' && render_timeline('horizontal')}
-        <div className="pl-floating-dock-row">
-          {floating_dock_groups.map(render_group)}
-        </div>
+        {dock_hosts_timeline && layout.timeline.placement === 'bottom-full' && render_timeline('horizontal')}
+        {has_floating_dock ? (
+          <div className="pl-floating-dock-row">
+            {floating_dock_groups.map(render_group)}
+            {dock_hosts_timeline && layout.timeline.placement === 'bottom-inline' && (
+              <div className="pl-floating-dock-inline-timeline">
+                {render_timeline('horizontal')}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="pl-floating-dock-empty">Floating dock</div>
+        )}
       </div>
     )}
 
-    {!has_floating_dock && (
+    {show_bottom_bar && (
       <div className="player-bottom" {...props.bottom_bar_hover}>
         <div className="control-bar" data-menu={menu ?? undefined}>
-          {layout.timeline.placement === 'bottom-full' && render_timeline('horizontal')}
-          <div className="control-row pl-bottom-row" data-inline-timeline={layout.timeline.placement === 'bottom-inline' || undefined}>
+          {!dock_hosts_timeline && layout.timeline.placement === 'bottom-full' && render_timeline('horizontal')}
+          <div className="control-row pl-bottom-row" data-inline-timeline={(!dock_hosts_timeline && layout.timeline.placement === 'bottom-inline') || undefined}>
             <div className="pl-zone pl-zone-bottom-left" data-drop-zone="bottom-left" data-drop-active={props.hover_zone === 'bottom-left' || undefined}>
               {bottom_left.map(render_group)}
             </div>
-            {(bottom_center.length > 0 || layout.timeline.placement === 'bottom-inline' || active_edit) && (
+            {(bottom_center.length > 0 || (!dock_hosts_timeline && layout.timeline.placement === 'bottom-inline') || active_edit) && (
               <div className="pl-zone pl-zone-bottom-center" data-drop-zone="bottom-center" data-drop-active={props.hover_zone === 'bottom-center' || props.hover_zone === 'bottom-inline' || undefined}>
-                {layout.timeline.placement === 'bottom-inline' && render_timeline('horizontal')}
+                {!dock_hosts_timeline && layout.timeline.placement === 'bottom-inline' && render_timeline('horizontal')}
                 {bottom_center.map(render_group)}
               </div>
             )}
@@ -427,7 +484,7 @@ function CustomOverlay(props: CustomOverlayProps) {
       </div>
     )}
 
-    {layout.timeline.placement === 'free' && render_timeline(layout.timeline.free_orientation ?? 'horizontal')}
+    {layout.timeline.placement === 'free' && render_timeline(free_orientation, free_rail_side)}
     {free_groups.map(render_group)}
     {props.children}
   </div>;

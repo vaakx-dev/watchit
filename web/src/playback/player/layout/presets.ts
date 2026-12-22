@@ -117,7 +117,7 @@ function build_default_preset(device: DeviceKind): PlayerLayout {
         item('speed', false),
         item('pip', false),
         item('settings'),
-        item('fullscreen', !mobile),
+        item('fullscreen'),
       ],
     },
   ];
@@ -198,7 +198,7 @@ function build_youtube_preset(device: DeviceKind): PlayerLayout {
         item('pip', !mobile),
         item('episodes'),
         item('speed', false),
-        item('fullscreen', !mobile),
+        item('fullscreen'),
       ],
     },
   ];
@@ -288,7 +288,7 @@ function build_netflix_preset(device: DeviceKind): PlayerLayout {
         item('speed'),
         item('pip', false),
         item('settings'),
-        item('fullscreen', !mobile),
+        item('fullscreen'),
       ],
     },
   ];
@@ -370,7 +370,7 @@ function build_vlc_preset(device: DeviceKind): PlayerLayout {
         item('pip', false),
         item('sleep', true),
         item('settings'),
-        item('fullscreen', !mobile),
+        item('fullscreen'),
         item('time', false, { time_format: 'split' }),
       ],
     },

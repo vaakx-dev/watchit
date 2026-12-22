@@ -66,12 +66,19 @@ function dispatch_shortcut(event: Pick<KeyboardEvent, 'key' | 'shiftKey'>, actio
   return 'unhandled';
 }
 
-function use_shortcuts(actions: ShortcutActions) {
+interface ShortcutOptions {
+  disabled?: boolean;
+}
+
+function use_shortcuts(actions: ShortcutActions, options?: ShortcutOptions) {
   const current = useRef(actions);
   current.current = actions;
+  const disabled = useRef(Boolean(options?.disabled));
+  disabled.current = Boolean(options?.disabled);
 
   useEffect(() => {
     function down(event: KeyboardEvent) {
+      if (disabled.current) return;
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || pressing(event.target, event.key)) return;
       current.current.activity();
       if (dispatch_shortcut(event, current.current) === 'unhandled') return;
@@ -82,4 +89,4 @@ function use_shortcuts(actions: ShortcutActions) {
   }, []);
 }
 
-export { next_speed_step, use_shortcuts };
+export { next_speed_step, use_shortcuts, type ShortcutOptions };
