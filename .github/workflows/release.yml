@@ -15,11 +15,11 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_11: |-
-        - Added a new profile onboarding flow to pick favorite titles, customize Home page shelves and hero, and choose a player layout preset with live preview.
-        - Personalized the Home page with "Picked for you" recommendations and configurable shelf order and visibility.
-        - Refined player layout presets and layout editor behavior.
-        - Redesigned the season picker for multi-season shows and cleared stale episode navigation when switching titles.
+      NOTES_0_5_12: |-
+        - Added a Pin on top button to the desktop player controls and restored it automatically for saved desktop layouts.
+        - Replaced the default desktop browser right-click menu with Watchit's player menu on the video stage while preserving native text editing menus.
+        - Grouped online subtitles by language with numbered versions and refreshed the player settings menu.
+        - Added live player layout preset switching and customization in Settings > Playback, and standardized Home navigation labels.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -61,6 +61,9 @@ jobs:
       - name: Verify Windows web bundle over a previous installation
         run: ./.github/check-web.ps1
 
+      - name: Run web tests
+        run: npm --prefix web test
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -72,7 +75,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.11' && env.NOTES_0_5_11 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.12' && env.NOTES_0_5_12 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

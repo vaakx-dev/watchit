@@ -19,8 +19,8 @@ sha2 = "0.11.1"
 tokio = { version = "1.53.3", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 tracing = "0.1.44"
-watchit-core = { version = "0.5.11", path = "../core" }
-watchit-remote = { version = "0.5.11", path = "../remote" }
+watchit-core = { version = "0.5.12", path = "../core" }
+watchit-remote = { version = "0.5.12", path = "../remote" }
 
 [dev-dependencies]
-watchit-profiles = { version = "0.5.11", path = "../profiles" }
+watchit-profiles = { version = "0.5.12", path = "../profiles" }
