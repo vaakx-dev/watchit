@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { PcDownloadProgress } from '../sync/api';
 import type { Transfer } from '../torrents/types';
 import { library_items, show_group } from './downloaded/library_groups';
 import { meta_lines, narrow_parts, transfer_detail, wide_parts } from './downloading/status_parts';
+import { filter_and_sort_phone_downloads, filter_and_sort_transfers } from './filter';
 import { moved } from './queue/queue_order';
 import { readiness_text } from './readiness/readiness_text';
 import { sections, waiting_places } from './states';
@@ -194,5 +196,52 @@ describe('readiness_text and status_parts', () => {
       .toEqual({ text: 'Ready to watch', tone: 'ready' });
     expect(meta_lines(transfer({ state: 'queued' }))).toEqual(['Queued']);
     expect(meta_lines(transfer({ state: 'downloading', progress: 0.5, eta_seconds: 120, download_bps: 1_048_576 }))).toHaveLength(2);
+  });
+});
+
+function phone_download(overrides: Partial<PcDownloadProgress> = {}): PcDownloadProgress {
+  return {
+    id: 'pc-1',
+    media_id: 'media-1',
+    title_id: 'tt1111111',
+    file_name: 'Movie.mkv',
+    state: 'downloading',
+    progress: 0.4,
+    downloaded_bytes: 400,
+    total_bytes: 1000,
+    error: null,
+    ...overrides,
+  };
+}
+
+describe('download filtering and sorting', () => {
+  it('filters and sorts transfers by status, kind, query, and sort order', () => {
+    const movie = transfer({ id: 'm', name: 'Bravo Movie', title_id: 'tt1000001', state: 'completed', size_bytes: 500, added_at: 10 });
+    const show = transfer({ id: 's', name: 'Alpha Show', title_id: 'tt2000002:1:1', state: 'downloading', size_bytes: 900, added_at: 20 });
+    const all = [movie, show];
+
+    expect(filter_and_sort_transfers(all, { query: '', filter: 'downloaded', sort: 'recent' }).map(item => item.id)).toEqual(['m']);
+    expect(filter_and_sort_transfers(all, { query: '', filter: 'downloading', sort: 'recent' }).map(item => item.id)).toEqual(['s']);
+    expect(filter_and_sort_transfers(all, { query: '', filter: 'movies', sort: 'recent' }).map(item => item.id)).toEqual(['m']);
+    expect(filter_and_sort_transfers(all, { query: '', filter: 'shows', sort: 'recent' }).map(item => item.id)).toEqual(['s']);
+    expect(filter_and_sort_transfers(all, { query: 'tt2000002', filter: 'all', sort: 'recent' }).map(item => item.id)).toEqual(['s']);
+    expect(filter_and_sort_transfers(all, { query: '', filter: 'all', sort: 'name' }).map(item => item.id)).toEqual(['s', 'm']);
+    expect(filter_and_sort_transfers(all, { query: '', filter: 'all', sort: 'size' }).map(item => item.id)).toEqual(['s', 'm']);
+    expect(all.map(item => item.id)).toEqual(['m', 's']);
+  });
+
+  it('filters and sorts phone downloads without mutating input', () => {
+    const movie = phone_download({ id: 'p-m', media_id: 'm1', file_name: 'Zulu.mkv', title_id: 'tt1000001', state: 'completed', total_bytes: 300 });
+    const episode = phone_download({ id: 'p-s', media_id: 'm2', file_name: 'Alpha.S01E01.mkv', title_id: 'tt2000002:1:1', state: 'downloading', total_bytes: 800 });
+    const all = [movie, episode];
+
+    expect(filter_and_sort_phone_downloads(all, { query: '', filter: 'downloaded', sort: 'recent' }).map(item => item.id)).toEqual(['p-m']);
+    expect(filter_and_sort_phone_downloads(all, { query: '', filter: 'downloading', sort: 'recent' }).map(item => item.id)).toEqual(['p-s']);
+    expect(filter_and_sort_phone_downloads(all, { query: '', filter: 'movies', sort: 'recent' }).map(item => item.id)).toEqual(['p-m']);
+    expect(filter_and_sort_phone_downloads(all, { query: '', filter: 'shows', sort: 'recent' }).map(item => item.id)).toEqual(['p-s']);
+    expect(filter_and_sort_phone_downloads(all, { query: 'zulu', filter: 'all', sort: 'recent' }).map(item => item.id)).toEqual(['p-m']);
+    expect(filter_and_sort_phone_downloads(all, { query: '', filter: 'all', sort: 'name' }).map(item => item.id)).toEqual(['p-s', 'p-m']);
+    expect(filter_and_sort_phone_downloads(all, { query: '', filter: 'all', sort: 'size' }).map(item => item.id)).toEqual(['p-s', 'p-m']);
+    expect(all.map(item => item.id)).toEqual(['p-m', 'p-s']);
   });
 });

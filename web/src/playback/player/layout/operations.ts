@@ -1,4 +1,4 @@
-import { clamp_number } from './appearance';
+import { clamp_number, has_override } from './appearance';
 import { CONTROL_LABELS } from './presets';
 import type {
   AppearanceOverride,
@@ -15,9 +15,16 @@ import type {
 
 const MIN_SCALE = 0.75;
 const MAX_SCALE = 1.5;
+const DEFAULT_FLOATING_DOCK_WIDTH = 688;
+const MIN_FLOATING_DOCK_WIDTH = 360;
+const MAX_FLOATING_DOCK_WIDTH = 1100;
 
 function clamp_scale(scale: number): number {
   return Math.round(clamp_number(scale, MIN_SCALE, MAX_SCALE) * 100) / 100;
+}
+
+function clamp_floating_dock_width(width: number): number {
+  return Math.round(clamp_number(width, MIN_FLOATING_DOCK_WIDTH, MAX_FLOATING_DOCK_WIDTH));
 }
 
 function clamp_free_position(position: FreePosition): FreePosition {
@@ -390,30 +397,69 @@ function reset_item_appearance(layout: PlayerLayout, item_id: ControlId): Player
   };
 }
 
+function set_timeline_appearance(layout: PlayerLayout, patch: AppearanceOverride): PlayerLayout {
+  const next_override = { ...layout.appearance.timeline, ...patch };
+  const { timeline: _removed, ...rest } = layout.appearance;
+  return {
+    ...layout,
+    appearance: has_override(next_override) ? { ...rest, timeline: next_override } : rest,
+  };
+}
+
+function reset_timeline_appearance(layout: PlayerLayout): PlayerLayout {
+  const { timeline: _removed, ...rest } = layout.appearance;
+  return {
+    ...layout,
+    appearance: rest,
+  };
+}
+
+function set_group_pill(layout: PlayerLayout, group_id: string, pill: boolean): PlayerLayout {
+  return {
+    ...layout,
+    groups: layout.groups.map(group => group.id === group_id ? { ...group, pill } : group),
+  };
+}
+
+function set_floating_dock_width(layout: PlayerLayout, width: number): PlayerLayout {
+  return {
+    ...layout,
+    floating_dock_width: clamp_floating_dock_width(width),
+  };
+}
+
 export {
+  clamp_floating_dock_width,
   clamp_free_position,
   clamp_scale,
   clear_group_free_position,
+  DEFAULT_FLOATING_DOCK_WIDTH,
   find_control,
   hidden_controls,
   is_control_visible,
+  MAX_FLOATING_DOCK_WIDTH,
   MAX_SCALE,
   merge_groups,
+  MIN_FLOATING_DOCK_WIDTH,
   MIN_SCALE,
   move_control_to_group,
   reorder_control,
   reset_group_appearance,
   reset_item_appearance,
+  reset_timeline_appearance,
   restore_all_controls,
   set_control_expanded,
   set_control_scale,
   set_control_visible,
+  set_floating_dock_width,
   set_global_appearance,
   set_group_appearance,
   set_group_free_position,
+  set_group_pill,
   set_group_scale,
   set_group_zone,
   set_item_appearance,
+  set_timeline_appearance,
   set_timeline_free_orientation,
   set_timeline_placement,
   set_timeline_scale,

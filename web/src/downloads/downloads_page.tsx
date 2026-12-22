@@ -10,7 +10,7 @@ import { PullToRefresh } from '../ui/pull_to_refresh';
 import { CacheLine } from './cache/cache_line';
 import { DownloadedSection } from './downloaded/downloaded_section';
 import { DownloadingSection } from './downloading/downloading_section';
-import { filter_and_sort_transfers, type DownloadsFilter, type DownloadsSort } from './filter';
+import { filter_and_sort_phone_downloads, filter_and_sort_transfers, type DownloadsFilter, type DownloadsSort } from './filter';
 import { ShowScreen } from './show/show_screen';
 import { sections, waiting_places } from './states';
 import { StatusLine } from './status_line';
@@ -37,15 +37,10 @@ function DownloadsList() {
   const [sort, set_sort] = useState<DownloadsSort>('recent');
   const base = useMemo(() => sections(transfers), [transfers]);
   const phone = use_pc_media();
-  const copies = phone.downloads.filter(copy => {
-    const ready = copy.state === 'completed';
-    const episode = copy.title_id?.includes(':');
-    if (filter === 'downloading' && ready || filter === 'downloaded' && !ready) return false;
-    if (filter === 'movies' && episode || filter === 'shows' && !episode) return false;
-    return `${copy.file_name} ${copy.title_id}`.toLowerCase().includes(query.trim().toLowerCase());
-  });
-  if (sort === 'name') copies.sort((left, right) => left.file_name.localeCompare(right.file_name));
-  if (sort === 'size') copies.sort((left, right) => right.total_bytes - left.total_bytes);
+  const copies = useMemo(
+    () => filter_and_sort_phone_downloads(phone.downloads, { query, filter, sort }),
+    [phone.downloads, query, filter, sort],
+  );
   const has_downloads = base.downloading.length > 0 || base.downloaded.length > 0 || phone.downloads.length > 0;
   const filtered_downloads = useMemo(
     () => filter_and_sort_transfers([...base.downloading, ...base.downloaded], { query, filter, sort }),

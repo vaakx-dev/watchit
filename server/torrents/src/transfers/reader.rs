@@ -45,12 +45,8 @@ impl Drop for ReaderGuard {
 }
 
 fn selected_title_id(record_title_id: &str, path: &str, torrent_name: &str) -> String {
-    let series = TitleId::parse(record_title_id).ok().map(|parsed| match parsed {
-        TitleId::Title(id) => id,
-        TitleId::Episode { series, .. } => series,
-    });
-    if let (Some(series), Some(found)) = (series, episode::file_episode(path, torrent_name)) {
-        return TitleId::episode(&series, found.season, found.episode).to_string();
+    if let (Ok(parsed), Some(found)) = (TitleId::parse(record_title_id), episode::file_episode(path, torrent_name)) {
+        return TitleId::episode(parsed.imdb_id(), found.season, found.episode).to_string();
     }
     record_title_id.to_owned()
 }

@@ -1,5 +1,5 @@
 import { isPermissionGranted, requestPermission } from '@tauri-apps/plugin-notification';
-import { desktop } from '../../playback/engine/mpv_bridge';
+import { IS_DESKTOP } from '../../platform/platform';
 
 type NotifyPermission = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
@@ -11,13 +11,13 @@ function browser_supported() {
 }
 
 export async function notify_permission(): Promise<NotifyPermission> {
-  if (desktop) return (await isPermissionGranted()) ? 'granted' : 'denied';
+  if (IS_DESKTOP) return (await isPermissionGranted()) ? 'granted' : 'denied';
   if (!browser_supported()) return 'unsupported';
   return Notification.permission === 'default' ? 'prompt' : Notification.permission;
 }
 
 export async function ask_notify_permission(): Promise<NotifyPermission> {
-  if (desktop) return (await requestPermission()) === 'granted' ? 'granted' : 'denied';
+  if (IS_DESKTOP) return (await requestPermission()) === 'granted' ? 'granted' : 'denied';
   if (!browser_supported()) return 'unsupported';
   const answer = await Notification.requestPermission();
   return answer === 'default' ? 'prompt' : answer;

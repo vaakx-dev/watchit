@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { error_message } from '../catalog/client';
+import { series_id_of } from '../catalog/identity';
 import { list_transfers } from './api';
 import { read_events } from './event_stream';
 import type { Disk, ReadyEvent, SpeedStatus, Transfer } from './types';
@@ -20,10 +21,6 @@ let disk_watchers = 0;
 let stop: (() => void) | null = null;
 let stop_disk_polling: (() => void) | null = null;
 
-function series_id(title_id: string): string {
-  return title_id.split(':')[0] ?? title_id;
-}
-
 function is_downloaded_transfer(transfer: Transfer): boolean {
   if (transfer.kind !== 'download') return false;
   return transfer.state === 'completed' || transfer.state === 'seeding' || transfer.progress >= 1 || transfer.readiness.state === 'ready';
@@ -35,12 +32,12 @@ export function downloaded_title_ids(items: readonly Transfer[]): Set<string> {
     if (!is_downloaded_transfer(transfer)) continue;
     if (transfer.title_id) {
       ids.add(transfer.title_id);
-      ids.add(series_id(transfer.title_id));
+      ids.add(series_id_of(transfer.title_id));
     }
     for (const file of transfer.files) {
       if (file.title_id) {
         ids.add(file.title_id);
-        ids.add(series_id(file.title_id));
+        ids.add(series_id_of(file.title_id));
       }
     }
   }

@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff } from 'lucide-react';
 import { use_catalog, use_title } from '../catalog/api';
 import { move_home_row, toggle_home_row, type HomeRowConfig, type HomeRowId } from '../catalog/home_preferences';
@@ -9,10 +8,11 @@ import type { DeviceKind } from '../playback/player/layout/types';
 import { ProfileAvatar } from '../profiles/avatar';
 import type { Profile } from '../profiles/types';
 import { Brand } from '../shell/brand';
+import { use_media_query } from '../ui/use_media_query';
+import { ONBOARDING_MOBILE_QUERY } from './use_device';
 import './home_layout_step.css';
 
 const PREVIEW_CARDS = 5;
-const MOBILE_QUERY = '(max-width: 759px)';
 const TOP_RATED_QUERY = { kind: 'all', sort: 'top_rated', page: 1 } as const;
 const NEW_RELEASES_QUERY = { kind: 'all', sort: 'newest', page: 1 } as const;
 
@@ -25,24 +25,6 @@ export interface HomeLayoutStepProps {
   catalog_entries?: readonly CatalogEntry[];
   on_toggle_featured_banner: (next: boolean) => void;
   on_change_rows: (next: HomeRowConfig[]) => void;
-}
-
-function use_compact_preview(): boolean {
-  const [compact, set_compact] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(MOBILE_QUERY).matches
-      : false
-  ));
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia(MOBILE_QUERY);
-    const update = () => set_compact(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-
-  return compact;
 }
 
 function slice_with_fallback(
@@ -78,7 +60,7 @@ export function HomeLayoutStep({
   on_toggle_featured_banner,
   on_change_rows,
 }: HomeLayoutStepProps) {
-  const detected_compact = use_compact_preview();
+  const detected_compact = use_media_query(ONBOARDING_MOBILE_QUERY);
   const compact = device ? device === 'mobile' : detected_compact;
   const trending = use_trending({});
   const top_rated = use_catalog(TOP_RATED_QUERY);

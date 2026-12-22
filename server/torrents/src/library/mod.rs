@@ -71,13 +71,6 @@ fn build_local_file(entry: &Entry, file_index: usize, name: &str, size_bytes: u6
     }
 }
 
-fn entry_series(title_id: &str) -> Option<String> {
-    match TitleId::parse(title_id).ok()? {
-        TitleId::Title(series) => Some(series),
-        TitleId::Episode { series, .. } => Some(series),
-    }
-}
-
 pub fn local_files_from(entries: &HashMap<String, Entry>, title_id: &str) -> Vec<LocalFile> {
     let mut seen: HashSet<(String, usize)> = HashSet::new();
     let mut found: Vec<(bool, i64, LocalFile)> = Vec::new();
@@ -102,7 +95,7 @@ pub fn local_files_from(entries: &HashMap<String, Entry>, title_id: &str) -> Vec
             if entry.available.is_empty() || entry.record.error.is_some() || entry.relocation.is_some() {
                 continue;
             }
-            if entry_series(&entry.record.title_id).as_deref() != Some(series.as_str()) {
+            if !TitleId::parse(&entry.record.title_id).is_ok_and(|parsed| parsed.imdb_id() == series.as_str()) {
                 continue;
             }
             let have_list = entry

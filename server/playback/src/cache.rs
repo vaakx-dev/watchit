@@ -2,9 +2,73 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use tokio::sync::OnceCell;
 use watchit_core::AppResult;
+
+struct TtlEntry<V> {
+    value: V,
+    expires_at: Instant,
+}
+
+pub struct TtlCache<V> {
+    capacity: usize,
+    entries: Mutex<HashMap<String, TtlEntry<V>>>,
+}
+
+impl<V: Clone> TtlCache<V> {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<V> {
+        self.get_at(key, Instant::now())
+    }
+
+    pub fn insert(&self, key: &str, value: V, ttl: Duration) {
+        self.insert_at(key, value, ttl, Instant::now());
+    }
+
+    fn get_at(&self, key: &str, now: Instant) -> Option<V> {
+        let mut entries = self.lock();
+        let entry = entries.get(key)?;
+        if entry.expires_at > now {
+            return Some(entry.value.clone());
+        }
+        entries.remove(key);
+        None
+    }
+
+    fn insert_at(&self, key: &str, value: V, ttl: Duration, now: Instant) {
+        let mut entries = self.lock();
+        entries.retain(|_, entry| entry.expires_at > now);
+        while !entries.contains_key(key) && entries.len() >= self.capacity {
+            let Some(oldest) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(entry_key, _)| entry_key.clone())
+            else {
+                break;
+            };
+            entries.remove(&oldest);
+        }
+        entries.insert(
+            key.to_owned(),
+            TtlEntry {
+                value,
+                expires_at: now + ttl,
+            },
+        );
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, TtlEntry<V>>> {
+        self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 struct Entry<V> {
     cell: Arc<OnceCell<V>>,
@@ -246,5 +310,27 @@ mod tests {
                 assert!(cache.lock().entries.len() <= capacity);
             }
         }
+    }
+
+    #[test]
+    fn ttl_cache_expires_and_evicts_soonest_expiring_entry() {
+        let start = Instant::now();
+        let cache = TtlCache::new(2);
+
+        cache.insert_at("a", 1, Duration::from_secs(30), start);
+        cache.insert_at("b", 2, Duration::from_secs(60), start);
+        assert_eq!(cache.get_at("a", start + Duration::from_secs(29)), Some(1));
+
+        cache.insert_at("b", 20, Duration::from_secs(60), start + Duration::from_secs(10));
+        assert_eq!(cache.get_at("a", start + Duration::from_secs(10)), Some(1));
+        assert_eq!(cache.get_at("b", start + Duration::from_secs(10)), Some(20));
+
+        cache.insert_at("c", 3, Duration::from_secs(40), start + Duration::from_secs(15));
+        assert_eq!(cache.get_at("a", start + Duration::from_secs(15)), None);
+        assert_eq!(cache.get_at("b", start + Duration::from_secs(15)), Some(20));
+        assert_eq!(cache.get_at("c", start + Duration::from_secs(15)), Some(3));
+
+        assert_eq!(cache.get_at("c", start + Duration::from_secs(55)), None);
+        assert_eq!(cache.get_at("b", start + Duration::from_secs(55)), Some(20));
     }
 }

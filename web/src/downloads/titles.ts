@@ -1,11 +1,12 @@
 import { use_resource } from '../catalog/api';
 import { episode_code } from '../catalog/episodes';
+import { parse_episode_id, series_id_of } from '../catalog/identity';
 import type { TitleResult } from '../catalog/types';
 import { local_files_url } from '../torrents/api';
 import type { LocalFile, Transfer } from '../torrents/types';
 
 export function series_id(title_id: string) {
-  return title_id.split(':')[0] ?? title_id;
+  return series_id_of(title_id);
 }
 
 export function episode_ids(transfer: Transfer) {
@@ -15,8 +16,8 @@ export function episode_ids(transfer: Transfer) {
 }
 
 export function episode_number(id: string) {
-  const [, season, episode] = id.split(':');
-  return { season: Number(season), episode: Number(episode) };
+  const parsed = parse_episode_id(id);
+  return parsed ? { season: parsed.season, episode: parsed.episode } : { season: Number.NaN, episode: Number.NaN };
 }
 
 function episode_label(transfer: Transfer) {

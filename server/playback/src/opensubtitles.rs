@@ -1,6 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use reqwest::Url;
@@ -9,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use watchit_core::{AppError, AppResult};
 
+use crate::cache::TtlCache;
 use crate::segments::{TitleKey, parse_title_id};
 use crate::webvtt;
 
@@ -71,15 +71,10 @@ pub struct RemoteSubtitlesResponse {
     pub subtitles: Vec<RemoteSubtitle>,
 }
 
-struct Cached<T> {
-    value: T,
-    expires_at: Instant,
-}
-
 pub struct OpenSubtitles {
     http: reqwest::Client,
-    list_cache: Mutex<HashMap<String, Cached<Vec<RemoteSubtitle>>>>,
-    vtt_cache: Mutex<HashMap<String, Cached<String>>>,
+    list_cache: TtlCache<Vec<RemoteSubtitle>>,
+    vtt_cache: TtlCache<String>,
 }
 
 impl OpenSubtitles {
@@ -101,14 +96,14 @@ impl OpenSubtitles {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             http,
-            list_cache: Mutex::new(HashMap::new()),
-            vtt_cache: Mutex::new(HashMap::new()),
+            list_cache: TtlCache::new(LIST_CACHE_CAPACITY),
+            vtt_cache: TtlCache::new(VTT_CACHE_CAPACITY),
         }
     }
 
     pub async fn list(&self, title_id: &str) -> AppResult<RemoteSubtitlesResponse> {
         let key = parse_title_id(title_id).ok_or_else(|| AppError::bad_request("Invalid title id."))?;
-        if let Some(subtitles) = read_cache(&self.list_cache, title_id) {
+        if let Some(subtitles) = self.list_cache.get(title_id) {
             return Ok(RemoteSubtitlesResponse { subtitles });
         }
         let endpoint = match &key {
@@ -119,14 +114,14 @@ impl OpenSubtitles {
         };
         let subtitles = fetch_list(&self.http, &endpoint).await;
         let ttl = if subtitles.is_empty() { MISS_TTL } else { HIT_TTL };
-        write_cache(&self.list_cache, LIST_CACHE_CAPACITY, title_id, subtitles.clone(), ttl);
+        self.list_cache.insert(title_id, subtitles.clone(), ttl);
         Ok(RemoteSubtitlesResponse { subtitles })
     }
 
     pub async fn fetch_webvtt(&self, raw_url: &str) -> AppResult<String> {
         let url = validate_subtitle_url(raw_url)?;
         let cache_key = url.as_str().to_owned();
-        if let Some(vtt) = read_cache(&self.vtt_cache, &cache_key) {
+        if let Some(vtt) = self.vtt_cache.get(&cache_key) {
             return Ok(vtt);
         }
         let response = self
@@ -153,7 +148,7 @@ impl OpenSubtitles {
             return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
         }
         let vtt = convert_bytes(&bytes, url.path());
-        write_cache(&self.vtt_cache, VTT_CACHE_CAPACITY, &cache_key, vtt.clone(), HIT_TTL);
+        self.vtt_cache.insert(&cache_key, vtt.clone(), HIT_TTL);
         Ok(vtt)
     }
 }
@@ -275,44 +270,6 @@ fn convert_bytes(bytes: &[u8], path: &str) -> String {
         return webvtt::normalize_webvtt(bytes);
     }
     webvtt::srt_to_webvtt(bytes)
-}
-
-fn read_cache<T: Clone>(mutex: &Mutex<HashMap<String, Cached<T>>>, key: &str) -> Option<T> {
-    let now = Instant::now();
-    let mut cache = lock(mutex);
-    let entry = cache.get(key)?;
-    if entry.expires_at > now {
-        return Some(entry.value.clone());
-    }
-    cache.remove(key);
-    None
-}
-
-fn write_cache<T>(mutex: &Mutex<HashMap<String, Cached<T>>>, capacity: usize, key: &str, value: T, ttl: Duration) {
-    let now = Instant::now();
-    let mut cache = lock(mutex);
-    cache.retain(|_, entry| entry.expires_at > now);
-    while cache.len() >= capacity {
-        let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, entry)| entry.expires_at)
-            .map(|(entry_key, _)| entry_key.clone())
-        else {
-            break;
-        };
-        cache.remove(&oldest);
-    }
-    cache.insert(
-        key.to_owned(),
-        Cached {
-            value,
-            expires_at: now + ttl,
-        },
-    );
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

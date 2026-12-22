@@ -33,6 +33,7 @@ import { ContextMenuHost } from './ui/context_menu/context_menu';
 import { EmptyState } from './ui/empty_state';
 import { ToastHost } from './ui/toast/toast_host';
 import { show_toast } from './ui/toast/toast_store';
+import { typing } from './ui/typing';
 
 const SearchPage = lazy(() => import('./search/search_page').then(module => ({ default: module.SearchPage })));
 const TitlePage = lazy(() => import('./catalog/title/title_page').then(module => ({ default: module.TitlePage })));
@@ -181,10 +182,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
         return;
       }
       if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const target = event.target as HTMLElement | null;
-        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
-          return;
-        }
+        if (typing(event.target)) return;
         event.preventDefault();
         set_palette_open(false);
         set_shortcuts_open(open => !open);

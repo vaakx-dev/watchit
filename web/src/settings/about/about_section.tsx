@@ -11,7 +11,7 @@ import { SettingGroup } from '../controls/setting_group';
 import { SettingRow } from '../controls/setting_row';
 import { Switch } from '../controls/switch';
 import { AppUpdatesCard } from './app_updates_card';
-import { build_diagnostics, copy_diagnostics_text, extra_revision, native_diagnostics_snapshot, set_shake_to_report } from './diagnostics';
+import { copy_diagnostic_report, extra_revision, set_shake_to_report } from './diagnostics';
 import { PermissionsCard } from './permissions_card';
 import './updater.css';
 
@@ -34,10 +34,7 @@ function ReportProblemModal({ version, git_sha, on_close }: { version: string; g
   async function submit() {
     set_busy(true);
     try {
-      const native = await native_diagnostics_snapshot();
-      const body = build_diagnostics({ version, git_sha, include_app, include_platform, include_route, note });
-      const combined = native ? `${body}\n\n${native}` : body;
-      const copied = await copy_diagnostics_text(combined);
+      const copied = await copy_diagnostic_report({ version, git_sha, include_app, include_platform, include_route, note });
       show_toast({ message: copied ? 'Problem report copied to clipboard.' : 'Could not copy report.' });
       on_close();
     } finally {
@@ -90,9 +87,7 @@ function AboutSection() {
   const [shake_enabled, set_shake_enabled] = useState(read_shake_pref);
 
   async function copy_diagnostics() {
-    const native = await native_diagnostics_snapshot();
-    const base = build_diagnostics({ version, git_sha, include_app: true, include_platform: true, include_route: true });
-    const copied = await copy_diagnostics_text(native ? `${base}\n\n${native}` : base);
+    const copied = await copy_diagnostic_report({ version, git_sha, include_app: true, include_platform: true, include_route: true });
     show_toast({ message: copied ? 'Diagnostics copied.' : 'Could not copy diagnostics.' });
   }
 

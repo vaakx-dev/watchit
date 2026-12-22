@@ -118,7 +118,7 @@ class MainActivity : TauriActivity() {
     current = this
     volumeControlStream = AudioManager.STREAM_MUSIC
     configureEdgeToEdgeWindow()
-    applyDarkSystemBars()
+    applySystemBarsAppearance()
     installWindowInsets()
     registerBackHandler()
     registerPipReceiver()
@@ -231,16 +231,18 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  private fun createStartupOverlay(): FrameLayout = FrameLayout(this).apply {
+    setBackgroundColor(PAGE_BACKGROUND)
+    layoutParams = FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT,
+      ViewGroup.LayoutParams.MATCH_PARENT
+    )
+  }
+
   fun showStartupLoading() {
     val root = findViewById<FrameLayout>(android.R.id.content) ?: return
     clearStartupOverlay()
-    val overlay = FrameLayout(this).apply {
-      setBackgroundColor(PAGE_BACKGROUND)
-      layoutParams = FrameLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT
-      )
-    }
+    val overlay = createStartupOverlay()
     val spinner = ProgressBar(this).apply {
       isIndeterminate = true
       layoutParams = FrameLayout.LayoutParams(
@@ -258,13 +260,7 @@ class MainActivity : TauriActivity() {
     DiagnosticsLog.append(this, "startup", message)
     val root = findViewById<FrameLayout>(android.R.id.content) ?: return
     clearStartupOverlay()
-    val overlay = FrameLayout(this).apply {
-      setBackgroundColor(PAGE_BACKGROUND)
-      layoutParams = FrameLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT
-      )
-    }
+    val overlay = createStartupOverlay()
     val box = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER
@@ -329,10 +325,7 @@ class MainActivity : TauriActivity() {
   }
 
   fun requestNotificationsIfNeeded() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-    val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-      PackageManager.PERMISSION_GRANTED
-    if (granted) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotificationPermission()) return
     val prefs = getSharedPreferences(PREFS_PERMISSIONS, MODE_PRIVATE)
     if (prefs.getBoolean(KEY_NOTIFICATIONS_REQUESTED, false)) return
     prefs.edit().putBoolean(KEY_NOTIFICATIONS_REQUESTED, true).apply()
@@ -353,11 +346,7 @@ class MainActivity : TauriActivity() {
   }
 
   fun openAppSettings() {
-    val intent = Intent(
-      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-      Uri.parse("package:$packageName")
-    )
-    launchSettingsIntent(intent)
+    launchSettingsIntent(appDetailsIntent())
   }
 
   fun ensurePlayerView(): PlayerView {
@@ -415,7 +404,7 @@ class MainActivity : TauriActivity() {
   fun setSystemBarsTheme(light: Boolean) {
     lightSystemBars = light
     if (!videoLayerActive) {
-      applyDarkSystemBars()
+      applySystemBarsAppearance()
     }
   }
 
@@ -505,14 +494,16 @@ class MainActivity : TauriActivity() {
     webViewConfigured = true
   }
 
+  private fun hasNotificationPermission(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+
+  private fun appDetailsIntent(): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+
   private fun requestNotificationsPermission() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-      SystemBridge.emitPermissionsChanged(this)
-      return
-    }
-    val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-      PackageManager.PERMISSION_GRANTED
-    if (granted) {
+    if (hasNotificationPermission()) {
       SystemBridge.emitPermissionsChanged(this)
       return
     }
@@ -533,7 +524,7 @@ class MainActivity : TauriActivity() {
       Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
     } else {
-      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+      appDetailsIntent()
     }
     launchSettingsIntent(intent)
   }
@@ -589,12 +580,8 @@ class MainActivity : TauriActivity() {
     try {
       settingsReturnLauncher.launch(intent)
     } catch (_: ActivityNotFoundException) {
-      val fallback = Intent(
-        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.parse("package:$packageName")
-      )
       try {
-        settingsReturnLauncher.launch(fallback)
+        settingsReturnLauncher.launch(appDetailsIntent())
       } catch (_: ActivityNotFoundException) {
       }
     }
@@ -784,7 +771,7 @@ class MainActivity : TauriActivity() {
     ViewCompat.requestApplyInsets(root)
   }
 
-  private fun applyDarkSystemBars() {
+  private fun applySystemBarsAppearance() {
     val useLightIcons = lightSystemBars && !videoLayerActive
     val controller = WindowInsetsControllerCompat(window, window.decorView)
     controller.isAppearanceLightStatusBars = useLightIcons
@@ -801,7 +788,7 @@ class MainActivity : TauriActivity() {
   private fun showSystemBars() {
     val controller = WindowInsetsControllerCompat(window, window.decorView)
     controller.show(WindowInsetsCompat.Type.systemBars())
-    applyDarkSystemBars()
+    applySystemBarsAppearance()
   }
 
   private fun findWebView(): WebView? {

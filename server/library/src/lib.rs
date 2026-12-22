@@ -1,3 +1,4 @@
+pub mod backup;
 mod clock;
 mod entries;
 mod hidden;
@@ -84,7 +85,7 @@ pub fn router(library: Library) -> Router {
         .route("/api/rankings/duels/ranked", get(rankings::duels::ranked))
         .route("/api/rankings/{id}", patch(rankings::place))
         .route("/api/progress/{id}", put(progress::save).delete(progress::clear))
-        .route("/api/progress/{id}/dismiss", post(progress::dismiss))
+        .route("/api/progress/{id}/dismiss", post(progress::clear))
         .route("/api/progress/{id}/restore", post(progress::restore))
         .route("/api/searches", get(searches::list).post(searches::remember).delete(searches::clear))
         .route("/api/searches/{query}", delete(searches::forget))

@@ -61,26 +61,13 @@ fn resolve_web_dir(app: &AppHandle, _data_dir: &Path) -> Result<Option<PathBuf>,
 
 #[cfg(target_os = "android")]
 fn prepare_web_dir(web_dir: Option<&Path>) -> Result<(), String> {
-    use jni::objects::JValue;
-
     let Some(dir) = web_dir else {
         return Ok(());
     };
     let target = dir
         .to_str()
         .ok_or_else(|| "Invalid web directory encoding".to_string())?;
-    android::with_env(|env, context| {
-        let class = android::load_class(env, context, WEB_ASSETS_CLASS)?;
-        let dir_arg = env.new_string(target).map_err(|err| err.to_string())?;
-        env.call_static_method(
-            class,
-            "extract",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
-            &[JValue::Object(context), JValue::Object(&dir_arg)],
-        )
-        .map_err(|err| err.to_string())?;
-        Ok(())
-    })
+    android::call_void_context_str(WEB_ASSETS_CLASS, "extract", target)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -90,12 +77,7 @@ fn prepare_web_dir(_web_dir: Option<&Path>) -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 fn notify_startup_loading() {
-    let _ = android::with_env(|env, context| {
-        let class = android::load_class(env, context, SYSTEM_BRIDGE_CLASS)?;
-        env.call_static_method(class, "showStartupLoading", "()V", &[])
-            .map_err(|err| err.to_string())?;
-        Ok(())
-    });
+    let _ = android::call_void(SYSTEM_BRIDGE_CLASS, "showStartupLoading");
 }
 
 #[cfg(not(target_os = "android"))]
@@ -103,20 +85,7 @@ fn notify_startup_loading() {}
 
 #[cfg(target_os = "android")]
 fn notify_startup_error(message: &str) {
-    use jni::objects::JValue;
-
-    let _ = android::with_env(|env, context| {
-        let class = android::load_class(env, context, SYSTEM_BRIDGE_CLASS)?;
-        let arg = env.new_string(message).map_err(|err| err.to_string())?;
-        env.call_static_method(
-            class,
-            "showStartupError",
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&arg)],
-        )
-        .map_err(|err| err.to_string())?;
-        Ok(())
-    });
+    let _ = android::call_void_str(SYSTEM_BRIDGE_CLASS, "showStartupError", message);
 }
 
 #[cfg(not(target_os = "android"))]
@@ -124,12 +93,7 @@ fn notify_startup_error(_message: &str) {}
 
 #[cfg(target_os = "android")]
 fn notify_startup_ready() {
-    let _ = android::with_env(|env, context| {
-        let class = android::load_class(env, context, SYSTEM_BRIDGE_CLASS)?;
-        env.call_static_method(class, "clearStartupOverlay", "()V", &[])
-            .map_err(|err| err.to_string())?;
-        Ok(())
-    });
+    let _ = android::call_void(SYSTEM_BRIDGE_CLASS, "clearStartupOverlay");
 }
 
 #[cfg(not(target_os = "android"))]

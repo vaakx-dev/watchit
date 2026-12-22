@@ -20,21 +20,7 @@ pub fn parse_state(raw: &str) -> Result<NetworkState, String> {
 
 #[cfg(target_os = "android")]
 pub fn start_monitor() {
-    use jni::objects::JValue;
-
-    use crate::android::{load_class, with_env};
-
-    let _ = with_env(|env, context| {
-        let class = load_class(env, context, MONITOR_CLASS)?;
-        env.call_static_method(
-            class,
-            "start",
-            "(Landroid/content/Context;)V",
-            &[JValue::Object(context)],
-        )
-        .map_err(|err| err.to_string())?;
-        Ok(())
-    });
+    let _ = crate::android::call_void_context(MONITOR_CLASS, "start");
 }
 
 #[cfg(not(target_os = "android"))]

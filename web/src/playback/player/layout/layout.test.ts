@@ -1,22 +1,29 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { appearance_css_vars, apply_surface_preset, resolve_group_appearance, resolve_item_appearance } from './appearance';
+import { appearance_css_vars, appearances_equal, apply_surface_preset, resolve_group_appearance, resolve_item_appearance, resolve_timeline_appearance } from './appearance';
+import { detect_timeline_drop } from './editor_drag';
 import { can_redo, can_undo, create_history, push_history, redo_history, undo_history } from './history';
 import {
   find_control,
   hidden_controls,
   is_control_visible,
+  MAX_FLOATING_DOCK_WIDTH,
   merge_groups,
+  MIN_FLOATING_DOCK_WIDTH,
   move_control_to_group,
   reorder_control,
   reset_group_appearance,
   reset_item_appearance,
+  reset_timeline_appearance,
   restore_all_controls,
   set_control_scale,
   set_control_visible,
+  set_floating_dock_width,
   set_global_appearance,
   set_group_appearance,
   set_group_free_position,
+  set_group_pill,
   set_item_appearance,
+  set_timeline_appearance,
   set_timeline_placement,
   split_control_into_group,
 } from './operations';
@@ -354,5 +361,39 @@ describe('player layout presets and operations', () => {
         expect(pin?.item.visible).toBe(true);
       }
     });
+  });
+
+  it('applies and resets timeline appearance, group pill, and clamped floating dock width', () => {
+    const base = build_preset_layout('default', 'desktop');
+    const styled = set_timeline_appearance(base, { accent_color: '#00cc88', bg_opacity: 60 });
+    expect(resolve_timeline_appearance(styled).accent_color).toBe('#00cc88');
+    expect(resolve_timeline_appearance(styled).bg_opacity).toBe(60);
+
+    const reset = reset_timeline_appearance(styled);
+    expect(reset.appearance.timeline).toBeUndefined();
+    expect(resolve_timeline_appearance(reset)).toEqual(reset.appearance.global);
+
+    const group_id = base.groups[0]!.id;
+    const toggled = set_group_pill(base, group_id, !base.groups[0]!.pill);
+    expect(toggled.groups[0]!.pill).toBe(!base.groups[0]!.pill);
+
+    expect(set_floating_dock_width(base, 120).floating_dock_width).toBe(MIN_FLOATING_DOCK_WIDTH);
+    expect(set_floating_dock_width(base, 4000).floating_dock_width).toBe(MAX_FLOATING_DOCK_WIDTH);
+    expect(set_floating_dock_width(base, 720.4).floating_dock_width).toBe(720);
+
+    const upper = { ...base.appearance.global, accent_color: base.appearance.global.accent_color.toUpperCase() };
+    expect(appearances_equal(base.appearance.global, upper)).toBe(true);
+    expect(appearances_equal(base.appearance.global, { ...upper, blur: upper.blur + 1 })).toBe(false);
+  });
+
+  it('classifies timeline drop zones from stage coordinates and snap toggle', () => {
+    const rect = { left: 0, top: 0, width: 1000, height: 500 };
+    expect(detect_timeline_drop(500, 50, rect, true)).toBe('top-full');
+    expect(detect_timeline_drop(80, 250, rect, true)).toBe('left-vertical');
+    expect(detect_timeline_drop(920, 250, rect, true)).toBe('right-vertical');
+    expect(detect_timeline_drop(500, 440, rect, true)).toBe('bottom-inline');
+    expect(detect_timeline_drop(200, 400, rect, true)).toBe('bottom-full');
+    expect(detect_timeline_drop(500, 250, rect, true)).toBe('free');
+    expect(detect_timeline_drop(500, 50, rect, false)).toBe('free');
   });
 });

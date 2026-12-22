@@ -226,106 +226,43 @@ mod platform {
         CONTROLLER_CLASS, LoadPayload, PlayerState, STATE_EVENT, SubtitleStyle, parse_state,
         parse_state_update,
     };
-    use crate::android::{app_handle, load_class, with_env};
+    use crate::android;
 
     pub fn load(payload: &LoadPayload) -> Result<(), String> {
         let json = serde_json::to_string(payload).map_err(|err| err.to_string())?;
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            let arg = env.new_string(&json).map_err(|err| err.to_string())?;
-            env.call_static_method(
-                class,
-                "load",
-                "(Landroid/content/Context;Ljava/lang/String;)V",
-                &[JValue::Object(context), JValue::Object(&arg)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_context_str(CONTROLLER_CLASS, "load", &json)
     }
 
     pub fn call_void(method: &str) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            env.call_static_method(class, method, "()V", &[])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void(CONTROLLER_CLASS, method)
     }
 
     pub fn seek(position_ms: i64) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            env.call_static_method(class, "seek", "(J)V", &[JValue::Long(position_ms.max(0))])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_i64(CONTROLLER_CLASS, "seek", position_ms.max(0))
     }
 
     pub fn set_speed(speed: f32) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            env.call_static_method(class, "setSpeed", "(F)V", &[JValue::Float(speed)])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_f32(CONTROLLER_CLASS, "setSpeed", speed)
     }
 
     pub fn set_volume(level: f32) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            env.call_static_method(class, "setVolume", "(F)V", &[JValue::Float(level)])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_f32(CONTROLLER_CLASS, "setVolume", level)
     }
 
     pub fn set_muted(muted: bool) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            env.call_static_method(
-                class,
-                "setMuted",
-                "(Z)V",
-                &[JValue::Bool(u8::from(muted))],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_bool(CONTROLLER_CLASS, "setMuted", muted)
     }
 
     pub fn set_controls_visible(visible: bool) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            env.call_static_method(
-                class,
-                "setControlsVisible",
-                "(Z)V",
-                &[JValue::Bool(u8::from(visible))],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_bool(CONTROLLER_CLASS, "setControlsVisible", visible)
     }
 
     pub fn set_resize_mode(mode: &str) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            let arg = env.new_string(mode).map_err(|err| err.to_string())?;
-            env.call_static_method(
-                class,
-                "setResizeMode",
-                "(Ljava/lang/String;)V",
-                &[JValue::Object(&arg)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_str(CONTROLLER_CLASS, "setResizeMode", mode)
     }
 
     pub fn set_subtitle_style(style: SubtitleStyle) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
+        android::with_class(CONTROLLER_CLASS, |env, _context, class| {
             env.call_static_method(
                 class,
                 "setSubtitleStyle",
@@ -342,8 +279,7 @@ mod platform {
     }
 
     pub fn set_subtitle(track_id: &str, external_url: &str, offset_ms: i64) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
+        android::with_class(CONTROLLER_CLASS, |env, _context, class| {
             let track_arg = env.new_string(track_id).map_err(|err| err.to_string())?;
             let url_arg = env.new_string(external_url).map_err(|err| err.to_string())?;
             env.call_static_method(
@@ -362,32 +298,11 @@ mod platform {
     }
 
     pub fn set_audio(track_id: &str) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            let arg = env.new_string(track_id).map_err(|err| err.to_string())?;
-            env.call_static_method(
-                class,
-                "setAudio",
-                "(Ljava/lang/String;)V",
-                &[JValue::Object(&arg)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_str(CONTROLLER_CLASS, "setAudio", track_id)
     }
 
     pub fn state() -> Result<PlayerState, String> {
-        let raw = with_env(|env, context| {
-            let class = load_class(env, context, CONTROLLER_CLASS)?;
-            let obj = env
-                .call_static_method(class, "stateJson", "()Ljava/lang/String;", &[])
-                .map_err(|err| err.to_string())?
-                .l()
-                .map_err(|err| err.to_string())?;
-            let jstr = JString::from(obj);
-            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
-            Ok(String::from(value))
-        })?;
+        let raw = android::call_string(CONTROLLER_CLASS, "stateJson")?;
         parse_state(&raw)
     }
 
@@ -404,7 +319,7 @@ mod platform {
         let Ok(parsed) = parse_state_update(&raw_str) else {
             return;
         };
-        if let Some(app) = app_handle() {
+        if let Some(app) = android::app_handle() {
             let _ = app.emit(STATE_EVENT, &parsed);
         }
     }
@@ -414,40 +329,42 @@ mod platform {
 mod platform {
     use super::{LoadPayload, PlayerState, SubtitleStyle, default_state};
 
+    const UNSUPPORTED: &str = "Native Android player is only supported on Android";
+
     pub fn load(_payload: &LoadPayload) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn call_void(_method: &str) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn seek(_position_ms: i64) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_speed(_speed: f32) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_volume(_level: f32) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_muted(_muted: bool) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_controls_visible(_visible: bool) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_resize_mode(_mode: &str) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_subtitle_style(_style: SubtitleStyle) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_subtitle(
@@ -455,11 +372,11 @@ mod platform {
         _external_url: &str,
         _offset_ms: i64,
     ) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn set_audio(_track_id: &str) -> Result<(), String> {
-        Err("Native Android player is only supported on Android".into())
+        Err(UNSUPPORTED.into())
     }
 
     pub fn state() -> Result<PlayerState, String> {

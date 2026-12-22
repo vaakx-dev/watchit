@@ -92,6 +92,10 @@ impl Catalog {
         record::kind_of(conn, id)
     }
 
+    pub fn title_and_year(&self, conn: &Connection, id: &str) -> AppResult<Option<(String, Option<i64>)>> {
+        record::title_and_year(conn, id)
+    }
+
     pub fn next_episode(&self, conn: &Connection, series_id: &str, after: Option<(i64, i64, &str)>) -> AppResult<Option<EpisodeEntry>> {
         let row = match after {
             Some((season, episode, id)) => {

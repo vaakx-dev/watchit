@@ -12,6 +12,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use watchit_core::{AppError, AppResult, Db};
 
+use crate::store::table_exists;
+
 const CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,15 +67,6 @@ pub struct PcDownloadProgress {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PcDownloadsResponse {
     pub downloads: Vec<PcDownloadProgress>,
-}
-
-fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
-    let exists: i64 = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        [table],
-        |row| row.get(0),
-    )?;
-    Ok(exists != 0)
 }
 
 fn parse_title_parts(title_id: &str) -> (String, Option<u32>, Option<u32>) {

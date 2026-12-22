@@ -1,8 +1,7 @@
-import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { RefreshCw, Unlink } from 'lucide-react';
 import { error_message } from '../catalog/client';
-import { IS_ANDROID_TAURI } from '../platform/platform';
+import { listen_network_changed } from '../platform/android_player';
 import { SettingGroup } from '../settings/controls/setting_group';
 import { SettingRow } from '../settings/controls/setting_row';
 import { Switch } from '../settings/controls/switch';
@@ -68,18 +67,14 @@ export function AndroidSync() {
   }, [busy, loading, status, refresh]);
 
   useEffect(() => {
-    if (!IS_ANDROID_TAURI || busy) return;
+    if (busy) return;
     const controller = new AbortController();
-    let stop: (() => void) | null = null;
-    void listen('network-changed', () => {
+    const unlisten = listen_network_changed(() => {
       if (!controller.signal.aborted) void refresh(controller.signal);
-    }).then(unlisten => {
-      if (controller.signal.aborted) unlisten();
-      else stop = unlisten;
-    }).catch(() => undefined);
+    });
     return () => {
       controller.abort();
-      stop?.();
+      unlisten();
     };
   }, [busy, refresh]);
 

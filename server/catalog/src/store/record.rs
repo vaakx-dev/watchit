@@ -225,6 +225,14 @@ pub(crate) fn kind_of(conn: &Connection, id: &str) -> AppResult<Option<MediaKind
     Ok(kind.as_deref().and_then(MediaKind::parse))
 }
 
+pub(crate) fn title_and_year(conn: &Connection, id: &str) -> AppResult<Option<(String, Option<i64>)>> {
+    let row = conn
+        .prepare_cached("SELECT title, year FROM titles WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(row)
+}
+
 pub(crate) fn runtime_minutes(conn: &Connection, id: &str) -> AppResult<Option<u32>> {
     let minutes: Option<i64> = conn
         .prepare_cached(

@@ -42,3 +42,9 @@ pub struct Candidate {
     pub traits: Traits,
     pub trackers: Vec<String>,
 }
+
+impl Candidate {
+    pub fn is_usable(&self) -> bool {
+        self.result.seeders != Some(0) && !self.traits.cam
+    }
+}

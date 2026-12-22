@@ -25,6 +25,7 @@ interface PlayerPresetPreviewProps {
 
 const NOOP = () => {};
 const EMPTY_HOVER = {};
+const EMPTY_SEGMENTS: never[] = [];
 
 const PREVIEW_ENGINE_STATE: EngineState = {
   paused: false,
@@ -48,6 +49,41 @@ const PREVIEW_ENGINE_STATE: EngineState = {
 
 const FULLSCREEN_STUB = { active: false, toggle: NOOP };
 const PIP_STUB = { supported: true, active: false, toggle: NOOP };
+
+function preview_overlay_props(device: DeviceKind) {
+  return {
+    state: PREVIEW_ENGINE_STATE,
+    max_volume: 100,
+    duration: 3250,
+    segments: EMPTY_SEGMENTS,
+    subtitles_active: true,
+    sleep_badge: null,
+    speed: 1,
+    has_episodes: true,
+    has_next: true,
+    menu: null,
+    panel: null,
+    party_active: false,
+    fullscreen: FULLSCREEN_STUB,
+    pip: PIP_STUB,
+    captioned: false,
+    top_bar_hover: EMPTY_HOVER,
+    bottom_bar_hover: EMPTY_HOVER,
+    on_menu: NOOP,
+    on_panel: NOOP,
+    on_toggle_play: NOOP,
+    on_seek: NOOP,
+    on_seek_by: NOOP,
+    on_stop: NOOP,
+    on_next: NOOP,
+    on_drag: NOOP,
+    on_volume: NOOP,
+    on_mute: NOOP,
+    on_lock_screen: NOOP,
+    on_toggle_always_on_top: device === 'desktop' ? NOOP : undefined,
+    on_open_editor: NOOP,
+  };
+}
 
 function build_preview_title(media?: PlayerPreviewMedia | null): Title {
   const clean_title = media?.title?.trim() || 'Now Playing';
@@ -153,38 +189,9 @@ function PlayerPresetPreview({ preset, device, layout: custom_layout, preview_me
             <CustomOverlay
               layout={layout}
               title={title}
-              state={PREVIEW_ENGINE_STATE}
-              max_volume={100}
-              duration={3250}
-              segments={[]}
-              subtitles_active={true}
-              sleep_badge={null}
-              speed={1}
-              has_episodes={true}
-              has_next={true}
-              menu={null}
-              panel={null}
-              party_active={false}
-              fullscreen={FULLSCREEN_STUB}
-              pip={PIP_STUB}
-              captioned={false}
               editing={false}
               previewing={false}
-              top_bar_hover={EMPTY_HOVER}
-              bottom_bar_hover={EMPTY_HOVER}
-              on_menu={NOOP}
-              on_panel={NOOP}
-              on_toggle_play={NOOP}
-              on_seek={NOOP}
-              on_seek_by={NOOP}
-              on_stop={NOOP}
-              on_next={NOOP}
-              on_drag={NOOP}
-              on_volume={NOOP}
-              on_mute={NOOP}
-              on_lock_screen={NOOP}
-              on_toggle_always_on_top={device === 'desktop' ? NOOP : undefined}
-              on_open_editor={NOOP}
+              {...preview_overlay_props(device)}
             />
           </div>
         </div>
@@ -199,6 +206,7 @@ export {
   PIP_STUB,
   PlayerPresetPreview,
   PREVIEW_ENGINE_STATE,
+  preview_overlay_props,
   type PlayerPresetPreviewProps,
   type PlayerPreviewMedia,
 };

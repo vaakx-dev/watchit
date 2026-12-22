@@ -72,11 +72,7 @@ pub fn summarize(candidates: &[Candidate], stream_cache_budget_bytes: u64) -> St
 pub fn clean_targets(candidates: &[Candidate]) -> Vec<(String, u64)> {
     candidates
         .iter()
-        .filter(|candidate| {
-            candidate.unprotected()
-                && (candidate.kind == Kind::Stream
-                    || (candidate.kind == Kind::Download && candidate.is_episode && candidate.finished && candidate.watched))
-        })
+        .filter(|candidate| candidate.cleanable())
         .map(|candidate| (candidate.info_hash.clone(), candidate.downloaded_bytes))
         .collect()
 }

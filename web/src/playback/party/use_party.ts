@@ -150,9 +150,7 @@ export function use_party(current_title_id: string): PartyController {
             return;
           case 'error':
             set_error(parsed.message);
-            if (!peer_id) {
-              set_status(current => current === 'connecting' ? 'idle' : current);
-            }
+            set_status(current => current === 'connecting' ? 'idle' : current);
             return;
         }
       };
@@ -170,7 +168,7 @@ export function use_party(current_title_id: string): PartyController {
       teardown();
       set_error(error_message(cause));
     }
-  }, [apply_room_state, peer_id, send_raw, teardown]);
+  }, [apply_room_state, send_raw, teardown]);
 
   const create_party = useCallback(async (options: CreatePartyOptions) => {
     const clean_name = options.name.trim() || 'Host';

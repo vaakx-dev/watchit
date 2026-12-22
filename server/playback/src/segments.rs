@@ -1,11 +1,10 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use watchit_core::{AppError, AppResult};
 
+use crate::cache::TtlCache;
 use crate::probe::Chapter;
 
 const INTRODB_URL: &str = "https://api.introdb.app/segments";
@@ -56,21 +55,16 @@ pub struct SkipSegmentsResponse {
     pub segments: Vec<SkipSegment>,
 }
 
-struct CachedEntry {
-    segments: Vec<SkipSegment>,
-    expires_at: Instant,
-}
-
 pub struct SkipSegments {
     http: reqwest::Client,
-    cache: Mutex<HashMap<String, CachedEntry>>,
+    cache: TtlCache<Vec<SkipSegment>>,
 }
 
 impl SkipSegments {
     pub fn new(http: reqwest::Client) -> Self {
         Self {
             http,
-            cache: Mutex::new(HashMap::new()),
+            cache: TtlCache::new(CACHE_CAPACITY),
         }
     }
 
@@ -97,51 +91,13 @@ impl SkipSegments {
     }
 
     async fn introdb_cached(&self, title_id: &str, imdb_id: &str, season: u32, episode: u32) -> Vec<SkipSegment> {
-        if let Some(cached) = self.read_cache(title_id) {
+        if let Some(cached) = self.cache.get(title_id) {
             return cached;
         }
         let fetched = fetch_introdb(&self.http, imdb_id, season, episode).await;
-        self.write_cache(title_id, fetched.clone());
+        let ttl = if fetched.is_empty() { MISS_TTL } else { HIT_TTL };
+        self.cache.insert(title_id, fetched.clone(), ttl);
         fetched
-    }
-
-    fn read_cache(&self, key: &str) -> Option<Vec<SkipSegment>> {
-        let now = Instant::now();
-        let mut cache = self.lock_cache();
-        let entry = cache.get(key)?;
-        if entry.expires_at > now {
-            return Some(entry.segments.clone());
-        }
-        cache.remove(key);
-        None
-    }
-
-    fn write_cache(&self, key: &str, segments: Vec<SkipSegment>) {
-        let now = Instant::now();
-        let ttl = if segments.is_empty() { MISS_TTL } else { HIT_TTL };
-        let mut cache = self.lock_cache();
-        cache.retain(|_, entry| entry.expires_at > now);
-        while cache.len() >= CACHE_CAPACITY {
-            let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.expires_at)
-                .map(|(entry_key, _)| entry_key.clone())
-            else {
-                break;
-            };
-            cache.remove(&oldest);
-        }
-        cache.insert(
-            key.to_owned(),
-            CachedEntry {
-                segments,
-                expires_at: now + ttl,
-            },
-        );
-    }
-
-    fn lock_cache(&self) -> MutexGuard<'_, HashMap<String, CachedEntry>> {
-        self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

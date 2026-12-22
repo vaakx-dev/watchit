@@ -16,12 +16,7 @@ const PAGE_BG: Color = Color(0x14, 0x14, 0x14, 255);
 
 #[cfg(target_os = "android")]
 fn notify_page_loaded() {
-    let _ = android::with_env(|env, context| {
-        let class = android::load_class(env, context, "app.watchit.mobile.SystemBridge")?;
-        env.call_static_method(class, "reapplyWindowInsets", "()V", &[])
-            .map_err(|err| err.to_string())?;
-        Ok(())
-    });
+    let _ = android::call_void("app.watchit.mobile.SystemBridge", "reapplyWindowInsets");
 }
 
 #[cfg(not(target_os = "android"))]

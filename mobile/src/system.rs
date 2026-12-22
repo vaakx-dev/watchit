@@ -87,293 +87,89 @@ pub fn take_pending_deep_link_value() -> Option<String> {
 
 #[cfg(target_os = "android")]
 mod platform {
-    use jni::objects::{JString, JValue};
+    use jni::objects::JString;
     use tauri::Emitter;
 
     use super::{
         AndroidPermissions, BRIDGE_CLASS, DEEP_LINK_EVENT, PERMISSIONS_EVENT, StorageInfo,
         parse_permissions, parse_storage_info, store_pending_deep_link,
     };
-    use crate::android::{app_handle, load_class, with_env};
+    use crate::android;
 
     pub fn set_orientation_lock(locked: bool) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(
-                class,
-                "setOrientationLock",
-                "(Z)V",
-                &[JValue::Bool(u8::from(locked))],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_bool(BRIDGE_CLASS, "setOrientationLock", locked)
     }
 
     pub fn set_brightness(level: f32) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(class, "setBrightness", "(F)V", &[JValue::Float(level)])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_f32(BRIDGE_CLASS, "setBrightness", level)
     }
 
     pub fn get_brightness() -> Result<f32, String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let value = env
-                .call_static_method(
-                    class,
-                    "getBrightness",
-                    "(Landroid/content/Context;)F",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .f()
-                .map_err(|err| err.to_string())?;
-            Ok(value)
-        })
+        android::call_f32_context(BRIDGE_CLASS, "getBrightness")
     }
 
     pub fn set_volume(level: f32) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(
-                class,
-                "setVolume",
-                "(Landroid/content/Context;F)V",
-                &[JValue::Object(context), JValue::Float(level)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_context_f32(BRIDGE_CLASS, "setVolume", level)
     }
 
     pub fn get_volume() -> Result<f32, String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let value = env
-                .call_static_method(
-                    class,
-                    "getVolume",
-                    "(Landroid/content/Context;)F",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .f()
-                .map_err(|err| err.to_string())?;
-            Ok(value)
-        })
+        android::call_f32_context(BRIDGE_CLASS, "getVolume")
     }
 
     pub fn storage_info() -> Result<StorageInfo, String> {
-        let raw = with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let obj = env
-                .call_static_method(
-                    class,
-                    "storageInfo",
-                    "(Landroid/content/Context;)Ljava/lang/String;",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .l()
-                .map_err(|err| err.to_string())?;
-            let jstr = JString::from(obj);
-            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
-            Ok(String::from(value))
-        })?;
+        let raw = android::call_string_context(BRIDGE_CLASS, "storageInfo")?;
         parse_storage_info(&raw)
     }
 
     pub fn haptic(kind: &str) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let arg = env.new_string(kind).map_err(|err| err.to_string())?;
-            env.call_static_method(
-                class,
-                "haptic",
-                "(Ljava/lang/String;)V",
-                &[JValue::Object(&arg)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_str(BRIDGE_CLASS, "haptic", kind)
     }
 
     pub fn get_permissions() -> Result<AndroidPermissions, String> {
-        let raw = with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let obj = env
-                .call_static_method(
-                    class,
-                    "permissionsJson",
-                    "(Landroid/content/Context;)Ljava/lang/String;",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .l()
-                .map_err(|err| err.to_string())?;
-            let jstr = JString::from(obj);
-            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
-            Ok(String::from(value))
-        })?;
+        let raw = android::call_string_context(BRIDGE_CLASS, "permissionsJson")?;
         parse_permissions(&raw)
     }
 
     pub fn request_permission(name: &str) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let arg = env.new_string(name).map_err(|err| err.to_string())?;
-            env.call_static_method(
-                class,
-                "requestPermission",
-                "(Ljava/lang/String;)V",
-                &[JValue::Object(&arg)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_str(BRIDGE_CLASS, "requestPermission", name)
     }
 
     pub fn open_app_settings() -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(class, "openAppSettings", "()V", &[])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void(BRIDGE_CLASS, "openAppSettings")
     }
 
     pub fn is_tv() -> bool {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let value = env
-                .call_static_method(
-                    class,
-                    "isTv",
-                    "(Landroid/content/Context;)Z",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .z()
-                .map_err(|err| err.to_string())?;
-            Ok(value)
-        })
-        .unwrap_or(false)
+        android::call_bool_context(BRIDGE_CLASS, "isTv").unwrap_or(false)
     }
 
     pub fn take_kotlin_pending_deep_link() -> Option<String> {
-        let raw = with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let obj = env
-                .call_static_method(class, "takePendingDeepLink", "()Ljava/lang/String;", &[])
-                .map_err(|err| err.to_string())?
-                .l()
-                .map_err(|err| err.to_string())?;
-            if obj.is_null() {
-                return Ok(String::new());
-            }
-            let jstr = JString::from(obj);
-            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
-            Ok(String::from(value))
-        })
-        .ok()?;
+        let raw = android::call_string(BRIDGE_CLASS, "takePendingDeepLink").ok()?;
         let trimmed = raw.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
     pub fn copy_sensitive_text(text: &str) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let arg = env.new_string(text).map_err(|err| err.to_string())?;
-            env.call_static_method(
-                class,
-                "copySensitiveText",
-                "(Landroid/content/Context;Ljava/lang/String;)V",
-                &[JValue::Object(context), JValue::Object(&arg)],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_context_str(BRIDGE_CLASS, "copySensitiveText", text)
     }
 
     pub fn set_system_bars_theme(light: bool) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(
-                class,
-                "setSystemBarsTheme",
-                "(Z)V",
-                &[JValue::Bool(u8::from(light))],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_bool(BRIDGE_CLASS, "setSystemBarsTheme", light)
     }
 
     pub fn set_shake_to_report(enabled: bool) -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(
-                class,
-                "setShakeToReport",
-                "(Landroid/content/Context;Z)V",
-                &[JValue::Object(context), JValue::Bool(u8::from(enabled))],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void_context_bool(BRIDGE_CLASS, "setShakeToReport", enabled)
     }
 
     pub fn get_shake_to_report() -> bool {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let value = env
-                .call_static_method(
-                    class,
-                    "getShakeToReport",
-                    "(Landroid/content/Context;)Z",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .z()
-                .map_err(|err| err.to_string())?;
-            Ok(value)
-        })
-        .unwrap_or(true)
+        android::call_bool_context(BRIDGE_CLASS, "getShakeToReport").unwrap_or(true)
     }
 
     pub fn trigger_report_problem() -> Result<(), String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            env.call_static_method(class, "triggerReportProblem", "()V", &[])
-                .map_err(|err| err.to_string())?;
-            Ok(())
-        })
+        android::call_void(BRIDGE_CLASS, "triggerReportProblem")
     }
 
     pub fn diagnostics_text() -> Result<String, String> {
-        with_env(|env, context| {
-            let class = load_class(env, context, BRIDGE_CLASS)?;
-            let obj = env
-                .call_static_method(
-                    class,
-                    "diagnosticsText",
-                    "(Landroid/content/Context;)Ljava/lang/String;",
-                    &[JValue::Object(context)],
-                )
-                .map_err(|err| err.to_string())?
-                .l()
-                .map_err(|err| err.to_string())?;
-            if obj.is_null() {
-                return Ok(String::new());
-            }
-            let jstr = JString::from(obj);
-            let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
-            Ok(String::from(value))
-        })
+        android::call_string_context(BRIDGE_CLASS, "diagnosticsText")
     }
 
     #[unsafe(no_mangle)]
@@ -390,7 +186,7 @@ mod platform {
             return;
         }
         store_pending_deep_link(value.clone());
-        if let Some(app) = app_handle() {
+        if let Some(app) = android::app_handle() {
             let _ = app.emit(DEEP_LINK_EVENT, value);
         }
     }
@@ -408,7 +204,7 @@ mod platform {
         let Ok(parsed) = parse_permissions(&raw_str) else {
             return;
         };
-        if let Some(app) = app_handle() {
+        if let Some(app) = android::app_handle() {
             let _ = app.emit(PERMISSIONS_EVENT, parsed);
         }
     }

@@ -1,7 +1,7 @@
 import { Bookmark, Check, CheckCheck, Copy, ExternalLink, EyeOff, Play, Trash2 } from 'lucide-react';
 import { send } from '../../catalog/client';
 import type { CatalogEntry, EpisodeEntry } from '../../catalog/types';
-import type { LibraryItem } from '../../library/types';
+import type { LibraryItem, Status } from '../../library/types';
 import type { Library } from '../../library/use_library';
 import { show_toast } from '../toast/toast_store';
 import type { ContextMenuConfig, ContextMenuItem } from './use_context_menu';
@@ -15,6 +15,24 @@ function copy_text(value: string, label: string) {
     return;
   }
   show_toast({ message: `Copied "${label}"` });
+}
+
+function update_status_with_undo(options: {
+  library: Library;
+  id: string;
+  previous: Status | null;
+  next: Status | null;
+  message: string;
+}) {
+  const { library, id, previous, next, message } = options;
+  void library.update(id, { status: next });
+  show_toast({
+    message,
+    action: {
+      label: 'Undo',
+      on_click: () => { void library.update(id, { status: previous }); },
+    },
+  });
 }
 
 function title_context_config(options: {
@@ -57,15 +75,13 @@ function title_context_config(options: {
     icon: current_status === 'watched' ? <EyeOff /> : <Check />,
     disabled: !library.ready,
     on_select: () => {
-      const previous = current_status;
-      const next = previous === 'watched' ? null : 'watched';
-      void library.update(entry.id, { status: next });
-      show_toast({
+      const next = current_status === 'watched' ? null : 'watched';
+      update_status_with_undo({
+        library,
+        id: entry.id,
+        previous: current_status,
+        next,
         message: next === 'watched' ? `Marked "${entry.title}" watched` : `Cleared watched status for "${entry.title}"`,
-        action: {
-          label: 'Undo',
-          on_click: () => { void library.update(entry.id, { status: previous }); },
-        },
       });
     },
   });
@@ -79,14 +95,12 @@ function title_context_config(options: {
       divider_before: true,
       disabled: !library.ready,
       on_select: () => {
-        const previous = current_status;
-        void library.update(entry.id, { status: null });
-        show_toast({
+        update_status_with_undo({
+          library,
+          id: entry.id,
+          previous: current_status,
+          next: null,
           message: `Removed "${entry.title}" from library`,
-          action: {
-            label: 'Undo',
-            on_click: () => { void library.update(entry.id, { status: previous }); },
-          },
         });
       },
     });
@@ -149,13 +163,12 @@ function continue_context_config(options: {
       icon: <Check />,
       disabled: !library.ready,
       on_select: () => {
-        void library.update(title.id, { status: 'watched' });
-        show_toast({
+        update_status_with_undo({
+          library,
+          id: title.id,
+          previous: previous_status,
+          next: 'watched',
           message: `Marked "${title.title}" watched`,
-          action: {
-            label: 'Undo',
-            on_click: () => { void library.update(title.id, { status: previous_status }); },
-          },
         });
       },
     },
@@ -219,13 +232,12 @@ function episode_context_config(options: {
       icon: watched ? <EyeOff /> : <Check />,
       disabled: !library.ready,
       on_select: () => {
-        void library.update(episode.id, { status: watched ? null : 'watched' });
-        show_toast({
+        update_status_with_undo({
+          library,
+          id: episode.id,
+          previous: watched ? 'watched' : null,
+          next: watched ? null : 'watched',
           message: watched ? `Marked "${label}" unwatched` : `Marked "${label}" watched`,
-          action: {
-            label: 'Undo',
-            on_click: () => { void library.update(episode.id, { status: watched ? 'watched' : null }); },
-          },
         });
       },
     },

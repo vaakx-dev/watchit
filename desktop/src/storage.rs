@@ -26,17 +26,24 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    let json = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    if path.exists() {
+        let _ = fs::copy(path, backup_path(path));
+    }
+    replace_file(path, json.as_bytes())
+}
+
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let json = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     let tmp = temp_path(path);
-    fs::write(&tmp, json.as_bytes())?;
-    if path.exists() {
-        let _ = fs::copy(path, backup_path(path));
-        let _ = fs::remove_file(path);
+    fs::write(&tmp, bytes)?;
+    if let Err(error) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
     }
-    fs::rename(&tmp, path)
+    Ok(())
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
@@ -49,27 +56,17 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
         }
     }
     let backup = backup_path(path);
-    if backup.exists()
-        && let Some(value) = fs::read_to_string(&backup).ok().and_then(|raw| serde_json::from_str::<T>(&raw).ok())
-    {
-        let _ = write_json(path, &backup_rehydrate(&backup));
-        return Some(value);
+    if !backup.exists() {
+        return None;
     }
-    None
-}
-
-fn backup_rehydrate(backup: &Path) -> serde_json::Value {
-    fs::read_to_string(backup)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or(serde_json::Value::Null)
+    let raw = fs::read_to_string(&backup).ok()?;
+    let value = serde_json::from_str::<T>(&raw).ok()?;
+    let _ = replace_file(path, raw.as_bytes());
+    Some(value)
 }
 
 fn quarantine_corrupt(path: &Path) {
     let target = corrupt_path(path);
-    if target.exists() {
-        let _ = fs::remove_file(&target);
-    }
     if let Err(error) = fs::rename(path, &target) {
         logging::log("storage", format!("cannot quarantine corrupt {}: {error}", path.display()));
     } else {
@@ -136,5 +133,26 @@ mod tests {
         let loaded: Option<Sample> = read_json(&path);
         assert_eq!(loaded, Some(Sample { count: 7 }));
         assert!(corrupt_path(&path).exists());
+    }
+
+    #[test]
+    fn preserves_valid_backup_when_quarantine_fails() {
+        let dir = TempDir::new("storage-quarantine-fail");
+        let path = dir.0.join("state.json");
+        write_json(&path, &Sample { count: 7 }).unwrap();
+        write_json(&path, &Sample { count: 8 }).unwrap();
+        fs::write(&path, "{not valid json").unwrap();
+
+        let blocker = corrupt_path(&path);
+        fs::create_dir_all(&blocker).unwrap();
+        fs::write(blocker.join("keep"), b"block").unwrap();
+
+        let loaded: Option<Sample> = read_json(&path);
+        assert_eq!(loaded, Some(Sample { count: 7 }));
+        assert!(blocker.is_dir());
+
+        let backup_raw = fs::read_to_string(backup_path(&path)).unwrap();
+        assert_eq!(serde_json::from_str::<Sample>(&backup_raw).unwrap(), Sample { count: 7 });
+        assert_eq!(read_json::<Sample>(&path), Some(Sample { count: 7 }));
     }
 }

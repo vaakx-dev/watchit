@@ -66,3 +66,233 @@ pub fn load_class<'local, 'obj>(
         .map_err(|err| err.to_string())?;
     Ok(JClass::from(class_obj))
 }
+
+#[cfg(target_os = "android")]
+pub fn with_class<T, F>(class_name: &str, f: F) -> Result<T, String>
+where
+    F: for<'local> FnOnce(
+        &mut jni::JNIEnv<'local>,
+        &jni::objects::JObject<'local>,
+        jni::objects::JClass<'local>,
+    ) -> Result<T, String>,
+{
+    with_env(|env, context| {
+        let class = load_class(env, context, class_name)?;
+        f(env, context, class)
+    })
+}
+
+#[cfg(target_os = "android")]
+fn jobject_to_string<'local>(
+    env: &mut jni::JNIEnv<'local>,
+    obj: jni::objects::JObject<'local>,
+) -> Result<String, String> {
+    if obj.is_null() {
+        return Ok(String::new());
+    }
+    let jstr = jni::objects::JString::from(obj);
+    let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
+    Ok(String::from(value))
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void(class_name: &str, method: &str) -> Result<(), String> {
+    with_class(class_name, |env, _context, class| {
+        env.call_static_method(class, method, "()V", &[])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_bool(class_name: &str, method: &str, value: bool) -> Result<(), String> {
+    with_class(class_name, |env, _context, class| {
+        env.call_static_method(
+            class,
+            method,
+            "(Z)V",
+            &[jni::objects::JValue::Bool(u8::from(value))],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_f32(class_name: &str, method: &str, value: f32) -> Result<(), String> {
+    with_class(class_name, |env, _context, class| {
+        env.call_static_method(class, method, "(F)V", &[jni::objects::JValue::Float(value)])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_i64(class_name: &str, method: &str, value: i64) -> Result<(), String> {
+    with_class(class_name, |env, _context, class| {
+        env.call_static_method(class, method, "(J)V", &[jni::objects::JValue::Long(value)])
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_str(class_name: &str, method: &str, value: &str) -> Result<(), String> {
+    with_class(class_name, |env, _context, class| {
+        let arg = env.new_string(value).map_err(|err| err.to_string())?;
+        env.call_static_method(
+            class,
+            method,
+            "(Ljava/lang/String;)V",
+            &[jni::objects::JValue::Object(&arg)],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_context(class_name: &str, method: &str) -> Result<(), String> {
+    with_class(class_name, |env, context, class| {
+        env.call_static_method(
+            class,
+            method,
+            "(Landroid/content/Context;)V",
+            &[jni::objects::JValue::Object(context)],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_context_bool(class_name: &str, method: &str, value: bool) -> Result<(), String> {
+    with_class(class_name, |env, context, class| {
+        env.call_static_method(
+            class,
+            method,
+            "(Landroid/content/Context;Z)V",
+            &[
+                jni::objects::JValue::Object(context),
+                jni::objects::JValue::Bool(u8::from(value)),
+            ],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_context_f32(class_name: &str, method: &str, value: f32) -> Result<(), String> {
+    with_class(class_name, |env, context, class| {
+        env.call_static_method(
+            class,
+            method,
+            "(Landroid/content/Context;F)V",
+            &[
+                jni::objects::JValue::Object(context),
+                jni::objects::JValue::Float(value),
+            ],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_void_context_str(class_name: &str, method: &str, value: &str) -> Result<(), String> {
+    with_class(class_name, |env, context, class| {
+        let arg = env.new_string(value).map_err(|err| err.to_string())?;
+        env.call_static_method(
+            class,
+            method,
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[
+                jni::objects::JValue::Object(context),
+                jni::objects::JValue::Object(&arg),
+            ],
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_f32_context(class_name: &str, method: &str) -> Result<f32, String> {
+    with_class(class_name, |env, context, class| {
+        env.call_static_method(
+            class,
+            method,
+            "(Landroid/content/Context;)F",
+            &[jni::objects::JValue::Object(context)],
+        )
+        .map_err(|err| err.to_string())?
+        .f()
+        .map_err(|err| err.to_string())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_bool_context(class_name: &str, method: &str) -> Result<bool, String> {
+    with_class(class_name, |env, context, class| {
+        env.call_static_method(
+            class,
+            method,
+            "(Landroid/content/Context;)Z",
+            &[jni::objects::JValue::Object(context)],
+        )
+        .map_err(|err| err.to_string())?
+        .z()
+        .map_err(|err| err.to_string())
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_string(class_name: &str, method: &str) -> Result<String, String> {
+    with_class(class_name, |env, _context, class| {
+        let obj = env
+            .call_static_method(class, method, "()Ljava/lang/String;", &[])
+            .map_err(|err| err.to_string())?
+            .l()
+            .map_err(|err| err.to_string())?;
+        jobject_to_string(env, obj)
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_string_context(class_name: &str, method: &str) -> Result<String, String> {
+    with_class(class_name, |env, context, class| {
+        let obj = env
+            .call_static_method(
+                class,
+                method,
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[jni::objects::JValue::Object(context)],
+            )
+            .map_err(|err| err.to_string())?
+            .l()
+            .map_err(|err| err.to_string())?;
+        jobject_to_string(env, obj)
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn call_string_context_str(class_name: &str, method: &str, value: &str) -> Result<String, String> {
+    with_class(class_name, |env, context, class| {
+        let arg = env.new_string(value).map_err(|err| err.to_string())?;
+        let obj = env
+            .call_static_method(
+                class,
+                method,
+                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                &[
+                    jni::objects::JValue::Object(context),
+                    jni::objects::JValue::Object(&arg),
+                ],
+            )
+            .map_err(|err| err.to_string())?
+            .l()
+            .map_err(|err| err.to_string())?;
+        jobject_to_string(env, obj)
+    })
+}

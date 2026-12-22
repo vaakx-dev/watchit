@@ -1,5 +1,5 @@
 import { CheckCircle2, RotateCw, Settings } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   get_android_permissions,
   open_android_app_settings,
@@ -68,51 +68,42 @@ function error_text(cause: unknown): string {
 function PermissionsCard() {
   const [permissions, set_permissions] = useState<AndroidPermissions | null>(null);
   const [error, set_error] = useState<string | null>(null);
+  const active_ref = useRef(true);
 
   const refresh = useCallback(() => {
     set_error(null);
     return get_android_permissions()
       .then(next => {
+        if (!active_ref.current) return;
         set_permissions(next);
         set_error(null);
       })
       .catch(cause => {
-        set_error(error_text(cause));
+        if (active_ref.current) set_error(error_text(cause));
       });
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const load = () => {
-      set_error(null);
-      void get_android_permissions()
-        .then(next => {
-          if (!active) return;
-          set_permissions(next);
-          set_error(null);
-        })
-        .catch(cause => {
-          if (active) set_error(error_text(cause));
-        });
-    };
-    load();
+    active_ref.current = true;
+    void refresh();
     const unsubscribe = subscribe_android_permissions(next => {
-      if (!active) return;
+      if (!active_ref.current) return;
       set_permissions(next);
       set_error(null);
     });
     const on_visible = () => {
-      if (document.visibilityState === 'visible') load();
+      if (document.visibilityState === 'visible') void refresh();
     };
-    window.addEventListener('focus', load);
+    const on_focus = () => { void refresh(); };
+    window.addEventListener('focus', on_focus);
     document.addEventListener('visibilitychange', on_visible);
     return () => {
-      active = false;
+      active_ref.current = false;
       unsubscribe();
-      window.removeEventListener('focus', load);
+      window.removeEventListener('focus', on_focus);
       document.removeEventListener('visibilitychange', on_visible);
     };
-  }, []);
+  }, [refresh]);
 
   const handle_enable = (name: AndroidPermissionName) => {
     void request_android_permission(name).catch(cause => {

@@ -33,6 +33,17 @@ jobs:
       - name: Build web bundle
         run: npm --prefix web run build
 
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run server Rust tests
+        run: cargo test --locked --workspace --exclude watchit-desktop
+
   windows:
     runs-on: windows-latest
     steps:

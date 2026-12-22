@@ -137,6 +137,15 @@ fn default_device_name() -> String {
         })
 }
 
+pub(crate) fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
+    let exists: i64 = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
 pub fn create_tables(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(TABLES)?;
     let tx = conn.unchecked_transaction()?;

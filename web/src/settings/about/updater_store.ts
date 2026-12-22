@@ -283,17 +283,27 @@ function use_has_update(): boolean {
   return has_pending_update(use_update_state());
 }
 
+async function run_desktop_stage(
+  stage: UpdateErrorStage,
+  action: () => Promise<DesktopUpdateState | null | void>,
+): Promise<void> {
+  pending_error_stage = stage;
+  try {
+    const snapshot = await action();
+    pending_error_stage = null;
+    if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, stage));
+  } catch (cause) {
+    pending_error_stage = null;
+    const error_patch = stage === 'install'
+      ? { status: 'error' as const, error: format_error(cause), error_stage: stage }
+      : { status: 'error' as const, error: format_error(cause), error_stage: stage, progress: null };
+    set_state({ ...state, ...error_patch });
+  }
+}
+
 async function check_for_app_updates(): Promise<void> {
   if (state.platform === 'desktop') {
-    pending_error_stage = 'check';
-    try {
-      const snapshot = await check_desktop_updates();
-      pending_error_stage = null;
-      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, 'check'));
-    } catch (cause) {
-      pending_error_stage = null;
-      set_state({ ...state, status: 'error', error: format_error(cause), error_stage: 'check', progress: null });
-    }
+    await run_desktop_stage('check', check_desktop_updates);
     return;
   }
   if (state.platform === 'android') {
@@ -329,15 +339,7 @@ async function toggle_auto_check(enabled: boolean): Promise<void> {
 
 async function download_app_update(): Promise<void> {
   if (state.platform === 'desktop') {
-    pending_error_stage = 'download';
-    try {
-      const snapshot = await download_desktop_update();
-      pending_error_stage = null;
-      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, 'download'));
-    } catch (cause) {
-      pending_error_stage = null;
-      set_state({ ...state, status: 'error', error: format_error(cause), error_stage: 'download', progress: null });
-    }
+    await run_desktop_stage('download', download_desktop_update);
     return;
   }
   if (state.platform === 'android' && state.download_url) {
@@ -376,14 +378,7 @@ async function cancel_app_download(): Promise<void> {
 
 async function apply_app_update(): Promise<void> {
   if (state.platform === 'desktop') {
-    pending_error_stage = 'install';
-    try {
-      await install_desktop_update();
-      pending_error_stage = null;
-    } catch (cause) {
-      pending_error_stage = null;
-      set_state({ ...state, status: 'error', error: format_error(cause), error_stage: 'install' });
-    }
+    await run_desktop_stage('install', install_desktop_update);
     return;
   }
   if (state.platform === 'android' && (state.status === 'ready' || state.error_stage === 'install')) {

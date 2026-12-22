@@ -154,9 +154,14 @@ pub fn fit_to_monitors(state: WindowState, monitors: &[MonitorRect]) -> Option<W
     })
 }
 
-fn overlap_area(x: i32, y: i32, width: i32, height: i32, monitor: MonitorRect) -> i64 {
+fn overlap_dims(x: i32, y: i32, width: i32, height: i32, monitor: MonitorRect) -> (i32, i32) {
     let dx = (x + width).min(monitor.x + monitor.width) - x.max(monitor.x);
     let dy = (y + height).min(monitor.y + monitor.height) - y.max(monitor.y);
+    (dx, dy)
+}
+
+fn overlap_area(x: i32, y: i32, width: i32, height: i32, monitor: MonitorRect) -> i64 {
+    let (dx, dy) = overlap_dims(x, y, width, height, monitor);
     if dx <= 0 || dy <= 0 {
         return 0;
     }
@@ -164,8 +169,7 @@ fn overlap_area(x: i32, y: i32, width: i32, height: i32, monitor: MonitorRect) -
 }
 
 fn has_usable_overlap(x: i32, y: i32, width: i32, height: i32, monitor: MonitorRect) -> bool {
-    let dx = (x + width).min(monitor.x + monitor.width) - x.max(monitor.x);
-    let dy = (y + height).min(monitor.y + monitor.height) - y.max(monitor.y);
+    let (dx, dy) = overlap_dims(x, y, width, height, monitor);
     dx >= MIN_VISIBLE_OVERLAP_X && dy >= MIN_VISIBLE_OVERLAP_Y
 }
 

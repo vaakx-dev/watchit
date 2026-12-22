@@ -1,42 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Check, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { use_player_device } from '../../onboarding/player_persistence';
 import {
   build_preview_title,
-  FULLSCREEN_STUB,
-  PIP_STUB,
   PlayerPresetPreview,
-  PREVIEW_ENGINE_STATE,
+  preview_overlay_props,
 } from '../../onboarding/player_preview';
-import { is_tv } from '../../platform/android_player';
-import { IS_ANDROID_TAURI } from '../../platform/platform';
 import { CustomOverlay, type EditorTarget } from '../../playback/player/layout/custom_overlay';
 import { LayoutEditor, type DragPayload } from '../../playback/player/layout/layout_editor';
 import '../../playback/player/layout/layout_editor.css';
 import { build_preset_layout, PRESET_META } from '../../playback/player/layout/presets';
-import { reset_device_layout, resolve_device_kind, set_active_layout, use_device_layout } from '../../playback/player/layout/store';
+import { reset_device_layout, set_active_layout, use_device_layout } from '../../playback/player/layout/store';
 import type { DeviceKind, DockZone, PlayerLayout, PresetId, TimelinePlacement } from '../../playback/player/layout/types';
-import { is_touch_player } from '../../playback/player/layout_controls';
 import '../../playback/player/player.css';
 import './player_layout_setting.css';
-
-const NOOP = () => {};
-const EMPTY_HOVER = {};
-
-function use_current_device(): { device: DeviceKind; touch: boolean } {
-  const [tv, set_tv] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void is_tv().then(value => {
-      if (alive) set_tv(value);
-    });
-    return () => { alive = false; };
-  }, []);
-
-  const touch = useMemo(() => is_touch_player(tv), [tv]);
-  const device = useMemo(() => resolve_device_kind({ touch, tv, android: IS_ANDROID_TAURI }), [touch, tv]);
-  return { device, touch };
-}
 
 function is_default_layout(layout: PlayerLayout, device: DeviceKind): boolean {
   if (layout.preset !== 'default') return false;
@@ -77,44 +54,15 @@ function LayoutEditorModal({
           <CustomOverlay
             layout={active_layout}
             title={title}
-            state={PREVIEW_ENGINE_STATE}
-            max_volume={100}
-            duration={3250}
-            segments={[]}
-            subtitles_active={true}
-            sleep_badge={null}
-            speed={1}
-            has_episodes={true}
-            has_next={true}
-            menu={null}
-            panel={null}
-            party_active={false}
-            fullscreen={FULLSCREEN_STUB}
-            pip={PIP_STUB}
-            captioned={false}
             editing={true}
             previewing={previewing}
             selected={selected}
             dragging_id={drag_meta.dragging_id}
             hover_zone={drag_meta.hover_zone}
             hover_group_id={drag_meta.hover_group_id}
-            top_bar_hover={EMPTY_HOVER}
-            bottom_bar_hover={EMPTY_HOVER}
-            on_menu={NOOP}
-            on_panel={NOOP}
-            on_toggle_play={NOOP}
-            on_seek={NOOP}
-            on_seek_by={NOOP}
-            on_stop={NOOP}
-            on_next={NOOP}
-            on_drag={NOOP}
-            on_volume={NOOP}
-            on_mute={NOOP}
-            on_lock_screen={NOOP}
-            on_toggle_always_on_top={device === 'desktop' ? NOOP : undefined}
-            on_open_editor={NOOP}
             on_select_target={set_selected}
             on_drag_start={(event, payload) => drag_trigger_ref.current?.(event, payload)}
+            {...preview_overlay_props(device)}
           />
         </div>
         <LayoutEditor
@@ -151,7 +99,7 @@ function LayoutEditorModal({
 }
 
 function PlayerLayoutSetting() {
-  const { device, touch } = use_current_device();
+  const { device, touch } = use_player_device();
   const device_state = use_device_layout(device);
   const [editor_open, set_editor_open] = useState(false);
 

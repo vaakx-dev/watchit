@@ -199,16 +199,24 @@ pub fn select_apk_asset(assets: &[ManifestAsset], channel: Channel) -> Option<&M
     }
 }
 
-pub fn build_update_info(
+fn select_verified_apk_asset(
     manifest: &ReleaseManifest,
     channel: Channel,
-    current_version: &str,
-) -> Result<UpdateInfo, String> {
+) -> Result<(&ManifestAsset, String), String> {
     let asset = select_apk_asset(&manifest.assets, channel)
         .ok_or_else(|| "No Android APK asset found in release manifest".to_string())?;
     if !is_valid_sha256_hex(&asset.sha256) {
         return Err("Release manifest asset has invalid SHA-256 checksum".into());
     }
+    Ok((asset, asset.sha256.trim().to_ascii_lowercase()))
+}
+
+pub fn build_update_info(
+    manifest: &ReleaseManifest,
+    channel: Channel,
+    current_version: &str,
+) -> Result<UpdateInfo, String> {
+    let (asset, sha256) = select_verified_apk_asset(manifest, channel)?;
     let raw_url = asset_download_url(&manifest.tag, &asset.name);
     let download_url = validate_download_url(&raw_url)?;
     let latest_version = if manifest.version.trim().is_empty() {
@@ -230,7 +238,7 @@ pub fn build_update_info(
         download_url: download_url.to_string(),
         asset_name: asset.name.clone(),
         published_at: manifest.published_at.clone(),
-        sha256: asset.sha256.trim().to_ascii_lowercase(),
+        sha256,
     })
 }
 
@@ -301,12 +309,39 @@ async fn resolve_expected_sha256(
         return Ok(cached);
     }
     let manifest = fetch_manifest(client, channel).await?;
-    let asset = select_apk_asset(&manifest.assets, channel)
-        .ok_or_else(|| "No Android APK asset found in release manifest".to_string())?;
-    if !is_valid_sha256_hex(&asset.sha256) {
-        return Err("Release manifest asset has invalid SHA-256 checksum".into());
+    let (_, sha256) = select_verified_apk_asset(&manifest, channel)?;
+    Ok(sha256)
+}
+
+async fn stream_apk_to_part(
+    app: &AppHandle,
+    response: reqwest::Response,
+    part: &Path,
+    total: Option<u64>,
+) -> Result<(u64, String), String> {
+    let mut file = File::create(part).map_err(|err| err.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut stream = response.bytes_stream();
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now() - Duration::from_millis(PROGRESS_INTERVAL_MS);
+    let _ = app.emit(PROGRESS_EVENT, compute_progress(0, total));
+
+    while let Some(chunk) = stream.next().await {
+        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            return Err("Update download cancelled".into());
+        }
+        let bytes = chunk.map_err(|err| err.to_string())?;
+        file.write_all(&bytes).map_err(|err| err.to_string())?;
+        hasher.update(&bytes);
+        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        if last_emit.elapsed() >= Duration::from_millis(PROGRESS_INTERVAL_MS) {
+            last_emit = Instant::now();
+            let _ = app.emit(PROGRESS_EVENT, compute_progress(downloaded, total));
+        }
     }
-    Ok(asset.sha256.trim().to_ascii_lowercase())
+
+    file.flush().map_err(|err| err.to_string())?;
+    Ok((downloaded, encode_sha256_hex(&hasher.finalize())))
 }
 
 async fn download_apk(
@@ -330,44 +365,15 @@ async fn download_apk(
     fs::create_dir_all(&updates_dir).map_err(|err| err.to_string())?;
     let target = cached_apk_path(cache_dir);
     let part = updates_dir.join(APK_PART_FILE);
-    let mut file = File::create(&part).map_err(|err| err.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut stream = response.bytes_stream();
-    let mut downloaded: u64 = 0;
-    let mut last_emit = Instant::now() - Duration::from_millis(PROGRESS_INTERVAL_MS);
-    let _ = app.emit(PROGRESS_EVENT, compute_progress(0, total));
 
-    while let Some(chunk) = stream.next().await {
-        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
-            drop(file);
+    let (downloaded, actual_hex) = match stream_apk_to_part(app, response, &part, total).await {
+        Ok(result) => result,
+        Err(err) => {
             let _ = fs::remove_file(&part);
-            return Err("Update download cancelled".into());
+            return Err(err);
         }
-        let bytes = match chunk {
-            Ok(data) => data,
-            Err(err) => {
-                drop(file);
-                let _ = fs::remove_file(&part);
-                return Err(err.to_string());
-            }
-        };
-        if let Err(err) = file.write_all(&bytes) {
-            drop(file);
-            let _ = fs::remove_file(&part);
-            return Err(err.to_string());
-        }
-        hasher.update(&bytes);
-        downloaded = downloaded.saturating_add(bytes.len() as u64);
-        if last_emit.elapsed() >= Duration::from_millis(PROGRESS_INTERVAL_MS) {
-            last_emit = Instant::now();
-            let _ = app.emit(PROGRESS_EVENT, compute_progress(downloaded, total));
-        }
-    }
+    };
 
-    file.flush().map_err(|err| err.to_string())?;
-    drop(file);
-
-    let actual_hex = encode_sha256_hex(&hasher.finalize());
     if let Err(err) = verify_sha256(&actual_hex, expected_sha256) {
         let _ = fs::remove_file(&part);
         return Err(err);
@@ -383,33 +389,14 @@ async fn download_apk(
 
 #[cfg(target_os = "android")]
 fn launch_installer(apk_path: &Path) -> Result<(), String> {
-    use jni::objects::{JString, JValue};
-
-    use crate::android::{load_class, with_env};
-
     let path_str = apk_path
         .to_str()
         .ok_or_else(|| "Invalid APK path encoding".to_string())?;
-    let error = with_env(|env, context| {
-        let installer_class = load_class(env, context, "app.watchit.mobile.UpdateInstaller")?;
-        let path_arg = env.new_string(path_str).map_err(|err| err.to_string())?;
-        let result = env
-            .call_static_method(
-                installer_class,
-                "install",
-                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
-                &[JValue::Object(context), JValue::Object(&path_arg)],
-            )
-            .map_err(|err| err.to_string())?
-            .l()
-            .map_err(|err| err.to_string())?;
-        if result.is_null() {
-            return Ok(String::new());
-        }
-        let jstr = JString::from(result);
-        let value = env.get_string(&jstr).map_err(|err| err.to_string())?;
-        Ok(String::from(value))
-    })?;
+    let error = crate::android::call_string_context_str(
+        "app.watchit.mobile.UpdateInstaller",
+        "install",
+        path_str,
+    )?;
     if !error.trim().is_empty() {
         return Err(error);
     }

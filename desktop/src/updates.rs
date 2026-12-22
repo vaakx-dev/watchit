@@ -84,12 +84,217 @@ struct ReadyInstaller {
     part_path: PathBuf,
 }
 
+struct Candidate {
+    version: String,
+    body: Option<String>,
+    published_at: Option<String>,
+}
+
+enum BeginDownload {
+    AlreadyReady(UpdateState),
+    Started {
+        update: Update,
+        channel: UpdateChannel,
+        snapshot: UpdateState,
+    },
+}
+
 struct Inner {
+    current_version: String,
     prefs: UpdatePrefs,
-    state: UpdateState,
+    status: UpdateStatus,
+    candidate: Option<Candidate>,
+    progress: Option<UpdateProgress>,
+    error: Option<String>,
     pending: Option<Update>,
     ready: Option<ReadyInstaller>,
     download_abort: Option<AbortHandle>,
+}
+
+impl Inner {
+    fn new(current_version: String, prefs: UpdatePrefs, previous_error: Option<String>) -> Self {
+        let status = if previous_error.is_some() {
+            UpdateStatus::Error
+        } else {
+            UpdateStatus::Idle
+        };
+        Self {
+            current_version,
+            prefs,
+            status,
+            candidate: None,
+            progress: None,
+            error: previous_error,
+            pending: None,
+            ready: None,
+            download_abort: None,
+        }
+    }
+
+    fn snapshot(&self) -> UpdateState {
+        UpdateState {
+            current_version: self.current_version.clone(),
+            channel: self.prefs.channel,
+            auto_check: self.prefs.auto_check,
+            status: self.status,
+            available_version: self.candidate.as_ref().map(|item| item.version.clone()),
+            body: self.candidate.as_ref().and_then(|item| item.body.clone()),
+            published_at: self.candidate.as_ref().and_then(|item| item.published_at.clone()),
+            progress: self.progress.clone(),
+            error: self.error.clone(),
+        }
+    }
+
+    fn should_auto_check(&self) -> bool {
+        self.prefs.auto_check
+            && !matches!(
+                self.status,
+                UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Ready
+            )
+    }
+
+    fn abort_download(&mut self) {
+        if let Some(abort) = self.download_abort.take() {
+            abort.abort();
+        }
+    }
+
+    fn clear_ready(&mut self) {
+        if let Some(ready) = self.ready.take() {
+            let _ = fs::remove_file(ready.part_path);
+        }
+    }
+
+    fn set_channel(&mut self, channel: UpdateChannel) -> (UpdatePrefs, UpdateState) {
+        self.abort_download();
+        self.clear_ready();
+        self.prefs.channel = channel;
+        self.pending = None;
+        self.candidate = None;
+        self.status = UpdateStatus::Idle;
+        self.progress = None;
+        self.error = None;
+        (self.prefs.clone(), self.snapshot())
+    }
+
+    fn set_auto_check(&mut self, enabled: bool) -> (UpdatePrefs, UpdateState) {
+        self.prefs.auto_check = enabled;
+        (self.prefs.clone(), self.snapshot())
+    }
+
+    fn cancel_download(&mut self) -> UpdateState {
+        self.abort_download();
+        self.progress = None;
+        self.error = None;
+        self.status = if self.ready.is_some() {
+            UpdateStatus::Ready
+        } else if self.pending.is_some() {
+            UpdateStatus::Available
+        } else {
+            UpdateStatus::Idle
+        };
+        self.snapshot()
+    }
+
+    fn begin_check(&mut self) -> Option<(UpdateChannel, UpdateState)> {
+        if self.status == UpdateStatus::Downloading {
+            return None;
+        }
+        self.status = UpdateStatus::Checking;
+        self.error = None;
+        self.progress = None;
+        Some((self.prefs.channel, self.snapshot()))
+    }
+
+    fn finish_check_available(&mut self, channel: UpdateChannel, update: Update) -> Option<UpdateState> {
+        if self.prefs.channel != channel {
+            return None;
+        }
+        self.clear_ready();
+        self.candidate = Some(Candidate {
+            version: update.version.clone(),
+            body: update.body.clone(),
+            published_at: update.date.map(|date| date.to_string()),
+        });
+        self.status = UpdateStatus::Available;
+        self.progress = None;
+        self.error = None;
+        self.pending = Some(update);
+        Some(self.snapshot())
+    }
+
+    fn finish_check_up_to_date(&mut self, channel: UpdateChannel) -> Option<UpdateState> {
+        if self.prefs.channel != channel {
+            return None;
+        }
+        self.pending = None;
+        self.clear_ready();
+        self.candidate = None;
+        self.status = UpdateStatus::UpToDate;
+        self.progress = None;
+        self.error = None;
+        Some(self.snapshot())
+    }
+
+    fn finish_error(&mut self, channel: UpdateChannel, message: String) -> Option<UpdateState> {
+        if self.prefs.channel != channel {
+            return None;
+        }
+        self.status = UpdateStatus::Error;
+        self.progress = None;
+        self.error = Some(message);
+        Some(self.snapshot())
+    }
+
+    fn begin_download(&mut self) -> anyhow::Result<BeginDownload> {
+        if self.ready.is_some() {
+            self.status = UpdateStatus::Ready;
+            return Ok(BeginDownload::AlreadyReady(self.snapshot()));
+        }
+        let update = self
+            .pending
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Check for updates first."))?;
+        self.abort_download();
+        self.status = UpdateStatus::Downloading;
+        self.error = None;
+        self.progress = Some(UpdateProgress {
+            downloaded: 0,
+            total: None,
+            percent: Some(0.0),
+        });
+        Ok(BeginDownload::Started {
+            update,
+            channel: self.prefs.channel,
+            snapshot: self.snapshot(),
+        })
+    }
+
+    fn update_progress(&mut self, progress: UpdateProgress) -> Option<UpdateState> {
+        if self.status != UpdateStatus::Downloading {
+            return None;
+        }
+        self.progress = Some(progress);
+        Some(self.snapshot())
+    }
+
+    fn finish_download_ready(&mut self, channel: UpdateChannel, update: Update, part_path: PathBuf) -> Option<UpdateState> {
+        self.download_abort = None;
+        if self.prefs.channel != channel {
+            let _ = fs::remove_file(&part_path);
+            return None;
+        }
+        self.ready = Some(ReadyInstaller { update, part_path });
+        self.status = UpdateStatus::Ready;
+        self.progress = None;
+        self.error = None;
+        Some(self.snapshot())
+    }
+
+    fn finish_download_error(&mut self, channel: UpdateChannel, message: String) -> Option<UpdateState> {
+        self.download_abort = None;
+        self.finish_error(channel, message)
+    }
 }
 
 pub struct Updates {
@@ -192,33 +397,12 @@ pub fn init(app: &AppHandle) {
 
     let prefs = load_prefs(&prefs_path);
     let previous_error = consume_persisted_error(&install_error_path);
-    let status = if previous_error.is_some() {
-        UpdateStatus::Error
-    } else {
-        UpdateStatus::Idle
-    };
-    let state = UpdateState {
-        current_version: watchit_server::about::version().to_string(),
-        channel: prefs.channel,
-        auto_check: prefs.auto_check,
-        status,
-        available_version: None,
-        body: None,
-        published_at: None,
-        progress: None,
-        error: previous_error,
-    };
+    let inner = Inner::new(watchit_server::about::version().to_string(), prefs, previous_error);
     app.manage(Updates {
         prefs_path,
         install_error_path,
         part_path,
-        inner: Mutex::new(Inner {
-            prefs,
-            state,
-            pending: None,
-            ready: None,
-            download_abort: None,
-        }),
+        inner: Mutex::new(inner),
     });
 }
 
@@ -238,42 +422,18 @@ pub fn spawn_checks(app: &AppHandle) {
 }
 
 fn should_auto_check(app: &AppHandle) -> bool {
-    let updates = app.state::<Updates>();
-    let inner = updates.inner.lock().unwrap();
-    inner.prefs.auto_check
-        && !matches!(
-            inner.state.status,
-            UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Ready
-        )
+    app.state::<Updates>().inner.lock().unwrap().should_auto_check()
 }
 
 #[tauri::command]
 pub fn get_update_state(app: AppHandle) -> UpdateState {
-    app.state::<Updates>().inner.lock().unwrap().state.clone()
+    app.state::<Updates>().inner.lock().unwrap().snapshot()
 }
 
 #[tauri::command]
 pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> UpdateState {
     let updates = app.state::<Updates>();
-    let (prefs, state) = {
-        let mut inner = updates.inner.lock().unwrap();
-        if let Some(abort) = inner.download_abort.take() {
-            abort.abort();
-        }
-        inner.prefs.channel = channel;
-        inner.pending = None;
-        if let Some(ready) = inner.ready.take() {
-            let _ = fs::remove_file(ready.part_path);
-        }
-        inner.state.channel = channel;
-        inner.state.status = UpdateStatus::Idle;
-        inner.state.available_version = None;
-        inner.state.body = None;
-        inner.state.published_at = None;
-        inner.state.progress = None;
-        inner.state.error = None;
-        (inner.prefs.clone(), inner.state.clone())
-    };
+    let (prefs, state) = updates.inner.lock().unwrap().set_channel(channel);
     save_prefs(&updates.prefs_path, &prefs);
     emit_state(&app, &state);
     state
@@ -282,12 +442,7 @@ pub fn set_update_channel(app: AppHandle, channel: UpdateChannel) -> UpdateState
 #[tauri::command]
 pub fn set_auto_check_updates(app: AppHandle, enabled: bool) -> UpdateState {
     let updates = app.state::<Updates>();
-    let (prefs, state) = {
-        let mut inner = updates.inner.lock().unwrap();
-        inner.prefs.auto_check = enabled;
-        inner.state.auto_check = enabled;
-        (inner.prefs.clone(), inner.state.clone())
-    };
+    let (prefs, state) = updates.inner.lock().unwrap().set_auto_check(enabled);
     save_prefs(&updates.prefs_path, &prefs);
     emit_state(&app, &state);
     state
@@ -307,22 +462,7 @@ pub async fn download_update(app: AppHandle) -> Result<UpdateState, String> {
 pub fn cancel_update_download(app: AppHandle) -> UpdateState {
     let updates = app.state::<Updates>();
     let _ = fs::remove_file(&updates.part_path);
-    let state = {
-        let mut inner = updates.inner.lock().unwrap();
-        if let Some(abort) = inner.download_abort.take() {
-            abort.abort();
-        }
-        inner.state.progress = None;
-        inner.state.error = None;
-        inner.state.status = if inner.ready.is_some() {
-            UpdateStatus::Ready
-        } else if inner.pending.is_some() {
-            UpdateStatus::Available
-        } else {
-            UpdateStatus::Idle
-        };
-        inner.state.clone()
-    };
+    let state = updates.inner.lock().unwrap().cancel_download();
     emit_state(&app, &state);
     state
 }
@@ -334,18 +474,14 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
 
 async fn check(app: &AppHandle) -> anyhow::Result<UpdateState> {
     let updates = app.state::<Updates>();
-    let channel = {
+    let (channel, checking_state) = {
         let mut inner = updates.inner.lock().unwrap();
-        if matches!(inner.state.status, UpdateStatus::Downloading) {
-            return Ok(inner.state.clone());
-        }
-        inner.state.status = UpdateStatus::Checking;
-        inner.state.error = None;
-        inner.state.progress = None;
-        let snapshot = inner.state.clone();
-        emit_state(app, &snapshot);
-        inner.prefs.channel
+        let Some(started) = inner.begin_check() else {
+            return Ok(inner.snapshot());
+        };
+        started
     };
+    emit_state(app, &checking_state);
 
     let endpoint = Url::parse(endpoint_for(channel))?;
     let current_version = watchit_server::about::version();
@@ -356,64 +492,36 @@ async fn check(app: &AppHandle) -> anyhow::Result<UpdateState> {
             is_update_available(channel, current_version, &remote.version.to_string())
         });
 
-    let result = builder.build()?.check().await;
-    match result {
+    match builder.build()?.check().await {
         Ok(Some(update)) => {
-            let state = {
-                let mut inner = updates.inner.lock().unwrap();
-                if inner.prefs.channel != channel {
-                    return Ok(inner.state.clone());
+            let next = updates.inner.lock().unwrap().finish_check_available(channel, update);
+            match next {
+                Some(state) => {
+                    emit_state(app, &state);
+                    Ok(state)
                 }
-                if let Some(ready) = inner.ready.take() {
-                    let _ = fs::remove_file(ready.part_path);
-                }
-                inner.state.status = UpdateStatus::Available;
-                inner.state.available_version = Some(update.version.clone());
-                inner.state.body = update.body.clone();
-                inner.state.published_at = update.date.map(|date| date.to_string());
-                inner.state.progress = None;
-                inner.state.error = None;
-                inner.pending = Some(update);
-                inner.state.clone()
-            };
-            emit_state(app, &state);
-            Ok(state)
+                None => Ok(updates.inner.lock().unwrap().snapshot()),
+            }
         }
         Ok(None) => {
-            let state = {
-                let mut inner = updates.inner.lock().unwrap();
-                if inner.prefs.channel != channel {
-                    return Ok(inner.state.clone());
+            let next = updates.inner.lock().unwrap().finish_check_up_to_date(channel);
+            match next {
+                Some(state) => {
+                    emit_state(app, &state);
+                    Ok(state)
                 }
-                inner.pending = None;
-                if let Some(ready) = inner.ready.take() {
-                    let _ = fs::remove_file(ready.part_path);
-                }
-                inner.state.status = UpdateStatus::UpToDate;
-                inner.state.available_version = None;
-                inner.state.body = None;
-                inner.state.published_at = None;
-                inner.state.progress = None;
-                inner.state.error = None;
-                inner.state.clone()
-            };
-            emit_state(app, &state);
-            Ok(state)
+                None => Ok(updates.inner.lock().unwrap().snapshot()),
+            }
         }
         Err(error) => {
-            let message = error.to_string();
-            let state = {
-                let mut inner = updates.inner.lock().unwrap();
-                if inner.prefs.channel != channel {
-                    return Ok(inner.state.clone());
+            let next = updates.inner.lock().unwrap().finish_error(channel, error.to_string());
+            match next {
+                Some(state) => {
+                    emit_state(app, &state);
+                    Err(error.into())
                 }
-                inner.state.status = UpdateStatus::Error;
-                inner.state.error = Some(message);
-                inner.state.progress = None;
-                inner.state.clone()
-            };
-            emit_state(app, &state);
-            Err(error.into())
+                None => Ok(updates.inner.lock().unwrap().snapshot()),
+            }
         }
     }
 }
@@ -421,30 +529,15 @@ async fn check(app: &AppHandle) -> anyhow::Result<UpdateState> {
 async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
     let updates = app.state::<Updates>();
     let part_path = updates.part_path.clone();
-    let (update, channel) = {
-        let mut inner = updates.inner.lock().unwrap();
-        if inner.ready.is_some() {
-            inner.state.status = UpdateStatus::Ready;
-            return Ok(inner.state.clone());
-        }
-        let pending = inner
-            .pending
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("Check for updates first."))?;
-        if let Some(abort) = inner.download_abort.take() {
-            abort.abort();
-        }
-        inner.state.status = UpdateStatus::Downloading;
-        inner.state.error = None;
-        inner.state.progress = Some(UpdateProgress {
-            downloaded: 0,
-            total: None,
-            percent: Some(0.0),
-        });
-        let snapshot = inner.state.clone();
-        emit_state(app, &snapshot);
-        (pending, inner.prefs.channel)
+    let (update, channel, downloading_state) = match updates.inner.lock().unwrap().begin_download()? {
+        BeginDownload::AlreadyReady(state) => return Ok(state),
+        BeginDownload::Started {
+            update,
+            channel,
+            snapshot,
+        } => (update, channel, snapshot),
     };
+    emit_state(app, &downloading_state);
 
     let expected_sha256 = extract_expected_sha256(update.body.as_deref());
     let task_app = app.clone();
@@ -468,16 +561,15 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
                         total,
                         percent: compute_percent(downloaded, total),
                     };
-                    let updates = task_app.state::<Updates>();
-                    let snapshot = {
-                        let mut inner = updates.inner.lock().unwrap();
-                        if inner.state.status != UpdateStatus::Downloading {
-                            return;
-                        }
-                        inner.state.progress = Some(progress);
-                        inner.state.clone()
-                    };
-                    emit_state(&task_app, &snapshot);
+                    let snapshot = task_app
+                        .state::<Updates>()
+                        .inner
+                        .lock()
+                        .unwrap()
+                        .update_progress(progress);
+                    if let Some(snapshot) = snapshot {
+                        emit_state(&task_app, &snapshot);
+                    }
                 },
                 || {},
             )
@@ -493,42 +585,37 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
 
     match handle.await {
         Ok(Ok(())) => {
-            let state = {
-                let mut inner = updates.inner.lock().unwrap();
-                inner.download_abort = None;
-                if inner.prefs.channel != channel {
-                    let _ = fs::remove_file(&part_path);
-                    return Ok(inner.state.clone());
+            let next = updates
+                .inner
+                .lock()
+                .unwrap()
+                .finish_download_ready(channel, update, part_path);
+            match next {
+                Some(state) => {
+                    emit_state(app, &state);
+                    Ok(state)
                 }
-                inner.ready = Some(ReadyInstaller { update, part_path });
-                inner.state.status = UpdateStatus::Ready;
-                inner.state.progress = None;
-                inner.state.error = None;
-                inner.state.clone()
-            };
-            emit_state(app, &state);
-            Ok(state)
+                None => Ok(updates.inner.lock().unwrap().snapshot()),
+            }
         }
         Ok(Err(error)) => {
             let _ = fs::remove_file(&part_path);
-            let message = error.to_string();
-            let state = {
-                let mut inner = updates.inner.lock().unwrap();
-                inner.download_abort = None;
-                if inner.prefs.channel != channel {
-                    return Ok(inner.state.clone());
+            let next = updates
+                .inner
+                .lock()
+                .unwrap()
+                .finish_download_error(channel, error.to_string());
+            match next {
+                Some(state) => {
+                    emit_state(app, &state);
+                    Err(error)
                 }
-                inner.state.status = UpdateStatus::Error;
-                inner.state.progress = None;
-                inner.state.error = Some(message);
-                inner.state.clone()
-            };
-            emit_state(app, &state);
-            Err(error)
+                None => Ok(updates.inner.lock().unwrap().snapshot()),
+            }
         }
         Err(_) => {
             let _ = fs::remove_file(&part_path);
-            Ok(updates.inner.lock().unwrap().state.clone())
+            Ok(updates.inner.lock().unwrap().snapshot())
         }
     }
 }
@@ -688,5 +775,30 @@ mod tests {
             extract_expected_sha256(Some(body)).as_deref(),
             Some("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
         );
+    }
+
+    #[test]
+    fn channel_switch_resets_state_and_rejects_stale_channel_results() {
+        let mut inner = Inner::new("0.5.12".to_string(), UpdatePrefs::default(), Some("previous error".to_string()));
+        assert_eq!(inner.snapshot().status, UpdateStatus::Error);
+        assert!(inner.should_auto_check());
+
+        let (channel, checking) = inner.begin_check().unwrap();
+        assert_eq!(channel, UpdateChannel::Stable);
+        assert_eq!(checking.status, UpdateStatus::Checking);
+        assert!(!inner.should_auto_check());
+
+        let (prefs, switched) = inner.set_channel(UpdateChannel::Nightly);
+        assert_eq!(prefs.channel, UpdateChannel::Nightly);
+        assert_eq!(switched.channel, UpdateChannel::Nightly);
+        assert_eq!(switched.status, UpdateStatus::Idle);
+        assert!(switched.error.is_none());
+
+        assert!(inner.finish_check_up_to_date(UpdateChannel::Stable).is_none());
+        assert!(inner.finish_error(UpdateChannel::Stable, "stale".to_string()).is_none());
+        assert_eq!(inner.snapshot().status, UpdateStatus::Idle);
+
+        let up_to_date = inner.finish_check_up_to_date(UpdateChannel::Nightly).unwrap();
+        assert_eq!(up_to_date.status, UpdateStatus::UpToDate);
     }
 }

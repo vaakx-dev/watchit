@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useMemo, type KeyboardEvent } from 'react';
 import { Check } from 'lucide-react';
 import { use_catalog, use_title } from '../catalog/api';
 import { PRESET_LABELS, PRESET_META } from '../playback/player/layout/presets';
 import type { DeviceKind, PresetId } from '../playback/player/layout/types';
+import { use_media_query } from '../ui/use_media_query';
 import { use_onboarding_player_device } from './player_persistence';
 import { PlayerPresetPreview, type PlayerPreviewMedia } from './player_preview';
+import { ONBOARDING_MOBILE_QUERY } from './use_device';
 import './player_step.css';
 
 interface PlayerStepProps {
@@ -15,26 +17,7 @@ interface PlayerStepProps {
   preview_title_id?: string | null;
 }
 
-const COMPACT_MEDIA_QUERY = '(max-width: 759px)';
 const FALLBACK_CATALOG_QUERY = { kind: 'all', sort: 'trending', page: 1 } as const;
-
-function use_compact_viewport(): boolean {
-  const [compact, set_compact] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia(COMPACT_MEDIA_QUERY).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia(COMPACT_MEDIA_QUERY);
-    const update = () => set_compact(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-
-  return compact;
-}
 
 function use_resolved_preview_media(
   preview_media?: PlayerPreviewMedia | null,
@@ -95,7 +78,7 @@ function handle_radio_keys(event: KeyboardEvent<HTMLDivElement>, current: Preset
 function PlayerStep({ preset, on_select, device, preview_media, preview_title_id }: PlayerStepProps) {
   const detected_device = use_onboarding_player_device();
   const active_device = device ?? detected_device;
-  const compact_viewport = use_compact_viewport();
+  const compact_viewport = use_media_query(ONBOARDING_MOBILE_QUERY);
   const mobile_layout = active_device === 'mobile' || compact_viewport;
   const active_meta = PRESET_META.find(meta => meta.id === preset) ?? PRESET_META[0];
   const resolved_media = use_resolved_preview_media(preview_media, preview_title_id);

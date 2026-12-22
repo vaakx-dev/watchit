@@ -240,6 +240,18 @@ struct CreateRequest {
     anyone_can_control: bool,
 }
 
+async fn enter_local_room<S>(session: &mut Session, ws_tx: &mut S, joined: JoinedRoom) -> bool
+where
+    S: SinkExt<Message> + Unpin,
+{
+    let reply = ServerMessage::Joined {
+        peer_id: joined.peer_id.clone(),
+        state: joined.state.clone(),
+    };
+    *session = Session::Local(joined);
+    send_ws(ws_tx, &reply).await
+}
+
 async fn handle_create<S>(
     party: &Party,
     session: &mut Session,
@@ -265,12 +277,7 @@ where
         anyone_can_control: request.anyone_can_control,
         endpoint_addr,
     });
-    let reply = ServerMessage::Joined {
-        peer_id: joined.peer_id.clone(),
-        state: joined.state.clone(),
-    };
-    *session = Session::Local(joined);
-    send_ws(ws_tx, &reply).await
+    enter_local_room(session, ws_tx, joined).await
 }
 
 async fn handle_join<S>(
@@ -296,12 +303,7 @@ where
         if party.p2p.local_id() == Some(invite.endpoint_id)
             && let Ok(joined) = party.hub.join_p2p(&invite.short_code, &invite.secret, &name)
         {
-            let reply = ServerMessage::Joined {
-                peer_id: joined.peer_id.clone(),
-                state: joined.state.clone(),
-            };
-            *session = Session::Local(joined);
-            return send_ws(ws_tx, &reply).await;
+            return enter_local_room(session, ws_tx, joined).await;
         }
         match party.p2p.connect(&invite, &name).await {
             Ok((remote, first)) => {
@@ -317,14 +319,7 @@ where
     }
 
     match party.hub.join_local(&code, &name) {
-        Ok(joined) => {
-            let reply = ServerMessage::Joined {
-                peer_id: joined.peer_id.clone(),
-                state: joined.state.clone(),
-            };
-            *session = Session::Local(joined);
-            send_ws(ws_tx, &reply).await
-        }
+        Ok(joined) => enter_local_room(session, ws_tx, joined).await,
         Err(message) => {
             send_ws(
                 ws_tx,

@@ -86,9 +86,11 @@ async fn source(transfers: &Transfers, episode_id: &str, quality: &Quality) -> A
     let parsed = TitleId::parse(episode_id)?;
     let hints = transfers.local_hints(&parsed);
     let found = transfers.search.ranked_with_hints(&parsed, quality, &hints).await?;
-    let Some(best) = found.candidates.iter().find(|candidate| {
-        candidate.result.seeders.is_none_or(|seeders| seeders > 0) && !candidate.traits.cam && usable(transfers, &candidate.result.info_hash)
-    }) else {
+    let Some(best) = found
+        .candidates
+        .iter()
+        .find(|candidate| candidate.is_usable() && usable(transfers, &candidate.result.info_hash))
+    else {
         return Ok(None);
     };
     let pick = Pick::files_or(episode_id, best.result.file_index.map(|index| vec![index]), Choice::Main);

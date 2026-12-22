@@ -36,6 +36,13 @@ impl TitleId {
         }
     }
 
+    pub fn imdb_id(&self) -> &str {
+        match self {
+            Self::Title(id) => id,
+            Self::Episode { series, .. } => series,
+        }
+    }
+
     pub fn series(&self) -> Option<&str> {
         match self {
             Self::Episode { series, .. } => Some(series),
@@ -54,5 +61,28 @@ impl fmt::Display for TitleId {
             Self::Title(id) => f.write_str(id),
             Self::Episode { series, season, episode } => write!(f, "{series}:{season}:{episode}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_titles_and_episodes_and_extracts_imdb_id() {
+        let movie = TitleId::parse("tt0133093").unwrap();
+        assert_eq!(movie.imdb_id(), "tt0133093");
+        assert_eq!(movie.series(), None);
+        assert!(!movie.is_episode());
+        assert_eq!(movie.to_string(), "tt0133093");
+
+        let episode = TitleId::parse("tt0903747:2:5").unwrap();
+        assert_eq!(episode.imdb_id(), "tt0903747");
+        assert_eq!(episode.series(), Some("tt0903747"));
+        assert!(episode.is_episode());
+        assert_eq!(episode.to_string(), "tt0903747:2:5");
+
+        assert!(TitleId::parse("tt123").is_err());
+        assert!(TitleId::parse("tt0903747:2").is_err());
     }
 }

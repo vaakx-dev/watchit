@@ -70,6 +70,12 @@ async function native_diagnostics_snapshot(): Promise<string | null> {
   }
 }
 
+async function copy_diagnostic_report(options: DiagnosticOptions): Promise<boolean> {
+  const native = await native_diagnostics_snapshot();
+  const base = build_diagnostics(options);
+  return copy_diagnostics_text(native ? `${base}\n\n${native}` : base);
+}
+
 async function set_shake_to_report(enabled: boolean): Promise<void> {
   if (!IS_ANDROID_TAURI) return;
   try {
@@ -81,6 +87,7 @@ async function set_shake_to_report(enabled: boolean): Promise<void> {
 
 export {
   build_diagnostics,
+  copy_diagnostic_report,
   copy_diagnostics_text,
   extra_revision,
   native_diagnostics_snapshot,

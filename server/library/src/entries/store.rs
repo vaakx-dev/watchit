@@ -138,13 +138,29 @@ pub fn drop_empty(conn: &Connection, profile: i64) -> AppResult<()> {
     Ok(())
 }
 
-pub fn drop_empty_entry(conn: &Connection, profile: i64, id: &str) -> AppResult<()> {
+fn drop_empty_entry(conn: &Connection, profile: i64, id: &str) -> AppResult<()> {
     conn.prepare_cached(
         "DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2 AND rating IS NULL AND status IS NULL AND favorite = 0
            AND recommended = 0 AND saved = 0 AND opened_at IS NULL",
     )?
     .execute(params![profile, id])?;
     Ok(())
+}
+
+pub fn clear_active_status(conn: &Connection, profile: i64, id: &str) -> AppResult<Option<Status>> {
+    let previous: Option<Status> = conn
+        .prepare_cached("SELECT status FROM library_entries WHERE profile_id = ?1 AND id = ?2")?
+        .query_row(params![profile, id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if matches!(previous, Some(Status::Watching | Status::Paused)) {
+        conn.prepare_cached("UPDATE library_entries SET status = NULL WHERE profile_id = ?1 AND id = ?2")?
+            .execute(params![profile, id])?;
+        conn.prepare_cached("DELETE FROM library_status_times WHERE profile_id = ?1 AND id = ?2")?
+            .execute(params![profile, id])?;
+        drop_empty_entry(conn, profile, id)?;
+    }
+    Ok(previous)
 }
 
 pub fn apply(conn: &mut Connection, profile: i64, id: &str, title: &TitleRef, patch: &PersonalPatch) -> AppResult<()> {

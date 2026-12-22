@@ -88,39 +88,52 @@ fn replace_case_insensitive(text: &str, needle: &str, replacement: &str) -> Stri
 }
 
 fn redact_user_paths(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
     let marker = ":\\users\\";
-    let Some(pos) = lower.find(marker) else {
-        return line.to_string();
-    };
-    let name_start = pos + marker.len();
-    let rest = &line[name_start..];
-    let name_len = rest.find(['\\', '/', ' ', '"', '\'']).unwrap_or(rest.len());
-    if name_len == 0 {
+    let lower = line.to_ascii_lowercase();
+    if !lower.contains(marker) {
         return line.to_string();
     }
     let mut out = String::with_capacity(line.len());
-    out.push_str(&line[..name_start]);
-    out.push_str("<redacted>");
-    out.push_str(&line[name_start + name_len..]);
+    let mut cursor = 0;
+    while let Some(pos) = lower[cursor..].find(marker) {
+        let name_start = cursor + pos + marker.len();
+        let rest = &line[name_start..];
+        let name_len = rest.find(['\\', '/', ' ', '"', '\'']).unwrap_or(rest.len());
+        out.push_str(&line[cursor..name_start]);
+        if name_len > 0 {
+            out.push_str("<redacted>");
+        }
+        cursor = name_start + name_len;
+    }
+    out.push_str(&line[cursor..]);
     out
 }
 
 fn redact_secrets(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
+    let mut current = line.to_string();
     for prefix in SECRET_PREFIXES {
-        if let Some(pos) = lower.find(prefix) {
-            let value_start = pos + prefix.len();
-            let rest = &line[value_start..];
-            let trim_len = rest.find([' ', '&', '"', '\'', ';', ',']).unwrap_or(rest.len());
-            let mut out = String::with_capacity(line.len());
-            out.push_str(&line[..value_start]);
-            out.push_str("<redacted>");
-            out.push_str(&line[value_start + trim_len..]);
-            return out;
-        }
+        current = redact_secret_prefix(&current, prefix);
     }
-    line.to_string()
+    current
+}
+
+fn redact_secret_prefix(line: &str, prefix: &str) -> String {
+    let lower = line.to_ascii_lowercase();
+    if !lower.contains(prefix) {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut cursor = 0;
+    while let Some(pos) = lower[cursor..].find(prefix) {
+        let value_start = cursor + pos + prefix.len();
+        let rest = &line[value_start..];
+        let trim_len = rest.find([' ', '&', '"', '\'', ';', ',']).unwrap_or(rest.len());
+        out.push_str(&line[cursor..value_start]);
+        out.push_str("<redacted>");
+        cursor = value_start + trim_len;
+    }
+    out.push_str(&line[cursor..]);
+    out
 }
 
 fn export_report_to(dir: &Path, diagnostics: &str, note: &str, include_logs: bool, raw_logs: &str) -> Result<String, String> {
@@ -251,6 +264,17 @@ mod tests {
         assert!(!cleaned.contains("abcdef987654"));
         assert!(!cleaned.contains("\\alex\\"));
         assert!(cleaned.contains("<redacted>"));
+    }
+
+    #[test]
+    fn redacts_multiple_secrets_and_paths_on_same_line() {
+        let sample = "Authorization: Bearer tok111 url=http://x?token=tok222&api_key=key333 src=C:\\Users\\sam\\a dst=D:\\Users\\pat\\b";
+        let cleaned = redact(sample);
+        assert!(!cleaned.contains("tok111"));
+        assert!(!cleaned.contains("tok222"));
+        assert!(!cleaned.contains("key333"));
+        assert!(!cleaned.contains("\\sam\\"));
+        assert!(!cleaned.contains("\\pat\\"));
     }
 
     #[test]

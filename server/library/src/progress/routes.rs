@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::State;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use watchit_catalog::SavedPosition;
@@ -80,14 +80,9 @@ impl Reading {
     }
 }
 
-pub fn dismiss_continue_watching(conn: &mut Connection, profile: i64, id: &str) -> AppResult<ProgressDismissed> {
+pub(super) fn dismiss_continue_watching(conn: &mut Connection, profile: i64, id: &str) -> AppResult<ProgressDismissed> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous_resume = store::get(&tx, profile, id)?;
-    let previous_status: Option<Status> = tx
-        .prepare_cached("SELECT status FROM library_entries WHERE profile_id = ?1 AND id = ?2")?
-        .query_row(params![profile, id], |row| row.get(0))
-        .optional()?
-        .flatten();
     let previous_episode_progress: Vec<EpisodeProgressSnapshot> = if !id.contains(':') {
         store::list_series_episodes(&tx, profile, id)?
             .into_iter()
@@ -105,13 +100,7 @@ pub fn dismiss_continue_watching(conn: &mut Connection, profile: i64, id: &str) 
     if !id.contains(':') {
         store::forget_series_episodes(&tx, profile, id)?;
     }
-    if matches!(previous_status, Some(Status::Watching | Status::Paused)) {
-        tx.prepare_cached("UPDATE library_entries SET status = NULL WHERE profile_id = ?1 AND id = ?2")?
-            .execute(params![profile, id])?;
-        tx.prepare_cached("DELETE FROM library_status_times WHERE profile_id = ?1 AND id = ?2")?
-            .execute(params![profile, id])?;
-        entries::drop_empty_entry(&tx, profile, id)?;
-    }
+    let previous_status = entries::clear_active_status(&tx, profile, id)?;
     let entry = entries::entry(&tx, profile, id)?;
     tx.commit()?;
     Ok(ProgressDismissed {
@@ -160,10 +149,6 @@ pub async fn clear(State(library): State<Library>, viewer: Viewer, TitleId(id): 
         .run(move |conn| dismiss_continue_watching(conn, viewer.profile, &id))
         .await?;
     Ok(Json(dismissed))
-}
-
-pub async fn dismiss(State(library): State<Library>, viewer: Viewer, TitleId(id): TitleId) -> AppResult<Json<ProgressDismissed>> {
-    clear(State(library), viewer, TitleId(id)).await
 }
 
 pub async fn restore(

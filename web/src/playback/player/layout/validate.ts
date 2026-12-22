@@ -1,5 +1,5 @@
 import { DEFAULT_APPEARANCE, sanitize_appearance_override } from './appearance';
-import { clamp_free_position, clamp_scale } from './operations';
+import { clamp_floating_dock_width, clamp_free_position, clamp_scale } from './operations';
 import { ALL_CONTROL_IDS, build_preset_layout } from './presets';
 import type {
   AppearanceOverride,
@@ -206,7 +206,7 @@ function validate_layout(raw: unknown, fallback_device: DeviceKind = 'desktop'):
     },
     appearance,
     ...(typeof raw.floating_dock_width === 'number' && Number.isFinite(raw.floating_dock_width)
-      ? { floating_dock_width: Math.min(Math.max(Math.round(raw.floating_dock_width), 360), 1100) }
+      ? { floating_dock_width: clamp_floating_dock_width(raw.floating_dock_width) }
       : {}),
   };
 

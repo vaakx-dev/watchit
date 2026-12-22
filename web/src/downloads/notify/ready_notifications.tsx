@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { onAction } from '@tauri-apps/plugin-notification';
-import { desktop } from '../../playback/engine/mpv_bridge';
+import { IS_DESKTOP } from '../../platform/platform';
 import { on_ready_event } from '../../torrents/transfer_store';
 import { open_player, show_ready } from './display';
 
@@ -8,7 +8,7 @@ export function ReadyNotifications() {
   useEffect(() => on_ready_event(event => { void show_ready(event); }), []);
 
   useEffect(() => {
-    if (!desktop) return;
+    if (!IS_DESKTOP) return;
     const listening = onAction(({ notification }) => {
       const title_id = notification?.extra?.title_id;
       if (typeof title_id === 'string') open_player(title_id);

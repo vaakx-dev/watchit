@@ -88,11 +88,7 @@ impl Transfers {
             results.retain(|candidate| Some(candidate.result.info_hash.as_str()) != replaces);
             let Some(best) = results
                 .iter()
-                .find(|candidate| {
-                    candidate.result.seeders.is_none_or(|seeders| seeders > 0)
-                        && !candidate.traits.cam
-                        && !self.search.is_failed(&candidate.result.info_hash)
-                })
+                .find(|candidate| candidate.is_usable() && !self.search.is_failed(&candidate.result.info_hash))
                 .or_else(|| results.first())
             else {
                 if replaces.is_some() {

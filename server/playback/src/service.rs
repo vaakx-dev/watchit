@@ -450,8 +450,18 @@ fn is_stale_sessions_dir(name: &str) -> bool {
     name.strip_prefix(STALE_SESSIONS_PREFIX).is_some_and(is_simple_uuid)
 }
 
+fn is_real_dir_type(file_type: std::fs::FileType) -> bool {
+    !file_type.is_symlink() && file_type.is_dir()
+}
+
 fn is_real_directory(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_dir())
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| is_real_dir_type(metadata.file_type()))
+}
+
+async fn is_real_directory_async(path: &Path) -> bool {
+    tokio::fs::symlink_metadata(path)
+        .await
+        .is_ok_and(|metadata| is_real_dir_type(metadata.file_type()))
 }
 
 fn owned_session_dirs(sessions_dir: &Path) -> Vec<PathBuf> {
@@ -461,11 +471,8 @@ fn owned_session_dirs(sessions_dir: &Path) -> Vec<PathBuf> {
     entries
         .flatten()
         .filter(|entry| {
-            let is_owned = entry.file_name().to_str().is_some_and(is_simple_uuid);
-            let is_real_dir = entry
-                .file_type()
-                .is_ok_and(|file_type| !file_type.is_symlink() && file_type.is_dir());
-            is_owned && is_real_dir
+            entry.file_name().to_str().is_some_and(is_simple_uuid)
+                && entry.file_type().is_ok_and(is_real_dir_type)
         })
         .map(|entry| entry.path())
         .collect()
@@ -488,12 +495,9 @@ fn detach_stale_sessions(work_dir: &Path, sessions_dir: &Path) -> Vec<PathBuf> {
 async fn cleanup_stale_sessions(work_dir: &Path, fallback_entries: Vec<PathBuf>) {
     if let Ok(mut entries) = tokio::fs::read_dir(work_dir).await {
         while let Ok(Some(entry)) = entries.next_entry().await {
-            let is_owned = entry.file_name().to_str().is_some_and(is_stale_sessions_dir);
-            let is_real_dir = entry
-                .file_type()
-                .await
-                .is_ok_and(|file_type| !file_type.is_symlink() && file_type.is_dir());
-            if is_owned && is_real_dir {
+            if entry.file_name().to_str().is_some_and(is_stale_sessions_dir)
+                && entry.file_type().await.is_ok_and(is_real_dir_type)
+            {
                 remove_stale_container(&entry.path(), &DISCARD_RETRY_DELAYS[..3]).await;
             }
         }
@@ -504,20 +508,14 @@ async fn cleanup_stale_sessions(work_dir: &Path, fallback_entries: Vec<PathBuf>)
 }
 
 async fn remove_stale_container(stale_dir: &Path, delays: &[Duration]) {
-    let is_real_dir = tokio::fs::symlink_metadata(stale_dir)
-        .await
-        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_dir());
-    if !is_real_dir {
+    if !is_real_directory_async(stale_dir).await {
         return;
     }
     if let Ok(mut entries) = tokio::fs::read_dir(stale_dir).await {
         while let Ok(Some(entry)) = entries.next_entry().await {
-            let is_owned = entry.file_name().to_str().is_some_and(is_simple_uuid);
-            let is_real_child = entry
-                .file_type()
-                .await
-                .is_ok_and(|file_type| !file_type.is_symlink() && file_type.is_dir());
-            if is_owned && is_real_child {
+            if entry.file_name().to_str().is_some_and(is_simple_uuid)
+                && entry.file_type().await.is_ok_and(is_real_dir_type)
+            {
                 remove_owned_directory(&entry.path(), delays).await;
             }
         }
@@ -526,10 +524,7 @@ async fn remove_stale_container(stale_dir: &Path, delays: &[Duration]) {
 }
 
 async fn remove_owned_directory(directory: &Path, delays: &[Duration]) {
-    let is_real_dir = tokio::fs::symlink_metadata(directory)
-        .await
-        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.file_type().is_dir());
-    if !is_real_dir {
+    if !is_real_directory_async(directory).await {
         return;
     }
     remove_directory_with_retries(directory, delays).await;

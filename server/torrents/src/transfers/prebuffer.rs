@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -56,7 +56,7 @@ pub struct PrebufferStatus {
 }
 
 struct ActivePrebuffer {
-    series: Option<String>,
+    series: String,
     source: Option<PrebufferSource>,
     error: Option<String>,
     task: Option<AbortHandle>,
@@ -68,32 +68,37 @@ impl ActivePrebuffer {
     }
 }
 
+struct ActiveSnapshot {
+    source: Option<PrebufferSource>,
+    error: Option<String>,
+    running: bool,
+}
+
 #[derive(Default)]
 pub struct Prebuffers {
     active: Mutex<HashMap<String, ActivePrebuffer>>,
 }
 
 impl Prebuffers {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, ActivePrebuffer>> {
+        self.active.lock().expect("prebuffers lock")
+    }
+
     pub fn hashes(&self) -> HashSet<String> {
-        self.active
-            .lock()
-            .expect("prebuffers lock")
+        self.lock()
             .values()
             .filter_map(|item| item.source.as_ref().map(|source| source.info_hash.clone()))
             .collect()
     }
 
     pub fn contains_hash(&self, info_hash: &str) -> bool {
-        self.active
-            .lock()
-            .expect("prebuffers lock")
+        self.lock()
             .values()
             .any(|item| item.source.as_ref().is_some_and(|source| source.info_hash == info_hash))
     }
 
     pub fn claim(&self, info_hash: &str, file_index: usize) {
-        let mut active = self.active.lock().expect("prebuffers lock");
-        active.retain(|_, item| {
+        self.lock().retain(|_, item| {
             let matches = item
                 .source
                 .as_ref()
@@ -104,6 +109,65 @@ impl Prebuffers {
             !matches
         });
     }
+
+    fn snapshot(&self, title_id: &str) -> Option<ActiveSnapshot> {
+        let active = self.lock();
+        let item = active.get(title_id)?;
+        Some(ActiveSnapshot {
+            source: item.source.clone(),
+            error: item.error.clone(),
+            running: item.task.is_some(),
+        })
+    }
+
+    fn stale_titles_for_other_series(&self, title_id: &str, series: &str) -> Vec<String> {
+        self.lock()
+            .iter()
+            .filter(|(known_title, item)| known_title.as_str() != title_id && item.series != series)
+            .map(|(known_title, _)| known_title.clone())
+            .collect()
+    }
+
+    fn start_if_idle(&self, title_id: &str, series: String, spawn: impl FnOnce() -> AbortHandle) {
+        let mut active = self.lock();
+        if active.get(title_id).is_some_and(|item| item.task.is_some()) {
+            return;
+        }
+        active.insert(
+            title_id.to_owned(),
+            ActivePrebuffer {
+                series,
+                source: None,
+                error: None,
+                task: Some(spawn()),
+            },
+        );
+    }
+
+    fn finish_current(&self, title_id: &str, error: Option<String>) {
+        let mut active = self.lock();
+        if let Some(item) = active.get_mut(title_id).filter(|item| item.current()) {
+            item.error = error;
+            item.task = None;
+        }
+    }
+
+    fn set_source_if_current(&self, title_id: &str, source: Option<PrebufferSource>) -> bool {
+        let mut active = self.lock();
+        let Some(item) = active.get_mut(title_id).filter(|item| item.current()) else {
+            return false;
+        };
+        item.source = source;
+        true
+    }
+
+    fn remove(&self, title_id: &str) -> Option<ActivePrebuffer> {
+        self.lock().remove(title_id)
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.lock().keys().cloned().collect()
+    }
 }
 
 fn select_candidates(candidates: &[Candidate], is_failed: impl Fn(&str) -> bool, limit: usize) -> Vec<&Candidate> {
@@ -111,20 +175,12 @@ fn select_candidates(candidates: &[Candidate], is_failed: impl Fn(&str) -> bool,
     candidates
         .iter()
         .filter(|candidate| {
-            candidate.result.seeders != Some(0)
-                && !candidate.traits.cam
+            candidate.is_usable()
                 && !is_failed(&candidate.result.info_hash)
                 && seen.insert(&candidate.result.info_hash)
         })
         .take(limit)
         .collect()
-}
-
-fn series_of(title: &TitleId) -> Option<String> {
-    match title {
-        TitleId::Title(id) => Some(id.clone()),
-        TitleId::Episode { series, .. } => Some(series.clone()),
-    }
 }
 
 fn is_ready_for_instant_play(buffered: u64, total: u64, verdict: Verdict) -> bool {
@@ -219,11 +275,7 @@ impl Transfers {
             if let Some(series) = wanted_series
                 && entry.handle.is_some()
                 && !entry.available.is_empty()
-                && TitleId::parse(&entry.record.title_id)
-                    .ok()
-                    .and_then(|parsed| series_of(&parsed))
-                    .as_deref()
-                    == Some(series)
+                && TitleId::parse(&entry.record.title_id).is_ok_and(|parsed| parsed.imdb_id() == series)
             {
                 hints.active_pack_hashes.insert(entry.record.info_hash.clone());
             }
@@ -240,11 +292,7 @@ impl Transfers {
     }
 
     fn active_prebuffer_status(&self, title_id: &str) -> Option<PrebufferStatus> {
-        let (source, error, running) = {
-            let active = self.prebuffers.active.lock().expect("prebuffers lock");
-            let item = active.get(title_id)?;
-            (item.source.clone(), item.error.clone(), item.task.is_some())
-        };
+        let ActiveSnapshot { source, error, running } = self.prebuffers.snapshot(title_id)?;
         if error.is_some() {
             return Some(PrebufferStatus {
                 state: PrebufferState::Failed,
@@ -296,7 +344,7 @@ impl Transfers {
     pub async fn start_prebuffer(self: &Arc<Self>, raw_title_id: &str, quality: Quality) -> AppResult<PrebufferStatus> {
         let parsed = TitleId::parse(raw_title_id)?;
         let title_id = parsed.to_string();
-        let series = series_of(&parsed);
+        let series = parsed.imdb_id().to_owned();
 
         let existing_status = self.prebuffer_status(&title_id)?;
         if matches!(
@@ -306,43 +354,21 @@ impl Transfers {
             return Ok(existing_status);
         }
 
-        let stale_titles: Vec<String> = self
-            .prebuffers
-            .active
-            .lock()
-            .expect("prebuffers lock")
-            .iter()
-            .filter(|(known_title, item)| *known_title != &title_id && item.series != series)
-            .map(|(known_title, _)| known_title.clone())
-            .collect();
-        for stale in stale_titles {
+        for stale in self.prebuffers.stale_titles_for_other_series(&title_id, &series) {
             self.cancel_prebuffer(&stale).await?;
         }
 
-        {
-            let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-            if active.get(&title_id).is_none_or(|item| item.task.is_none()) {
-                let transfers = Arc::clone(self);
-                let target = title_id.clone();
-                let task = tokio::spawn(async move {
-                    let result = transfers.run_prebuffer(parsed, quality).await;
-                    let mut active = transfers.prebuffers.active.lock().expect("prebuffers lock");
-                    if let Some(item) = active.get_mut(&target).filter(|item| item.current()) {
-                        item.error = result.err().map(|error| error.message);
-                        item.task = None;
-                    }
-                });
-                active.insert(
-                    title_id.clone(),
-                    ActivePrebuffer {
-                        series,
-                        source: None,
-                        error: None,
-                        task: Some(task.abort_handle()),
-                    },
-                );
-            }
-        }
+        self.prebuffers.start_if_idle(&title_id, series, || {
+            let transfers = Arc::clone(self);
+            let target = title_id.clone();
+            tokio::spawn(async move {
+                let result = transfers.run_prebuffer(parsed, quality).await;
+                transfers
+                    .prebuffers
+                    .finish_current(&target, result.err().map(|error| error.message));
+            })
+            .abort_handle()
+        });
         self.prebuffer_status(&title_id)
     }
 
@@ -398,22 +424,14 @@ impl Transfers {
     async fn try_source(self: &Arc<Self>, title_id: &str, source: PrebufferSource) -> AppResult<()> {
         let hash = source.info_hash.clone();
         let index = source.file_index;
-        {
-            let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-            let Some(item) = active.get_mut(title_id).filter(|item| item.current()) else {
-                return Ok(());
-            };
-            item.source = Some(source);
+        if !self.prebuffers.set_source_if_current(title_id, Some(source)) {
+            return Ok(());
         }
         let Err(error) = self.buffer_source(title_id, &hash, index).await else {
             return Ok(());
         };
-        {
-            let mut active = self.prebuffers.active.lock().expect("prebuffers lock");
-            let Some(item) = active.get_mut(title_id).filter(|item| item.current()) else {
-                return Ok(());
-            };
-            item.source = None;
+        if !self.prebuffers.set_source_if_current(title_id, None) {
+            return Ok(());
         }
         if self.entries().contains_key(&hash) && error.status != axum::http::StatusCode::NOT_FOUND {
             self.search.mark_failed(&hash);
@@ -481,8 +499,9 @@ impl Transfers {
 
     pub async fn cancel_prebuffer(self: &Arc<Self>, raw_title_id: &str) -> AppResult<()> {
         let title_id = TitleId::parse(raw_title_id)?.to_string();
-        let removed = self.prebuffers.active.lock().expect("prebuffers lock").remove(&title_id);
-        let Some(item) = removed else { return Ok(()) };
+        let Some(item) = self.prebuffers.remove(&title_id) else {
+            return Ok(());
+        };
         if let Some(task) = item.task {
             task.abort();
         }
@@ -493,8 +512,7 @@ impl Transfers {
     }
 
     pub async fn clear_prebuffers(self: &Arc<Self>) -> AppResult<()> {
-        let keys: Vec<String> = self.prebuffers.active.lock().expect("prebuffers lock").keys().cloned().collect();
-        for key in keys {
+        for key in self.prebuffers.keys() {
             self.cancel_prebuffer(&key).await?;
         }
         Ok(())
@@ -587,10 +605,10 @@ mod tests {
     #[test]
     fn prebuffers_tracks_protected_hashes() {
         let prebuffers = Prebuffers::default();
-        prebuffers.active.lock().expect("lock").insert(
+        prebuffers.lock().insert(
             "tt0903747:1:2".to_owned(),
             ActivePrebuffer {
-                series: Some("tt0903747".to_owned()),
+                series: "tt0903747".to_owned(),
                 source: Some(PrebufferSource {
                     info_hash: "hash_next".to_owned(),
                     file_index: Some(1),

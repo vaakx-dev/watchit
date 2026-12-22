@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 use watchit_catalog::MediaKind;
 
+use super::routes::dismiss_continue_watching;
 use super::rules::{Outcome, classify};
 use super::store;
 use crate::entries::{self, PersonalPatch};
@@ -170,4 +171,56 @@ fn library_episode_and_opened_queries_use_indexes() {
         opened_cte.iter().any(|line| line.contains("library_entries_opened")),
         "expected library_entries_opened covering index, got: {opened_cte:?}"
     );
+}
+
+#[test]
+fn dismiss_clears_active_status_and_series_progress_while_keeping_watched_status() {
+    let mut conn = memory_db();
+    let series = TitleRef::new("tt3000", MediaKind::Series);
+    entries::apply(
+        &mut conn,
+        1,
+        "tt3000",
+        &series,
+        &PersonalPatch {
+            status: Some(Some(Status::Watching)),
+            ..PersonalPatch::default()
+        },
+    )
+    .unwrap();
+    store::put(&conn, 1, "tt3000", 120.0, 2400.0).unwrap();
+    store::put(&conn, 1, "tt3000:1:1", 300.0, 2400.0).unwrap();
+
+    let dismissed = dismiss_continue_watching(&mut conn, 1, "tt3000").unwrap();
+    assert_eq!(dismissed.previous_status, Some(Status::Watching));
+    assert!(dismissed.previous_resume.is_some());
+    assert_eq!(dismissed.previous_episode_progress.len(), 1);
+    assert_eq!(dismissed.previous_episode_progress[0].id, "tt3000:1:1");
+    assert!(dismissed.resume.is_none());
+    assert!(dismissed.entry.status.is_none());
+    assert!(store::get(&conn, 1, "tt3000").unwrap().is_none());
+    assert!(store::get(&conn, 1, "tt3000:1:1").unwrap().is_none());
+    let row_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM library_entries WHERE profile_id = 1 AND id = 'tt3000'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(row_count, 0);
+
+    let movie = TitleRef::new("tt4000", MediaKind::Movie);
+    entries::apply(
+        &mut conn,
+        1,
+        "tt4000",
+        &movie,
+        &PersonalPatch {
+            status: Some(Some(Status::Watched)),
+            ..PersonalPatch::default()
+        },
+    )
+    .unwrap();
+    store::put(&conn, 1, "tt4000", 500.0, 5400.0).unwrap();
+
+    let movie_dismissed = dismiss_continue_watching(&mut conn, 1, "tt4000").unwrap();
+    assert_eq!(movie_dismissed.previous_status, Some(Status::Watched));
+    assert_eq!(movie_dismissed.entry.status, Some(Status::Watched));
+    assert!(store::get(&conn, 1, "tt4000").unwrap().is_none());
 }

@@ -86,6 +86,20 @@ function has_override(override: AppearanceOverride | undefined): boolean {
   return override !== undefined && Object.keys(override).length > 0;
 }
 
+function appearances_equal(left: AppearanceStyle, right: AppearanceStyle): boolean {
+  return left.surface === right.surface
+    && left.radius === right.radius
+    && left.bg_opacity === right.bg_opacity
+    && left.blur === right.blur
+    && left.bg_color.toLowerCase() === right.bg_color.toLowerCase()
+    && left.icon_color.toLowerCase() === right.icon_color.toLowerCase()
+    && left.accent_color.toLowerCase() === right.accent_color.toLowerCase()
+    && left.border_width === right.border_width
+    && left.border_color.toLowerCase() === right.border_color.toLowerCase()
+    && left.border_opacity === right.border_opacity
+    && left.spacing === right.spacing;
+}
+
 function appearance_css_vars(style: AppearanceStyle): Record<string, string> {
   const bg = style.surface === 'clear' && style.bg_opacity === 0
     ? 'transparent'
@@ -159,6 +173,7 @@ function sanitize_appearance_override(raw: unknown): AppearanceOverride {
 export {
   appearance_css_vars,
   APPEARANCE_LIMITS,
+  appearances_equal,
   apply_surface_preset,
   clamp_number,
   DEFAULT_APPEARANCE,

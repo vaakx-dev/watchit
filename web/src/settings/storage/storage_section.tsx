@@ -80,12 +80,11 @@ export function StorageSection() {
     track(send<CacheStatus>('/api/cache', 'PATCH', { [key]: value })).then(set_status).catch(() => undefined);
   }
 
-  async function clear_cache() {
+  async function run_action(action: () => Promise<void>, success_message: string) {
     set_busy(true);
     try {
-      await send<unknown>('/api/cache/clear', 'POST');
-      set_attempt(value => value + 1);
-      show_toast({ message: 'Cache cleared.' });
+      await action();
+      show_toast({ message: success_message });
     } catch (cause) {
       show_toast({ message: error_message(cause) });
     } finally {
@@ -93,9 +92,15 @@ export function StorageSection() {
     }
   }
 
-  async function export_backup() {
-    set_busy(true);
-    try {
+  function clear_cache() {
+    return run_action(async () => {
+      await send<unknown>('/api/cache/clear', 'POST');
+      set_attempt(value => value + 1);
+    }, 'Cache cleared.');
+  }
+
+  function export_backup() {
+    return run_action(async () => {
       const payload = await request<unknown>('/api/backup/export');
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -104,12 +109,7 @@ export function StorageSection() {
       link.download = `watchit-backup-${new Date().toISOString().slice(0, 10)}.json`;
       link.click();
       URL.revokeObjectURL(url);
-      show_toast({ message: 'Backup exported.' });
-    } catch (cause) {
-      show_toast({ message: error_message(cause) });
-    } finally {
-      set_busy(false);
-    }
+    }, 'Backup exported.');
   }
 
   async function pick_import_file(file: File) {
@@ -122,31 +122,20 @@ export function StorageSection() {
     set_pending_import(parsed.payload);
   }
 
-  async function run_import() {
+  function run_import() {
     if (!pending_import) return;
-    set_busy(true);
-    try {
-      await send<unknown>('/api/backup/import', 'POST', pending_import);
+    const payload = pending_import;
+    return run_action(async () => {
+      await send<unknown>('/api/backup/import', 'POST', payload);
       set_pending_import(null);
-      show_toast({ message: 'Backup restored.' });
-    } catch (cause) {
-      show_toast({ message: error_message(cause) });
-    } finally {
-      set_busy(false);
-    }
+    }, 'Backup restored.');
   }
 
-  async function run_reset() {
-    set_busy(true);
-    try {
+  function run_reset() {
+    return run_action(async () => {
       await send<unknown>('/api/settings/reset', 'POST');
       set_confirm_reset(false);
-      show_toast({ message: 'Download settings reset.' });
-    } catch (cause) {
-      show_toast({ message: error_message(cause) });
-    } finally {
-      set_busy(false);
-    }
+    }, 'Download settings reset.');
   }
 
   return <SectionFrame title="Storage & Data" intro="Watchit keeps title details and posters on this server so pages open fast. Your library is never cleared." saving={saving}>

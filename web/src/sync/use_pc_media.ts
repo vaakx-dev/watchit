@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { parse_episode_id, series_id_of } from '../catalog/identity';
 import type { TitleResult } from '../catalog/types';
 import { listen_network_changed } from '../platform/android_player';
 import { IS_ANDROID_TAURI } from '../platform/platform';
@@ -160,12 +161,12 @@ function use_saved_title(title_id?: string, media_id?: string) {
     () => undefined);
   return useMemo((): TitleResult | undefined => {
     if (!file_name || !title_id) return undefined;
-    const [imdb_id, season, episode] = title_id.split(':');
+    const parsed = parse_episode_id(title_id);
     return {
       title: {
-        id: title_id, title: file_name, kind: episode ? 'episode' : 'movie',
-        season: season ? Number(season) : null, episode: episode ? Number(episode) : null,
-        imdb_id: imdb_id ?? null, tmdb_id: null, series: null, year: null, minutes: null,
+        id: title_id, title: file_name, kind: parsed ? 'episode' : 'movie',
+        season: parsed?.season ?? null, episode: parsed?.episode ?? null,
+        imdb_id: parsed?.series_id ?? (series_id_of(title_id) || null), tmdb_id: null, series: null, year: null, minutes: null,
         anime: false, imdb_rating: null, popularity: null, genres: [], related: [], images: [], trailers: [],
         backdrop: '', artwork: '', synopsis: '', director: '', cast: '', source_url: '',
       },

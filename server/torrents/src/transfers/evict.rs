@@ -46,23 +46,23 @@ impl Candidate {
     }
 
     pub(crate) fn watched_reclaimable(&self) -> bool {
-        if !self.unprotected() || !self.watched {
-            return false;
-        }
-        self.kind == Kind::Stream || (self.kind == Kind::Download && self.is_episode && self.finished)
+        (self.stream_evictable() && self.watched) || self.watched_download()
+    }
+
+    pub(crate) fn cleanable(&self) -> bool {
+        self.stream_evictable() || self.watched_download()
     }
 
     fn stream_evictable(&self) -> bool {
         self.kind == Kind::Stream && self.unprotected()
     }
 
+    fn watched_download(&self) -> bool {
+        self.kind == Kind::Download && self.is_episode && self.finished && self.watched && self.unprotected()
+    }
+
     fn watched_download_evictable(&self, auto_remove_watched: bool) -> bool {
-        auto_remove_watched
-            && self.kind == Kind::Download
-            && self.is_episode
-            && self.finished
-            && self.watched
-            && self.unprotected()
+        auto_remove_watched && self.watched_download()
     }
 
     fn idle_secs(&self, now: i64) -> i64 {
@@ -78,15 +78,9 @@ impl Candidate {
     }
 }
 
-fn series_of(raw_title_id: &str) -> Option<String> {
-    TitleId::parse(raw_title_id).ok().map(|parsed| match parsed {
-        TitleId::Title(id) => id,
-        TitleId::Episode { series, .. } => series,
-    })
-}
-
 pub(super) fn watched_titles(entry: &Entry) -> (bool, HashSet<String>) {
-    let series = series_of(&entry.record.title_id);
+    let parsed_title = TitleId::parse(&entry.record.title_id).ok();
+    let series = parsed_title.as_ref().map(TitleId::imdb_id);
     let mut available_episodes = HashSet::new();
     let mut unresolved_video = false;
     let mut video_count = 0usize;
@@ -96,7 +90,7 @@ pub(super) fn watched_titles(entry: &Entry) -> (bool, HashSet<String>) {
             continue;
         }
         video_count += 1;
-        if let (Some(series), Some(found)) = (series.as_deref(), episode::file_episode(&file.path, &entry.record.name)) {
+        if let (Some(series), Some(found)) = (series, episode::file_episode(&file.path, &entry.record.name)) {
             available_episodes.insert(TitleId::episode(series, found.season, found.episode).to_string());
         } else {
             unresolved_video = true;
@@ -120,9 +114,9 @@ pub(super) fn watched_titles(entry: &Entry) -> (bool, HashSet<String>) {
     if !available_episodes.is_empty() {
         return (true, available_episodes);
     }
-    match TitleId::parse(&entry.record.title_id) {
-        Ok(title) => (title.is_episode(), HashSet::from([title.to_string()])),
-        Err(_) => (false, HashSet::new()),
+    match parsed_title {
+        Some(title) => (title.is_episode(), HashSet::from([title.to_string()])),
+        None => (false, HashSet::new()),
     }
 }
 
@@ -230,37 +224,37 @@ fn excess_by_drive<'a>(items: impl Iterator<Item = &'a Candidate>, budget: u64) 
         .collect()
 }
 
+fn evict_in_lru_order(
+    candidates: &[Candidate],
+    evicted: &mut HashSet<String>,
+    order: &mut Vec<String>,
+    predicate: impl Fn(&Candidate) -> bool,
+) {
+    let mut matching: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|candidate| !evicted.contains(&candidate.info_hash) && predicate(candidate))
+        .collect();
+    matching.sort_by(|a, b| a.last_used_at.cmp(&b.last_used_at).then_with(|| a.info_hash.cmp(&b.info_hash)));
+    for candidate in matching {
+        if evicted.insert(candidate.info_hash.clone()) {
+            order.push(candidate.info_hash.clone());
+        }
+    }
+}
+
 pub fn plan_evictions(candidates: &[Candidate], policy: &EvictPolicy) -> Vec<String> {
     let mut evicted = HashSet::new();
     let mut order = Vec::new();
 
-    let mut watched_ready: Vec<&Candidate> = candidates
-        .iter()
-        .filter(|candidate| {
-            let eligible = (candidate.stream_evictable() && candidate.watched)
-                || candidate.watched_download_evictable(policy.auto_remove_watched);
-            eligible && candidate.idle_secs(policy.now) >= WATCHED_GRACE_SECS
-        })
-        .collect();
-    watched_ready.sort_by(|a, b| a.last_used_at.cmp(&b.last_used_at).then_with(|| a.info_hash.cmp(&b.info_hash)));
-    for candidate in watched_ready {
-        if evicted.insert(candidate.info_hash.clone()) {
-            order.push(candidate.info_hash.clone());
-        }
-    }
+    evict_in_lru_order(candidates, &mut evicted, &mut order, |candidate| {
+        let eligible = (candidate.stream_evictable() && candidate.watched)
+            || candidate.watched_download_evictable(policy.auto_remove_watched);
+        eligible && candidate.idle_secs(policy.now) >= WATCHED_GRACE_SECS
+    });
 
-    let mut expired: Vec<&Candidate> = candidates
-        .iter()
-        .filter(|candidate| {
-            candidate.stream_evictable() && !evicted.contains(&candidate.info_hash) && candidate.expired(policy.now)
-        })
-        .collect();
-    expired.sort_by(|a, b| a.last_used_at.cmp(&b.last_used_at).then_with(|| a.info_hash.cmp(&b.info_hash)));
-    for candidate in expired {
-        if evicted.insert(candidate.info_hash.clone()) {
-            order.push(candidate.info_hash.clone());
-        }
-    }
+    evict_in_lru_order(candidates, &mut evicted, &mut order, |candidate| {
+        candidate.stream_evictable() && candidate.expired(policy.now)
+    });
 
     let stream_excess = excess_by_drive(
         candidates
