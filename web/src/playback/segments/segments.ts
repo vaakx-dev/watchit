@@ -54,10 +54,6 @@ export function skip_segment_label(kind: 'intro' | 'recap'): string {
   return kind === 'recap' ? 'Skip Recap' : 'Skip Intro';
 }
 
-export function auto_skipped_label(kind: 'intro' | 'recap'): string {
-  return kind === 'recap' ? 'Skipped recap' : 'Skipped intro';
-}
-
 export function segment_key(title_id: string, segment: Pick<PlaybackSegment, 'kind' | 'start_secs'>): string {
   return `${title_id}:${segment.kind}:${segment.start_secs}`;
 }
@@ -102,9 +98,6 @@ export function create_auto_skip_session() {
       const target = active_undo.return_to;
       active_undo = null;
       return target;
-    },
-    clear_undo() {
-      active_undo = null;
     },
     reset() {
       skipped.clear();

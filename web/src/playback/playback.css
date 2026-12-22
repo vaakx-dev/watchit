@@ -28,7 +28,6 @@ html.mpv-layer, html.mpv-layer body, html.mpv-layer #root, html.mpv-layer main, 
 .ending-preload[data-state="buffering"], .ending-preload[data-state="searching"] { color: var(--accent); }
 .ending-card .finished { margin: 0; padding: 0; background: none; }
 .ending-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-.ending-countdown { margin-right: auto; color: var(--t2); font-size: var(--type-meta); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .skip-pill { position: absolute; right: max(var(--gutter), var(--inset-right)); bottom: calc(84px + max(10px, var(--inset-bottom))); z-index: 2; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--s1); color: var(--white); font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-panel); transition: transform .12s var(--ease-out), background-color .12s var(--ease-out); }
 .skip-pill:hover { background: var(--white); border-color: var(--white); color: var(--ink-dark); transform: translateY(-2px); }

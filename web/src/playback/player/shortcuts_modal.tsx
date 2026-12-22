@@ -12,14 +12,17 @@ const SHORTCUT_ROWS: readonly { keys: string; action: string }[] = [
   { keys: '< / >', action: 'Slower / faster speed' },
   { keys: 'Hold surface', action: 'Temporary 2x speed' },
   { keys: 'F / F11', action: 'Toggle fullscreen' },
-  { keys: 'P', action: 'Picture-in-Picture' },
+  { keys: 'Shift + F10', action: 'Advanced tools' },
+  { keys: 'Shift + E', action: 'Customize player layout' },
+  { keys: 'P', action: 'Mini player' },
+  { keys: 'I', action: 'Stats for nerds' },
   { keys: 'C / S / A', action: 'Subtitles / sub menu / audio' },
   { keys: '[ / ]', action: 'Subtitle sync -0.25s / +0.25s' },
   { keys: 'Shift + N', action: 'Next episode' },
   { keys: '? / Esc', action: 'Toggle shortcuts / close' },
 ];
 
-function ShortcutsModal({ on_close }: { on_close: () => void }) {
+function ShortcutsModal({ on_close, pip_supported }: { on_close: () => void; pip_supported: boolean }) {
   useEffect(() => register_back_handler(() => {
     on_close();
     return true;
@@ -33,7 +36,7 @@ function ShortcutsModal({ on_close }: { on_close: () => void }) {
         <button type="button" className="icon-button small ghost" aria-label="Close shortcuts" onClick={on_close}><X /></button>
       </header>
       <dl className="shortcuts-grid">
-        {SHORTCUT_ROWS.map(row => (
+        {SHORTCUT_ROWS.filter(row => row.keys !== 'P' || pip_supported).map(row => (
           <div className="shortcuts-row" key={row.keys}>
             <dt><kbd>{row.keys}</kbd></dt>
             <dd>{row.action}</dd>

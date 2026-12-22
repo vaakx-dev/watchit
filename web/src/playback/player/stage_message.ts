@@ -22,7 +22,6 @@ type StageLoadingInput = Progress & {
 type StageLoadingLayout = {
   message: string | null;
   show_status_card: boolean;
-  show_center_controls: boolean;
   inline_buffering: boolean;
 };
 
@@ -46,31 +45,19 @@ function initial_load({ has_file, session, source_kind, state, start }: Pick<Sta
 
 type StageHudInput = Omit<StageLoadingInput, 'hud_shown'>;
 
+function can_buffer_inline(input: StageHudInput) {
+  return input.touch && !input.ending && !initial_load(input);
+}
+
 function stage_locks_hud(input: StageHudInput) {
-  if (input.error) return true;
-  const message = stage_message(input);
-  if (!message) return false;
-  return !input.touch || input.ending || initial_load(input);
+  return Boolean(input.error) || (stage_message(input) !== null && !can_buffer_inline(input));
 }
 
 function stage_loading_layout(input: StageLoadingInput): StageLoadingLayout {
-  if (input.error) {
-    return { message: null, show_status_card: true, show_center_controls: false, inline_buffering: false };
-  }
-  const message = stage_message(input);
-  if (!input.touch || input.ending) {
-    return { message, show_status_card: message !== null, show_center_controls: false, inline_buffering: false };
-  }
-  if (!message) {
-    return { message: null, show_status_card: false, show_center_controls: true, inline_buffering: false };
-  }
-  if (initial_load(input)) {
-    return { message, show_status_card: true, show_center_controls: false, inline_buffering: false };
-  }
-  if (input.hud_shown) {
-    return { message, show_status_card: false, show_center_controls: true, inline_buffering: true };
-  }
-  return { message, show_status_card: true, show_center_controls: false, inline_buffering: false };
+  const message = input.error ? null : stage_message(input);
+  const inline_buffering = message !== null && input.hud_shown && can_buffer_inline(input);
+  const show_status_card = Boolean(input.error) || (message !== null && !inline_buffering);
+  return { message, show_status_card, inline_buffering };
 }
 
 function peer_parts(count: number | null) {

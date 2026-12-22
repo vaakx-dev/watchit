@@ -1,0 +1,70 @@
+.player-button[aria-expanded="true"] { background: rgb(255 255 255 / .14); }
+.settings-scrim { position: absolute; inset: 0; z-index: 4; }
+.settings-menu {
+  --menu-bottom: calc(72px + max(10px, var(--inset-bottom)));
+  position: absolute;
+  right: max(16px, var(--inset-right));
+  bottom: var(--menu-bottom);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: min(292px, 100% - 28px);
+  max-height: calc(100% - var(--menu-bottom) - max(12px, var(--inset-top)));
+  overflow: hidden;
+  border-radius: 10px;
+  background: rgb(26 29 34 / .68);
+  backdrop-filter: blur(16px) saturate(1.2);
+  color: var(--player-ink);
+  text-shadow: none;
+}
+.settings-menu[data-page="advanced"] { width: min(276px, 100% - 28px); }
+.settings-tools-heading { display: flex; justify-content: space-between; padding: 6px 10px 10px; font-size: 11px; font-weight: 600; color: var(--t2); }
+.settings-tools-heading strong { text-transform: uppercase; }
+.settings-item kbd { margin-right: 10px; min-width: 20px; line-height: 20px; text-align: center; font-size: 11px; font-family: inherit; color: var(--t2); border-radius: 4px; background: rgb(255 255 255 / .12); }
+.settings-value span { overflow: hidden; text-overflow: ellipsis; }
+.settings-header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px; }
+.settings-header h2 { font-size: 11.5px; font-weight: 600; color: var(--t2); }
+.settings-back { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-pill); }
+.settings-back:hover { background: var(--s2); }
+.settings-list { padding: 8px; overflow-y: auto; }
+.settings-item, .settings-option { position: relative; display: flex; align-items: center; width: 100%; min-height: 42px; border-radius: var(--radius-row); color: var(--t1); font-size: 13.5px; font-weight: 550; text-align: left; transition: background-color .12s var(--ease-out); }
+.settings-item:is(:hover, :focus-visible), .settings-option:is(:hover, :focus-visible) { outline: none; background: var(--s2); }
+.settings-icon { display: flex; flex: none; padding: 0 14px 0 10px; color: var(--t2); }
+.settings-icon .lucide { width: 15px; height: 15px; flex-shrink: 0; }
+.settings-item .settings-label { flex: 1 0 auto; padding-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-value { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 48%; padding: 0 8px 0 10px; color: var(--t2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-value .lucide { flex: none; width: 14px; height: 14px; }
+.settings-option { padding: 6px 16px 6px 34px; }
+.settings-option > .lucide { position: absolute; left: 10px; width: 15px; height: 15px; }
+.settings-option .settings-label { display: grid; }
+.settings-option small { color: var(--t2); font-size: 12px; }
+.settings-timing { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
+.settings-timing-label { color: var(--t2); font-size: 12px; font-weight: 600; }
+.settings-timing-controls { display: inline-flex; align-items: center; gap: 4px; }
+.settings-nudge { height: 28px; padding: 0 9px; border: 0; border-radius: var(--radius-pill); background: var(--s2); color: var(--t1); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background-color .12s var(--ease-out); }
+.settings-nudge:hover:not(:disabled) { background: var(--s3); }
+.settings-nudge-reset { min-width: 52px; text-align: center; }
+.settings-subhead { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px 4px; color: var(--t2); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.settings-subhead .lucide { width: 13px; height: 13px; }
+.settings-empty { padding: 8px 12px; color: var(--t2); font-size: 12px; }
+.settings-style-body { display: grid; gap: 12px; padding: 12px; overflow-y: auto; }
+.settings-style-group { display: grid; gap: 6px; }
+.settings-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.settings-nudge[data-active] { border-color: var(--accent); background: var(--accent-soft); color: var(--white); }
+.settings-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 4px 10px; border-radius: var(--radius); color: var(--player-ink); font-size: 13px; line-height: 1; text-align: left; white-space: nowrap; transition: background-color .15s ease; }
+.settings-switch-row:is(:hover, :focus-visible) { outline: none; background: var(--raised); }
+.settings-switch { position: relative; flex: none; width: 36px; height: 20px; border: 0; border-radius: var(--radius-full); background: var(--switch-off); transition: background-color .15s ease; }
+.settings-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--switch-thumb-off); transition: transform .15s ease, background-color .15s ease; }
+.settings-switch[data-on] { background: var(--ink); }
+.settings-switch[data-on]::after { transform: translateX(16px); background: var(--on-ink); }
+
+@media (pointer: coarse), (max-height: 520px) {
+  .settings-menu { right: max(14px, var(--inset-right)); width: min(272px, 100% - 28px); }
+  .settings-menu[data-page="advanced"] { width: min(256px, 100% - 28px); }
+  .settings-item, .settings-option { min-height: 36px; }
+  .settings-nudge { min-height: 32px; min-width: 36px; }
+}
+
+@media (max-height: 340px) {
+  .settings-list { padding-block: 4px; }
+}

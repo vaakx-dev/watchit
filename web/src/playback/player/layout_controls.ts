@@ -1,6 +1,6 @@
 import { IS_ANDROID_TAURI, type Platform } from '../../platform/platform';
 
-type TopControl = 'sources' | 'party' | 'pin' | 'pip' | 'orientation' | 'lock';
+type TopControl = 'sources' | 'party' | 'lock';
 type BottomControl = 'subtitles' | 'episodes' | 'settings' | 'fullscreen';
 
 interface ControlPlacementInput {
@@ -8,8 +8,6 @@ interface ControlPlacementInput {
   touch: boolean;
   tv?: boolean;
   has_episodes: boolean;
-  has_subtitles: boolean;
-  pip_supported: boolean;
 }
 
 interface ControlPlacement {
@@ -26,23 +24,10 @@ function is_touch_player(tv = false): boolean {
 
 function player_control_placement(input: ControlPlacementInput): ControlPlacement {
   const mobile = !input.tv && (input.platform === 'android_tauri' || input.touch);
-  const top_right: TopControl[] = mobile
-    ? [
-      'sources',
-      'party',
-      ...(input.platform === 'android_tauri' && input.pip_supported ? ['pip' as const] : []),
-      ...(input.platform === 'android_tauri' ? ['orientation' as const] : []),
-      'lock',
-    ]
-    : [
-      'sources',
-      'party',
-      ...(input.platform === 'desktop' ? ['pin' as const] : []),
-      ...(input.pip_supported ? ['pip' as const] : []),
-    ];
-
+  const top_right: TopControl[] = ['sources', 'party'];
+  if (mobile) top_right.push('lock');
   const bottom_right: BottomControl[] = [
-    ...(input.has_subtitles ? ['subtitles' as const] : []),
+    'subtitles',
     ...(input.has_episodes ? ['episodes' as const] : []),
     'settings',
     ...(input.platform === 'android_tauri' ? [] : ['fullscreen' as const]),

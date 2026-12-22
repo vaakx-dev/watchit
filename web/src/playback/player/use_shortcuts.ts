@@ -18,7 +18,9 @@ export type ShortcutActions = {
   toggle_pip?: () => void;
   step_speed?: (direction: -1 | 1) => void;
   nudge_subtitle?: (delta: number) => void;
+  toggle_stats: () => void;
   toggle_shortcuts?: () => void;
+  toggle_editor?: () => void;
   open_menu: (menu: Exclude<SettingsMenuPage, 'main'>) => void;
   toggle_subtitles: () => void;
   next: (() => void) | null;
@@ -39,6 +41,8 @@ function pressing(target: EventTarget | null, key: string) {
 
 function dispatch_shortcut(event: Pick<KeyboardEvent, 'key' | 'shiftKey'>, actions: ShortcutActions) {
   const key = event.key;
+  if (key === 'F10' && event.shiftKey) return actions.open_menu('advanced');
+  if (key === 'i' || key === 'I') return actions.toggle_stats();
   if (key === 'Escape') return actions.escape();
   if (key === '?') return actions.toggle_shortcuts ? actions.toggle_shortcuts() : 'unhandled';
   if (key === ' ' || key === 'k' || key === 'K') return actions.toggle_play();
@@ -53,6 +57,7 @@ function dispatch_shortcut(event: Pick<KeyboardEvent, 'key' | 'shiftKey'>, actio
   if (key === '>' && actions.step_speed) return actions.step_speed(1);
   if (key === '[' && actions.nudge_subtitle) return actions.nudge_subtitle(-SUBTITLE_OFFSET_STEP);
   if (key === ']' && actions.nudge_subtitle) return actions.nudge_subtitle(SUBTITLE_OFFSET_STEP);
+  if (key === 'E' && event.shiftKey && actions.toggle_editor) return actions.toggle_editor();
   if (key === 'N' && event.shiftKey && actions.next) return actions.next();
   if (key === 's' || key === 'S') return actions.open_menu('subtitles');
   if (key === 'a' || key === 'A') return actions.open_menu('audio');
@@ -72,8 +77,8 @@ function use_shortcuts(actions: ShortcutActions) {
       if (dispatch_shortcut(event, current.current) === 'unhandled') return;
       event.preventDefault();
     }
-    window.addEventListener('keydown', down);
-    return () => window.removeEventListener('keydown', down);
+    document.addEventListener('keydown', down);
+    return () => document.removeEventListener('keydown', down);
   }, []);
 }
 

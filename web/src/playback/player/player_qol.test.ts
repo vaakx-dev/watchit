@@ -43,10 +43,8 @@ describe('split-bar control placement and binge auto-skip preferences', () => {
       platform: 'desktop',
       touch: false,
       has_episodes: true,
-      has_subtitles: true,
-      pip_supported: true,
     });
-    expect(desktop_layout.top_right).toEqual(['sources', 'party', 'pin', 'pip']);
+    expect(desktop_layout.top_right).toEqual(['sources', 'party']);
     expect(desktop_layout.top_right).not.toContain('lock');
     expect(desktop_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings', 'fullscreen']);
 
@@ -54,31 +52,25 @@ describe('split-bar control placement and binge auto-skip preferences', () => {
       platform: 'android_tauri',
       touch: true,
       has_episodes: true,
-      has_subtitles: true,
-      pip_supported: true,
     });
-    expect(android_layout.top_right).toEqual(['sources', 'party', 'pip', 'orientation', 'lock']);
+    expect(android_layout.top_right).toEqual(['sources', 'party', 'lock']);
     expect(android_layout.bottom_right).toEqual(['subtitles', 'episodes', 'settings']);
 
     const touch_movie = player_control_placement({
       platform: 'web',
       touch: true,
       has_episodes: false,
-      has_subtitles: false,
-      pip_supported: false,
     });
     expect(touch_movie.top_right).toEqual(['sources', 'party', 'lock']);
-    expect(touch_movie.bottom_right).toEqual(['settings', 'fullscreen']);
+    expect(touch_movie.bottom_right).toEqual(['subtitles', 'settings', 'fullscreen']);
 
     const android_tv = player_control_placement({
       platform: 'android_tauri',
       touch: false,
       tv: true,
       has_episodes: true,
-      has_subtitles: true,
-      pip_supported: true,
     });
-    expect(android_tv.top_right).toEqual(['sources', 'party', 'pip']);
+    expect(android_tv.top_right).toEqual(['sources', 'party']);
     expect(android_tv.bottom_right).toEqual(['subtitles', 'episodes', 'settings']);
   });
 

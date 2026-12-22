@@ -27,7 +27,7 @@ function transfer_fixture(overrides: Partial<Transfer> = {}): Transfer {
 }
 
 describe('stage loading layout', () => {
-  it('hides touch center controls during initial startup so the status card is unobstructed', () => {
+  it('shows the status card throughout initial startup on touch screens', () => {
     const starting_torrent = stage_loading_layout({
       has_file: false,
       session: null,
@@ -42,7 +42,6 @@ describe('stage loading layout', () => {
     expect(starting_torrent).toEqual({
       message: 'Starting the torrent…',
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
 
@@ -60,7 +59,6 @@ describe('stage loading layout', () => {
     expect(preparing_session).toEqual({
       message: 'Preparing playback…',
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
 
@@ -78,7 +76,6 @@ describe('stage loading layout', () => {
     expect(torrent_before_first_frame).toEqual({
       message: 'Loading…',
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
   });
@@ -98,7 +95,6 @@ describe('stage loading layout', () => {
     expect(hud_shown).toEqual({
       message: 'Loading…',
       show_status_card: false,
-      show_center_controls: true,
       inline_buffering: true,
     });
 
@@ -116,7 +112,6 @@ describe('stage loading layout', () => {
     expect(hud_hidden).toEqual({
       message: 'Loading…',
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
 
@@ -134,7 +129,6 @@ describe('stage loading layout', () => {
     expect(local_buffering).toEqual({
       message: 'Loading…',
       show_status_card: false,
-      show_center_controls: true,
       inline_buffering: true,
     });
   });
@@ -153,7 +147,6 @@ describe('stage loading layout', () => {
     })).toEqual({
       message: null,
       show_status_card: false,
-      show_center_controls: true,
       inline_buffering: false,
     });
 
@@ -170,7 +163,6 @@ describe('stage loading layout', () => {
     })).toEqual({
       message: null,
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
 
@@ -187,7 +179,6 @@ describe('stage loading layout', () => {
     })).toEqual({
       message: 'Loading…',
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
 
@@ -204,7 +195,6 @@ describe('stage loading layout', () => {
     })).toEqual({
       message: 'Loading…',
       show_status_card: true,
-      show_center_controls: false,
       inline_buffering: false,
     });
   });

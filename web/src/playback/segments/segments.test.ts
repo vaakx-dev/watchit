@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   active_skip_segment,
-  auto_skipped_label,
   create_auto_skip_session,
   in_credits_segment,
   should_auto_skip,
@@ -51,8 +50,6 @@ describe('playback segments', () => {
     expect(should_auto_skip(recap, { auto_skip_intros: true, auto_skip_recaps: false })).toBe(false);
     expect(should_auto_skip(recap, { auto_skip_intros: false, auto_skip_recaps: true })).toBe(true);
     expect(should_auto_skip(credits, { auto_skip_intros: true, auto_skip_recaps: true })).toBe(false);
-    expect(auto_skipped_label('intro')).toBe('Skipped intro');
-    expect(auto_skipped_label('recap')).toBe('Skipped recap');
 
     const session = create_auto_skip_session();
     const prefs = { auto_skip_intros: true, auto_skip_recaps: true };

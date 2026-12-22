@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { QualityPreferences } from '../../settings/quality/api';
 import { apply_quality_preset, quality_preset_of } from '../../settings/quality/options';
-import { AUTO_PLAY_SECONDS, next_countdown_tick, should_run_countdown } from './countdown';
+import type { PlaybackSegment } from '../segments/segments';
+import { auto_next_decision, create_auto_next_session, type AutoNextInput } from './auto_next';
 import type { PrebufferStatus } from './preload_api';
 import {
   derive_preload_status,
@@ -77,20 +78,68 @@ describe('binge preload trigger and PrebufferStatus mapping', () => {
   });
 });
 
-describe('Up Next auto-play countdown', () => {
-  it('runs only when ended, auto-play enabled, next exists, and neither dismissed nor cancelled', () => {
-    expect(should_run_countdown({ auto_play: true, ended: true, dismissed: false, cancelled: false, has_next: true })).toBe(true);
-    expect(should_run_countdown({ auto_play: false, ended: true, dismissed: false, cancelled: false, has_next: true })).toBe(false);
-    expect(should_run_countdown({ auto_play: true, ended: false, dismissed: false, cancelled: false, has_next: true })).toBe(false);
-    expect(should_run_countdown({ auto_play: true, ended: true, dismissed: true, cancelled: false, has_next: true })).toBe(false);
-    expect(should_run_countdown({ auto_play: true, ended: true, dismissed: false, cancelled: true, has_next: true })).toBe(false);
-    expect(should_run_countdown({ auto_play: true, ended: true, dismissed: false, cancelled: false, has_next: false })).toBe(false);
+const CREDITS: PlaybackSegment[] = [
+  { kind: 'credits', start_secs: 2400, end_secs: 2520, source: 'chapters' },
+];
+
+function make_auto_next(overrides: Partial<AutoNextInput> = {}): AutoNextInput {
+  return {
+    enabled: true,
+    title_id: 'tt1:1:1',
+    session_id: 'session-1',
+    next_id: 'tt1:1:2',
+    time: 1200,
+    ended: false,
+    paused: false,
+    waiting: false,
+    dragging: false,
+    error: false,
+    loop: false,
+    sleep_at_end: false,
+    party_follower: false,
+    segments: CREDITS,
+    ...overrides,
+  };
+}
+
+describe('auto-next episode transitions', () => {
+  it('advances immediately when credits start or when markers arrive while already in credits', () => {
+    expect(auto_next_decision(make_auto_next({ time: 2399.9 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ time: 2400 }))).toEqual({ next_id: 'tt1:1:2', reason: 'credits' });
+    expect(auto_next_decision(make_auto_next({ time: 2440, segments: [] }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ time: 2440, segments: CREDITS }))).toEqual({ next_id: 'tt1:1:2', reason: 'credits' });
   });
 
-  it('decrements countdown cleanly and clamps at zero', () => {
-    let value = AUTO_PLAY_SECONDS;
-    for (let step = 0; step < AUTO_PLAY_SECONDS + 3; step++) value = next_countdown_tick(value);
-    expect(value).toBe(0);
+  it('falls back to advancing on episode end when no credits marker exists', () => {
+    expect(auto_next_decision(make_auto_next({ time: 2500, segments: [], ended: false }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ time: 2520, segments: [], ended: true, paused: true }))).toEqual({ next_id: 'tt1:1:2', reason: 'ended' });
+  });
+
+  it('does not advance when disabled, on final episodes, or when blocked by playback guards', () => {
+    expect(auto_next_decision(make_auto_next({ enabled: false, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ enabled: false, ended: true }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ next_id: null, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ next_id: 'tt1:1:1', time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ session_id: null, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ paused: true, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ waiting: true, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ dragging: true, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ error: true, ended: true }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ loop: true, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ sleep_at_end: true, time: 2405 }))).toBeNull();
+    expect(auto_next_decision(make_auto_next({ party_follower: true, time: 2405 }))).toBeNull();
+  });
+
+  it('fires at most once per episode session and respects manual suppression', () => {
+    const session = create_auto_next_session();
+    expect(session.evaluate(make_auto_next({ time: 2400 }))).toEqual({ next_id: 'tt1:1:2', reason: 'credits' });
+    expect(session.evaluate(make_auto_next({ time: 2405 }))).toBeNull();
+    expect(session.evaluate(make_auto_next({ time: 2520, ended: true }))).toBeNull();
+
+    session.reset();
+    session.suppress('tt1:1:2', 'session-2');
+    expect(session.evaluate(make_auto_next({ title_id: 'tt1:1:2', session_id: 'session-2', next_id: 'tt1:1:3', time: 2400 }))).toBeNull();
+    expect(session.evaluate(make_auto_next({ title_id: 'tt1:1:3', session_id: 'session-3', next_id: 'tt1:1:4', time: 2400 }))).toEqual({ next_id: 'tt1:1:4', reason: 'credits' });
   });
 });
 

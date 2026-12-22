@@ -1,5 +1,8 @@
-import { IS_DESKTOP } from '../../platform/platform';
+import { useState } from 'react';
+import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 import { set_binge_preferences, use_binge_preferences } from '../../playback/binge/preferences';
+import { reset_device_layout, resolve_device_kind } from '../../playback/player/layout/store';
+import { is_touch_player } from '../../playback/player/layout_controls';
 import { set_remaining_time, use_remaining_time } from '../../playback/player/remaining_time';
 import { SectionFrame } from '../controls/section_frame';
 import { SettingGroup } from '../controls/setting_group';
@@ -13,6 +16,13 @@ const PLAYER = IS_DESKTOP
 export function PlaybackSection() {
   const remaining = use_remaining_time();
   const binge = use_binge_preferences();
+  const [layout_reset_done, set_layout_reset_done] = useState(false);
+
+  function handle_reset_layout() {
+    const device = resolve_device_kind({ touch: is_touch_player(false), tv: false, android: IS_ANDROID_TAURI });
+    reset_device_layout(device, 'default');
+    set_layout_reset_done(true);
+  }
 
   return <SectionFrame title="Playback" intro={PLAYER}>
     <SettingGroup title="Binge watching">
@@ -20,7 +30,7 @@ export function PlaybackSection() {
         <Switch id="pre-download-next" label="Pre-download next episode" checked={binge.pre_download_next}
           on_change={pre_download_next => set_binge_preferences({ pre_download_next })} />
       </SettingRow>
-      <SettingRow id="auto-play-next" label="Auto-play next episode" hint="Automatically start the next episode after a 10-second countdown when an episode ends.">
+      <SettingRow id="auto-play-next" label="Auto-play next episode" hint="Automatically start the next episode as soon as credits begin, or when the episode ends.">
         <Switch id="auto-play-next" label="Auto-play next episode" checked={binge.auto_play_next}
           on_change={auto_play_next => set_binge_preferences({ auto_play_next })} />
       </SettingRow>
@@ -36,6 +46,11 @@ export function PlaybackSection() {
     <SettingGroup title="Controls">
       <SettingRow id="remaining-time" label="Show time left" hint="The player clock counts down instead of up. Saved on this device.">
         <Switch id="remaining-time" label="Show time left" checked={remaining} on_change={set_remaining_time} />
+      </SettingRow>
+      <SettingRow id="reset-player-layout" label="Player layout" hint="Restore default controls, timeline position, and appearance on this device.">
+        <button type="button" className="button secondary small" onClick={handle_reset_layout}>
+          {layout_reset_done ? 'Reset to default' : 'Reset layout'}
+        </button>
       </SettingRow>
     </SettingGroup>
   </SectionFrame>;

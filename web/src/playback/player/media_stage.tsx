@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
-import { FastForward, LockOpen, Pause, Play, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
+import { FastForward, LockOpen, RotateCcw, RotateCw, Sun, Volume2 } from 'lucide-react';
 import { read } from '../../catalog/client';
 import { episode_code } from '../../catalog/episodes';
 import type { EpisodeEntry, Title } from '../../catalog/types';
@@ -17,11 +17,12 @@ import {
   type ResizeMode,
 } from '../../platform/android_player';
 import { set_always_on_top } from '../../platform/desktop_bridge';
-import { IS_ANDROID_TAURI, IS_DESKTOP, PLATFORM } from '../../platform/platform';
+import { IS_ANDROID_TAURI, IS_DESKTOP } from '../../platform/platform';
 import { pc_media_stream_url } from '../../sync/api';
 import { framed } from '../../title_bar/frame';
 import type { SnapPointer } from '../../title_bar/use_snap_button';
 import { WindowControls } from '../../title_bar/window_controls';
+import { use_auto_next } from '../binge/use_auto_next';
 import { use_next_preload } from '../binge/use_next_preload';
 import { desktop } from '../engine/mpv_bridge';
 import { use_engine } from '../engine/use_engine';
@@ -30,7 +31,7 @@ import { PartyHud } from '../party/party_hud';
 import type { PartyController } from '../party/use_party';
 import { use_party_sync } from '../party/use_party_sync';
 import { use_progress_report } from '../progress/use_progress_report';
-import { auto_skipped_label, should_show_ending, skip_segment_label } from '../segments/segments';
+import { should_show_ending, skip_segment_label } from '../segments/segments';
 import { use_segments } from '../segments/use_segments';
 import { use_session } from '../session/use_session';
 import { source_key, source_label, type PlaySource } from '../sources/types';
@@ -39,9 +40,13 @@ import { use_stall_fallback } from '../sources/use_stall_fallback';
 import { external_subtitle_vtt_url, use_external_subtitles } from '../subtitles/external';
 import { Bezel } from './bezel';
 import { clock } from './clock';
-import { ControlBar } from './control_bar';
 import { ENDING_SECONDS, EndingCard } from './ending_card';
-import { is_touch_player, player_control_placement } from './layout_controls';
+import { CustomOverlay, type EditorTarget } from './layout/custom_overlay';
+import { LayoutEditor, type DragPayload } from './layout/layout_editor';
+import { resolve_device_kind, set_active_layout, use_device_layout } from './layout/store';
+import type { DeviceKind, DockZone, PlayerLayout, TimelinePlacement } from './layout/types';
+import './layout/layout_editor.css';
+import { is_touch_player } from './layout_controls';
 import { SettingsMenu, type SettingsMenuPage } from './settings_menu';
 import { ShortcutsModal } from './shortcuts_modal';
 import { use_sleep_timer } from './sleep_timer';
@@ -49,7 +54,7 @@ import { buffering_pill_text, stage_loading_layout, stage_locks_hud } from './st
 import { StageStatus } from './stage_status';
 import { StatsOverlay } from './stats_overlay';
 import { subtitle_css_vars, use_subtitle_style } from './subtitle_style';
-import { back_href, TopBar, TopUtilityPill } from './top_bar';
+import { back_href } from './top_bar';
 import { pointer_enters_rect, use_idle } from './use_idle';
 import { use_media_session } from './use_media_session';
 import { use_pip } from './use_pip';
@@ -75,7 +80,6 @@ type Props = {
   on_panel: (panel: Panel | null) => void;
 };
 
-const RESIZE_ORDER: readonly ResizeMode[] = ['fit', 'zoom', 'fill'];
 const HOLD_SPEED = 2;
 
 function use_transparent_window(active: boolean) {
@@ -88,6 +92,8 @@ function use_transparent_window(active: boolean) {
 
 export function MediaStage({ title, source, start, position, next, library, panel, party, has_episodes, fullscreen, switched_from, on_stall, on_panel }: Props) {
   const video = useRef<HTMLVideoElement>(null);
+  const stage_ref = useRef<HTMLDivElement>(null);
+  const drag_trigger_ref = useRef<((event: PointerEvent, payload: DragPayload) => void) | null>(null);
   const { style: subtitle_style, update: update_subtitle_style } = use_subtitle_style();
   const { file, transfer, error: source_error, retry: retry_source } = use_file_source(title.id, source);
   const playback = use_session(title.id, source.kind === 'pc' ? null : file, start);
@@ -122,8 +128,19 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const [resize_mode, set_resize_mode] = useState<ResizeMode>('fit');
   const [orientation_locked, set_orientation_locked] = useState(false);
   const [always_on_top, set_always_on_top_state] = useState(false);
+  const [loop, set_loop] = useState(false);
   const [stats_open, set_stats_open] = useState(false);
   const [shortcuts_open, set_shortcuts_open] = useState(false);
+  const [editing_layout, set_editing_layout] = useState(false);
+  const [editor_device, set_editor_device] = useState<DeviceKind | null>(null);
+  const [draft_layout, set_draft_layout] = useState<PlayerLayout | null>(null);
+  const [previewing_layout, set_previewing_layout] = useState(false);
+  const [selected_target, set_selected_target] = useState<EditorTarget>({ kind: 'global' });
+  const [drag_meta, set_drag_meta] = useState<{
+    dragging_id: string | null;
+    hover_zone: DockZone | TimelinePlacement | null;
+    hover_group_id: string | null;
+  }>({ dragging_id: null, hover_zone: null, hover_group_id: null });
   const [tv, set_tv] = useState(false);
   const [osd, set_osd] = useState<{ kind: 'brightness' | 'volume'; level: number } | null>(null);
   const [scrub, set_scrub] = useState<{ delta: number; target: number } | null>(null);
@@ -146,7 +163,12 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const has_file = file !== null || pc_session !== null;
   const error = source_error ?? playback.error ?? state.error;
   const touch = useMemo(() => is_touch_player(tv), [tv]);
-  const ending = should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
+  const detected_device = useMemo(() => resolve_device_kind({ touch, tv, android: IS_ANDROID_TAURI }), [touch, tv]);
+  const active_device = editing_layout && editor_device ? editor_device : detected_device;
+  const stored_device_layout = use_device_layout(active_device);
+  const active_layout = editing_layout && draft_layout ? draft_layout : stored_device_layout.active;
+  const active_edit_mode = editing_layout && !previewing_layout;
+  const ending = !loop && should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
   const loading_hud = stage_locks_hud({
     has_file,
     session,
@@ -157,7 +179,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     source_kind: source.kind,
     start: playback.start,
   });
-  const idle = use_idle(!locked && (state.paused || menu !== null || panel !== null || dragging || ending || loading_hud || shortcuts_open));
+  const idle = use_idle(!locked && (state.paused || menu !== null || panel !== null || dragging || ending || loading_hud || shortcuts_open || editing_layout));
   const captioned = framed && !fullscreen.active;
   const maximize_button = useRef<HTMLButtonElement>(null);
   const captioned_ref = useRef(captioned);
@@ -200,7 +222,6 @@ export function MediaStage({ title, source, start, position, next, library, pane
     idle.leave_region('window-controls');
     idle.leave_region('snap-button');
   }, [captioned, idle.leave_region]);
-  const go_next = () => { if (next) window.location.hash = `#/watch/${next.id}`; };
   const playing_ready = engine !== null && !state.waiting && !state.error;
   const next_id = next?.id ?? null;
   const preload = use_next_preload({
@@ -241,7 +262,50 @@ export function MediaStage({ title, source, start, position, next, library, pane
     if (party.state && party.can_control) party.send_intent('pause', state.time);
   }, [engine, party, state.time]);
 
-  const sleep_timer = use_sleep_timer(state.ended, pause_action);
+  const sleep_expire = useRef<() => void>(() => undefined);
+  const trigger_sleep_expire = useCallback(() => {
+    sleep_expire.current();
+  }, []);
+  const sleep_timer = use_sleep_timer(state.ended, trigger_sleep_expire);
+
+  const advance_to_next = useCallback((target_id: string) => {
+    engine?.pause();
+    window.location.hash = `#/watch/${target_id}`;
+  }, [engine]);
+
+  const auto_next = use_auto_next({
+    title_id: title.id,
+    session_id: engine && session ? session.id : null,
+    next_id,
+    time: state.time,
+    ended: state.ended,
+    paused: state.paused,
+    waiting: state.waiting,
+    dragging,
+    error: error !== null,
+    loop,
+    sleep_at_end: sleep_timer.mode === 'episode',
+    party_follower: party.state !== null && !party.can_control,
+    segments,
+    on_advance: advance_to_next,
+  });
+
+  sleep_expire.current = () => {
+    auto_next.suppress();
+    pause_action();
+  };
+
+  const go_next = () => {
+    if (!next || next.id === title.id) return;
+    auto_next.suppress();
+    window.location.hash = `#/watch/${next.id}`;
+  };
+
+  useEffect(() => {
+    if (!loop || !state.ended || !engine) return;
+    engine.seek(0);
+    engine.play();
+  }, [engine, loop, state.ended]);
 
   use_transparent_window(native_engine);
 
@@ -263,6 +327,12 @@ export function MediaStage({ title, source, start, position, next, library, pane
   }, []);
 
   useEffect(() => register_back_handler(() => {
+    if (editing_layout) {
+      set_editing_layout(false);
+      set_previewing_layout(false);
+      set_draft_layout(null);
+      return true;
+    }
     if (shortcuts_open) {
       set_shortcuts_open(false);
       return true;
@@ -281,7 +351,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     }
     window.location.hash = back_href(title);
     return true;
-  }), [locked, menu, on_panel, panel, shortcuts_open, title]);
+  }), [editing_layout, locked, menu, on_panel, panel, shortcuts_open, title]);
 
   const active_source_key = source_key(source);
   const stalled_source = on_stall !== null && !session ? JSON.stringify([title.id, active_source_key]) : null;
@@ -373,11 +443,8 @@ export function MediaStage({ title, source, start, position, next, library, pane
     set_bezel(current => ({ paused: !state.paused, count: (current?.count ?? 0) + 1 }));
     toggle_play();
   };
-  const toggle_subtitles = () => subtitles.select(subtitles.selected === null ? subtitles.options[0]?.id ?? null : null);
-
-  const cycle_resize = () => {
-    set_resize_mode(current => RESIZE_ORDER[(RESIZE_ORDER.indexOf(current) + 1) % RESIZE_ORDER.length] ?? 'fit');
-  };
+  const subtitles_active = subtitle_menu.selected !== null || external_menu.selected_id !== null;
+  const toggle_subtitles = () => subtitle_menu.select(subtitles_active ? null : subtitles.options[0]?.id ?? null);
 
   const toggle_orientation_lock = () => {
     set_orientation_locked(current => {
@@ -480,22 +547,62 @@ export function MediaStage({ title, source, start, position, next, library, pane
     on_next: go_next,
   });
 
+  function set_volume(level: number) {
+    if (level <= 0) return engine?.set_muted(true);
+    engine?.set_volume(Math.min(level, max_volume));
+  }
+
+  function adjust_volume(step: number) {
+    set_volume((state.muted ? 0 : state.volume) + step);
+  }
+
+  const open_editor = useCallback(() => {
+    set_menu(null);
+    on_panel(null);
+    set_shortcuts_open(false);
+    set_editor_device(detected_device);
+    set_draft_layout(null);
+    set_previewing_layout(false);
+    set_selected_target({ kind: 'global' });
+    set_editing_layout(true);
+  }, [detected_device, on_panel]);
+
+  const stop_playback = useCallback(() => {
+    pause_action();
+    seek(0);
+  }, [pause_action, seek]);
+
   use_shortcuts({
     toggle_play: toggle_play_with_bezel,
     seek_by: seconds => seek(state.time + seconds),
     seek_to: fraction => { if (duration) seek(duration * fraction); },
-    volume_by: step => engine?.set_volume(Math.min(Math.max((state.muted ? 0 : state.volume) + step, 0), max_volume)),
+    volume_by: adjust_volume,
     toggle_mute: () => engine?.set_muted(!state.muted),
     toggle_fullscreen: fullscreen.toggle,
     toggle_pip: pip.supported ? pip.toggle : undefined,
     step_speed: direction => show_prefs.set_speed(next_speed_step(show_prefs.speed, direction)),
     nudge_subtitle: delta => show_prefs.set_subtitle_offset(show_prefs.subtitle_offset + delta),
-    toggle_shortcuts: () => set_shortcuts_open(open => !open),
-    open_menu: name => set_menu(current => current === name ? null : name),
+    toggle_stats: () => set_stats_open(open => !open),
+    toggle_shortcuts: () => { set_menu(null); set_shortcuts_open(open => !open); },
+    toggle_editor: () => {
+      if (locked) return;
+      if (editing_layout) {
+        set_editing_layout(false);
+        set_previewing_layout(false);
+        set_draft_layout(null);
+      } else {
+        open_editor();
+      }
+    },
+    open_menu: name => { if (!locked && !shortcuts_open && !editing_layout) open_menu(menu === name ? null : name); },
     toggle_subtitles,
     next: next ? go_next : null,
     escape: () => {
-      if (shortcuts_open) set_shortcuts_open(false);
+      if (editing_layout) {
+        set_editing_layout(false);
+        set_previewing_layout(false);
+        set_draft_layout(null);
+      } else if (shortcuts_open) set_shortcuts_open(false);
       else if (menu) set_menu(null);
       else if (panel) on_panel(null);
       else if (fullscreen.active) fullscreen.toggle();
@@ -505,14 +612,6 @@ export function MediaStage({ title, source, start, position, next, library, pane
   });
 
   const stage_vars = useMemo(() => subtitle_css_vars(subtitle_style) as CSSProperties, [subtitle_style]);
-  const placement = useMemo(() => player_control_placement({
-    platform: PLATFORM,
-    touch,
-    tv,
-    has_episodes,
-    has_subtitles: subtitle_menu.options.length > 0,
-    pip_supported: pip.supported,
-  }), [has_episodes, pip.supported, subtitle_menu.options.length, touch, tv]);
 
   const open_menu = useCallback((next_menu: SettingsMenuPage | null) => {
     if (next_menu) on_panel(null);
@@ -527,6 +626,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
   useEffect(() => {
     set_menu(null);
     set_dismissed(false);
+    set_loop(false);
     applied_audio.current = null;
     applied_sub.current = null;
   }, [title.id, active_source_key]);
@@ -546,22 +646,35 @@ export function MediaStage({ title, source, start, position, next, library, pane
     source_kind: source.kind,
     start: playback.start,
   });
+  const retry = source.kind === 'pc' ? undefined : source_error ? retry_source : () => restart({});
   const switched_note = switched_from && `Switched to ${source_label(source)} · ${source_label(switched_from)} stalled`;
 
-  return <div className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
+  return <div ref={stage_ref} className="stage" style={stage_vars} data-idle={(!idle.shown || locked) || undefined} data-desktop={desktop || undefined}
+    data-editing={active_edit_mode || undefined}
     onPointerMove={idle.move} onPointerLeave={leave_stage}
     onWheel={event => {
+      if (active_edit_mode) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, [role="dialog"]')) return;
-      engine?.set_volume(Math.min(Math.max(state.volume + (event.deltaY < 0 ? 5 : -5), 0), max_volume));
+      if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, .le-layer, [role="dialog"]')) return;
+      adjust_volume(event.deltaY < 0 ? 5 : -5);
     }}>
     {!desktop && !IS_ANDROID_TAURI && <video key={video_key} ref={video} className="stage-video" data-resize={resize_mode} playsInline aria-label={`${title.title} video`} />}
-    <div className="stage-surface" {...clicks} onPointerDown={event => { set_menu(null); clicks.onPointerDown(event); }} />
+    <div className="stage-surface" {...(active_edit_mode ? {} : clicks)} onContextMenu={event => {
+      event.preventDefault();
+      if (!locked && !active_edit_mode && event.button === 2 && !('pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch')) open_menu('advanced');
+    }} onPointerDown={event => {
+      if (active_edit_mode) {
+        set_selected_target({ kind: 'global' });
+        return;
+      }
+      set_menu(null);
+      clicks.onPointerDown(event);
+    }} />
     {loading.show_status_card && <StageStatus message={loading.message} error={error} transfer={transfer}
       switched={switched_note}
       starting={loading.message !== null}
       on_sources={() => open_panel('sources')}
-      on_retry={source.kind === 'pc' ? undefined : source_error ? retry_source : () => restart({})} />}
+      on_retry={retry} />}
     {bezel && <Bezel key={bezel.count} paused={bezel.paused} />}
     {holding_speed && <div className="speed-hold-pill" role="status" aria-live="polite">
       <FastForward aria-hidden="true" />
@@ -588,46 +701,56 @@ export function MediaStage({ title, source, start, position, next, library, pane
     </button>}
     {stats_open && <StatsOverlay engine_kind={engine?.kind} state={state} session={session} transfer={transfer} on_close={() => set_stats_open(false)} />}
     {party.state && <PartyHud state={party.state} on_open={() => open_panel(panel === 'party' ? null : 'party')} />}
-    {!locked && <div className="player-overlay" data-shown={idle.shown || undefined}>
-      <div className="player-gradient top" />
-      <div className="player-gradient bottom" />
-      <div className="player-top-bar" data-tauri-drag-region={captioned ? 'deep' : undefined} {...top_bar_hover}>
-        <TopBar title={title}>
-          <TopUtilityPill
-            controls={placement.top_right}
-            sources_open={panel === 'sources'}
-            party_open={panel === 'party'}
-            party_active={party.state !== null}
-            always_on_top={always_on_top}
-            orientation_locked={orientation_locked}
-            pip={pip}
-            on_toggle_sources={() => open_panel(panel === 'sources' ? null : 'sources')}
-            on_toggle_party={() => open_panel(panel === 'party' ? null : 'party')}
-            on_toggle_always_on_top={toggle_always_on_top}
-            on_toggle_orientation_lock={toggle_orientation_lock}
-            on_lock_screen={() => { void native_haptic('medium'); set_menu(null); set_locked(true); reveal_unlock_hint(); }}
-          />
-        </TopBar>
-      </div>
-      {loading.show_center_controls && <div className="stage-center-controls" onPointerDown={event => event.stopPropagation()}>
-        <button type="button" className="stage-transport" aria-label="Seek back 10 seconds"
-          onClick={() => { void native_haptic('light'); seek(state.time - 10); }}>
-          <RotateCcw />
-        </button>
-        <button type="button" className="stage-transport stage-transport-play" aria-label={state.paused ? 'Play' : 'Pause'}
-          data-loading={loading.inline_buffering || undefined} onClick={toggle_play}>
-          {loading.inline_buffering
-            ? <span className="stage-transport-spinner" aria-hidden="true" />
-            : state.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
-        </button>
-        <button type="button" className="stage-transport" aria-label="Seek forward 10 seconds"
-          onClick={() => { void native_haptic('light'); seek(state.time + 10); }}>
-          <RotateCw />
-        </button>
-        {loading.inline_buffering && loading.message && <div className="stage-buffering-pill" role="status" aria-live="polite">
+    {!locked && <div className="player-overlay" data-shown={(idle.shown || editing_layout) || undefined}
+      onPointerDown={idle.wake}
+      onPointerMove={event => { if (event.pointerType === 'touch') idle.wake(); }}
+      onFocus={event => { if (event.target.matches(':focus-visible')) idle.enter_region('keyboard'); }}
+      onBlur={() => idle.leave_region('keyboard')}>
+      <CustomOverlay
+        layout={active_layout}
+        title={title}
+        state={state}
+        max_volume={max_volume}
+        duration={duration}
+        segments={segments}
+        subtitles_active={subtitles_active}
+        sleep_badge={sleep_timer.badge}
+        speed={show_prefs.speed}
+        has_episodes={has_episodes}
+        has_next={next !== null}
+        menu={menu}
+        panel={panel}
+        party_active={party.state !== null}
+        fullscreen={fullscreen}
+        pip={pip}
+        captioned={captioned}
+        editing={editing_layout}
+        previewing={previewing_layout}
+        selected={selected_target}
+        dragging_id={drag_meta.dragging_id}
+        hover_zone={drag_meta.hover_zone}
+        hover_group_id={drag_meta.hover_group_id}
+        top_bar_hover={top_bar_hover}
+        bottom_bar_hover={bottom_bar_hover}
+        on_menu={open_menu}
+        on_panel={open_panel}
+        on_toggle_play={toggle_play}
+        on_seek={seek}
+        on_seek_by={seconds => seek(state.time + seconds)}
+        on_stop={stop_playback}
+        on_next={go_next}
+        on_drag={set_dragging}
+        on_volume={set_volume}
+        on_mute={muted => engine?.set_muted(muted)}
+        on_lock_screen={() => { void native_haptic('medium'); set_menu(null); set_locked(true); reveal_unlock_hint(); }}
+        on_open_editor={open_editor}
+        on_select_target={set_selected_target}
+        on_drag_start={(event, payload) => drag_trigger_ref.current?.(event, payload)}
+      >
+        {loading.inline_buffering && loading.message && !active_edit_mode && <div className="stage-buffering-pill" role="status">
           <span className="stage-buffering-text">{buffering_pill_text({ message: loading.message, transfer, switched: switched_note })}</span>
         </div>}
-      </div>}
+      </CustomOverlay>
       {captioned && <WindowControls
         active={idle.shown}
         maximize_ref={maximize_button}
@@ -635,34 +758,37 @@ export function MediaStage({ title, source, start, position, next, library, pane
         on_pointer_leave={window_controls_hover.onPointerLeave}
         on_snap_pointer={sync_snap_pointer}
       />}
-      <div className="player-bottom" {...bottom_bar_hover}>
-        <ControlBar
-          state={state}
-          max_volume={max_volume}
-          duration={duration}
-          segments={segments}
-          subtitles={subtitle_menu}
-          sleep_badge={sleep_timer.badge}
-          menu={menu}
-          panel={panel}
-          bottom_controls={placement.bottom_right}
-          touch={touch}
-          show_bottom_play={!touch || ending}
-          next_label={next ? `Next episode, ${episode_code(next)}${preload.ready_for_instant_play ? ' · Ready for instant play' : ''}` : null}
-          next_ready={preload.ready_for_instant_play}
-          fullscreen={fullscreen}
-          on_menu={open_menu}
-          on_panel={open_panel}
-          on_toggle_play={toggle_play}
-          on_toggle_subtitles={toggle_subtitles}
-          on_next={go_next}
-          on_seek={seek}
-          on_drag={set_dragging}
-          on_volume={volume => engine?.set_volume(volume)}
-          on_mute={muted => engine?.set_muted(muted)}
-        />
-      </div>
     </div>}
+    {editing_layout && !locked && (
+      <LayoutEditor
+        device={active_device}
+        initial_layout={stored_device_layout.active}
+        touch={touch}
+        stage_ref={stage_ref}
+        on_change_device={next_device => {
+          set_editor_device(next_device);
+          set_draft_layout(null);
+          set_selected_target({ kind: 'global' });
+        }}
+        on_live_layout={set_draft_layout}
+        on_preview_change={set_previewing_layout}
+        on_done={committed => {
+          set_active_layout(active_device, committed);
+          set_editing_layout(false);
+          set_previewing_layout(false);
+          set_draft_layout(null);
+        }}
+        on_cancel={() => {
+          set_editing_layout(false);
+          set_previewing_layout(false);
+          set_draft_layout(null);
+        }}
+        selected={selected_target}
+        on_select={set_selected_target}
+        on_drag_meta={set_drag_meta}
+        drag_trigger_ref={drag_trigger_ref}
+      />
+    )}
     {menu && !locked && <SettingsMenu
       page={menu}
       audio={audio_menu}
@@ -677,27 +803,39 @@ export function MediaStage({ title, source, start, position, next, library, pane
       sleep_mode={sleep_timer.mode}
       stats_open={stats_open}
       source_label={source_label(source)}
+      playback_mode={session?.mode}
       touch={touch}
       on_speed={show_prefs.set_speed}
       on_audio_device={name => engine?.select_audio_device?.(name)}
       on_subtitle_style={update_subtitle_style}
-      on_cycle_resize={cycle_resize}
-      on_sleep_mode={sleep_timer.set_mode}
+      on_resize={set_resize_mode}
+      orientation_locked={orientation_locked}
+      on_toggle_orientation={IS_ANDROID_TAURI && !tv ? toggle_orientation_lock : undefined}
+      loop={loop}
+      on_toggle_loop={() => {
+        if (sleep_timer.mode === 'episode') sleep_timer.set_mode('off');
+        set_loop(current => !current);
+      }}
+      pip={pip}
+      always_on_top={always_on_top}
+      on_toggle_pin={IS_DESKTOP ? toggle_always_on_top : undefined}
+      on_retry={retry}
+      on_undo_skip={undo_skip ? () => { undo_auto_skip(); set_menu(null); } : undefined}
+      on_sleep_mode={mode => {
+        if (mode === 'episode') set_loop(false);
+        sleep_timer.set_mode(mode);
+      }}
       on_toggle_stats={() => set_stats_open(open => !open)}
       on_open_shortcuts={() => { set_menu(null); set_shortcuts_open(true); }}
+      on_customize_layout={open_editor}
       on_page={open_menu}
       on_sources={() => open_panel(panel === 'sources' ? null : 'sources')}
     />}
-    {undo_skip && !ending && !locked && <div className="undo-skip-pill" role="status" onPointerDown={event => event.stopPropagation()}>
-      <FastForward aria-hidden="true" />
-      <span>{auto_skipped_label(undo_skip.kind)}</span>
-      <button type="button" className="undo-skip-button" onClick={undo_auto_skip}>Undo</button>
-    </div>}
-    {skip && !undo_skip && !ending && !locked && <button type="button" className="skip-pill" onClick={() => seek(skip.end_secs)} onPointerDown={event => event.stopPropagation()}>
+    {skip && !ending && !locked && <button type="button" className="skip-pill" onClick={() => seek(skip.end_secs)} onPointerDown={event => event.stopPropagation()}>
       <FastForward aria-hidden="true" />
       <span>{skip_segment_label(skip.kind === 'recap' ? 'recap' : 'intro')}</span>
     </button>}
-    {ending && !locked && <EndingCard title={title} next={next} ended={state.ended} preload={preload} library={library} on_next={go_next} on_dismiss={() => set_dismissed(true)} />}
-    {shortcuts_open && <ShortcutsModal on_close={() => set_shortcuts_open(false)} />}
+    {ending && !auto_next.pending && !locked && <EndingCard title={title} next={next} ended={state.ended} preload={preload} library={library} on_next={go_next} on_dismiss={() => set_dismissed(true)} />}
+    {shortcuts_open && <ShortcutsModal pip_supported={pip.supported} on_close={() => set_shortcuts_open(false)} />}
   </div>;
 }

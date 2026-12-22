@@ -1,32 +1,40 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Activity,
   AudioLines,
-  Captions,
   Check,
   ChevronLeft,
   ChevronRight,
   Expand,
+  FastForward,
   Gauge,
   Globe,
   Keyboard,
   Layers,
   Moon,
+  PictureInPicture2,
+  Pin,
+  Repeat,
+  RotateCw,
+  SlidersHorizontal,
   Speaker,
   Type,
+  Undo2,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import type { ResizeMode } from '../../platform/android_player';
-import { use_drag_dismiss } from '../../ui/sheet/use_drag_dismiss';
 import { set_binge_preferences, use_binge_preferences } from '../binge/preferences';
 import { format_speed, format_subtitle_offset, PLAYBACK_SPEEDS } from '../engine/subtitle_offset';
 import type { AudioDevice } from '../engine/types';
 import type { ExternalSubtitle } from '../subtitles/external';
 import { SLEEP_OPTIONS, sleep_mode_label, type SleepMode } from './sleep_timer';
 import { SUBTITLE_OPACITIES, SUBTITLE_POSITIONS, SUBTITLE_SIZES, type SubtitleStyle } from './subtitle_style';
+import type { PipState } from './use_pip';
 import type { TrackMenu } from './use_tracks';
+import './settings_menu.css';
 
-export type SettingsMenuPage = 'main' | 'audio' | 'audio_device' | 'subtitles' | 'sub_style' | 'speed' | 'sleep';
+export type SettingsMenuPage = 'main' | 'advanced' | 'troubleshoot' | 'auto_skip' | 'resize' | 'audio' | 'audio_device' | 'subtitles' | 'sub_style' | 'speed' | 'sleep';
 
 export interface SubtitleTimingControls {
   offset: number;
@@ -56,20 +64,35 @@ type Props = {
   sleep_mode: SleepMode;
   stats_open: boolean;
   source_label: string;
+  playback_mode?: string;
   touch?: boolean;
   on_speed: (speed: number) => void;
   on_audio_device?: (name: string) => void;
   on_subtitle_style: (patch: Partial<SubtitleStyle>) => void;
-  on_cycle_resize: () => void;
+  on_resize: (mode: ResizeMode) => void;
+  orientation_locked: boolean;
+  on_toggle_orientation?: () => void;
+  loop: boolean;
+  on_toggle_loop: () => void;
+  pip: PipState;
+  always_on_top: boolean;
+  on_toggle_pin?: () => void;
+  on_retry?: () => void;
+  on_undo_skip?: () => void;
   on_sleep_mode: (mode: SleepMode) => void;
   on_toggle_stats: () => void;
   on_open_shortcuts: () => void;
+  on_customize_layout?: () => void;
   on_page: (page: SettingsMenuPage | null) => void;
   on_sources: () => void;
 };
 
 const TITLES: Record<SettingsMenuPage, string> = {
   main: 'Settings',
+  advanced: 'Advanced tools',
+  troubleshoot: 'Troubleshoot',
+  auto_skip: 'Auto-skip',
+  resize: 'Aspect / Zoom',
   audio: 'Audio track',
   audio_device: 'Audio output',
   subtitles: 'Subtitles',
@@ -78,22 +101,42 @@ const TITLES: Record<SettingsMenuPage, string> = {
   sleep: 'Sleep timer',
 };
 
-const RESIZE_LABELS: Record<ResizeMode, string> = {
-  fit: 'Fit',
-  zoom: 'Zoom',
-  fill: 'Fill',
-};
+const RESIZE_MODES: readonly ResizeMode[] = ['fit', 'zoom', 'fill'];
+const SIZE_LABELS = { small: 'S', normal: 'M', large: 'L', xl: 'XL' };
+
+function capitalize(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
 
 function selected_label(menu: TrackMenu, fallback: string) {
   return menu.options.find(option => option.id === menu.selected)?.label ?? fallback;
 }
 
-function MainItem({ icon: Glyph, label, value, on_click }: { icon: LucideIcon; label: string; value: string; on_click: () => void }) {
-  return <button type="button" role="menuitem" className="settings-item" aria-haspopup="true" onClick={on_click}>
+interface MenuItemProps {
+  icon: LucideIcon;
+  label: string;
+  value?: string;
+  shortcut?: string;
+  checked?: boolean;
+  submenu?: boolean;
+  on_click: () => void;
+}
+
+function MenuItem({ icon: Glyph, label, value, shortcut, checked, submenu, on_click }: MenuItemProps) {
+  return <button type="button" role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={checked}
+    className="settings-item" aria-haspopup={submenu} onClick={on_click}>
     <span className="settings-icon"><Glyph /></span>
     <span className="settings-label">{label}</span>
-    <span className="settings-value">{value}<ChevronRight /></span>
+    {shortcut && <kbd>{shortcut}</kbd>}
+    {!shortcut && <span className="settings-value"><span>{value}</span>{submenu && <ChevronRight />}</span>}
   </button>;
+}
+
+function PageHeader({ title, on_back }: { title: string; on_back: () => void }) {
+  return <div className="settings-header">
+    <button type="button" className="settings-back" aria-label="Back" onClick={on_back}><ChevronLeft /></button>
+    <h2>{title}</h2>
+  </div>;
 }
 
 function AutoSkipRow({ label, checked, on_toggle }: { label: string; checked: boolean; on_toggle: () => void }) {
@@ -103,63 +146,56 @@ function AutoSkipRow({ label, checked, on_toggle }: { label: string; checked: bo
   </button>;
 }
 
-function AutoSkipSection() {
+function AutoSkipPage({ on_back, on_undo }: { on_back: () => void; on_undo?: () => void }) {
   const binge = use_binge_preferences();
-  const active = [
-    binge.auto_skip_intros && 'Intro',
-    binge.auto_skip_recaps && 'Recap',
-    binge.auto_play_next && 'Next',
-  ].filter(Boolean);
-
-  return <div className="settings-autoskip">
-    <div className="settings-autoskip-head">
-      <span>Auto-Skip</span>
-      <span className="settings-autoskip-summary">{active.length ? active.join(' · ') : 'Off'}</span>
+  return <>
+    <PageHeader title={TITLES.auto_skip} on_back={on_back} />
+    <div className="settings-list">
+      <AutoSkipRow label="Auto-skip intros" checked={binge.auto_skip_intros}
+        on_toggle={() => set_binge_preferences({ auto_skip_intros: !binge.auto_skip_intros })} />
+      <AutoSkipRow label="Auto-skip recaps" checked={binge.auto_skip_recaps}
+        on_toggle={() => set_binge_preferences({ auto_skip_recaps: !binge.auto_skip_recaps })} />
+      <AutoSkipRow label="Auto-play next episode" checked={binge.auto_play_next}
+        on_toggle={() => set_binge_preferences({ auto_play_next: !binge.auto_play_next })} />
+      {on_undo && <MenuItem icon={Undo2} label="Undo last skip" on_click={on_undo} />}
     </div>
-    <AutoSkipRow label="Auto-skip intros" checked={binge.auto_skip_intros}
-      on_toggle={() => set_binge_preferences({ auto_skip_intros: !binge.auto_skip_intros })} />
-    <AutoSkipRow label="Auto-skip recaps" checked={binge.auto_skip_recaps}
-      on_toggle={() => set_binge_preferences({ auto_skip_recaps: !binge.auto_skip_recaps })} />
-    <AutoSkipRow label="Auto-play next episode" checked={binge.auto_play_next}
-      on_toggle={() => set_binge_preferences({ auto_play_next: !binge.auto_play_next })} />
+  </>;
+}
+
+function MainPage(props: Props) {
+  const { audio, audio_devices, speed, subtitle_timing, subtitle_style, resize_mode, sleep_mode, on_page } = props;
+  const binge = use_binge_preferences();
+  const active = [binge.auto_skip_intros && 'Intro', binge.auto_skip_recaps && 'Recap'].filter(Boolean);
+  const style = SIZE_LABELS[subtitle_style.size] + ' · ' + format_subtitle_offset(subtitle_timing.offset);
+  return <div className="settings-list">
+    <MenuItem submenu icon={Gauge} label={TITLES.speed} value={speed === 1 ? 'Normal' : format_speed(speed)} on_click={() => on_page('speed')} />
+    {(audio.options.length > 0 || audio_devices.length > 0) && <MenuItem submenu icon={AudioLines} label={TITLES.audio} value={selected_label(audio, 'Default')} on_click={() => on_page('audio')} />}
+    <MenuItem submenu icon={Type} label={TITLES.sub_style} value={style} on_click={() => on_page('sub_style')} />
+    <MenuItem submenu icon={Expand} label={TITLES.resize} value={capitalize(resize_mode)} on_click={() => on_page('resize')} />
+    <MenuItem submenu icon={Moon} label={TITLES.sleep} value={sleep_mode_label(sleep_mode)} on_click={() => on_page('sleep')} />
+    <MenuItem submenu icon={FastForward} label={TITLES.auto_skip} value={active.join(' · ') || 'Off'} on_click={() => on_page('auto_skip')} />
+    {props.on_customize_layout && <MenuItem icon={SlidersHorizontal} label="Customize player" shortcut={props.touch ? undefined : 'Shift+E'} on_click={props.on_customize_layout} />}
   </div>;
 }
 
-function MainPage(props: Omit<Props, 'page' | 'on_speed'>) {
-  const {
-    audio, audio_devices, audio_device, subtitles, external_subtitles, speed, subtitle_timing,
-    subtitle_style, resize_mode, sleep_mode, stats_open, source_label, on_page, on_sources,
-    on_cycle_resize, on_toggle_stats, on_open_shortcuts,
-  } = props;
-  const active_external = external_subtitles.items.find(item => item.id === external_subtitles.selected_id);
-  const sub_label = active_external?.label ?? selected_label(subtitles, 'Off');
-  const sub_active = active_external !== undefined || subtitles.selected !== null;
-  const sub_value = sub_active && subtitle_timing.offset !== 0
-    ? `${sub_label} · ${format_subtitle_offset(subtitle_timing.offset)}`
-    : sub_label;
-  const device_label = audio_devices.find(device => device.name === audio_device)?.description ?? 'Default';
-
+function AdvancedPage(props: Props) {
+  const { loop, pip, always_on_top, stats_open, touch, on_page, on_toggle_pin } = props;
   return <div className="settings-list">
-    <AutoSkipSection />
-    <MainItem icon={Gauge} label="Playback speed" value={format_speed(speed)} on_click={() => on_page('speed')} />
-    <MainItem icon={Captions} label="Subtitles" value={sub_value} on_click={() => on_page('subtitles')} />
-    <MainItem icon={Type} label="Subtitle style" value={subtitle_style.size.toUpperCase()} on_click={() => on_page('sub_style')} />
-    {audio.options.length > 1 && <MainItem icon={AudioLines} label="Audio track" value={selected_label(audio, '')} on_click={() => on_page('audio')} />}
-    {audio_devices.length > 0 && <MainItem icon={Speaker} label="Audio output" value={device_label} on_click={() => on_page('audio_device')} />}
-    <MainItem icon={Expand} label="Aspect / Zoom" value={RESIZE_LABELS[resize_mode]} on_click={on_cycle_resize} />
-    <MainItem icon={Moon} label="Sleep timer" value={sleep_mode_label(sleep_mode)} on_click={() => on_page('sleep')} />
-    <MainItem icon={Layers} label="Source" value={source_label} on_click={on_sources} />
-    <MainItem icon={Activity} label="Stats for Nerds" value={stats_open ? 'On' : 'Off'} on_click={() => { on_toggle_stats(); on_page(null); }} />
-    {!props.touch && <MainItem icon={Keyboard} label="Shortcuts" value="?" on_click={() => { on_page(null); on_open_shortcuts(); }} />}
+    <div className="settings-tools-heading"><strong>{TITLES.advanced}</strong><span>{touch ? 'Hold gear' : 'Right-click · Shift+F10'}</span></div>
+    <MenuItem icon={Repeat} label="Loop video" checked={loop} value={loop ? 'On' : 'Off'} on_click={props.on_toggle_loop} />
+    {pip.supported && <MenuItem icon={PictureInPicture2} label={pip.active ? 'Exit mini player' : 'Mini player'} shortcut={touch ? undefined : 'P'}
+      on_click={() => { pip.toggle(); on_page(null); }} />}
+    {on_toggle_pin && <MenuItem icon={Pin} label="Pin on top" checked={always_on_top} value={always_on_top ? 'On' : 'Off'} on_click={on_toggle_pin} />}
+    <MenuItem icon={Activity} label="Stats for nerds" checked={stats_open} shortcut={touch ? undefined : 'I'} on_click={() => { props.on_toggle_stats(); on_page(null); }} />
+    <MenuItem submenu icon={Wrench} label={TITLES.troubleshoot} value={capitalize(props.playback_mode ?? props.source_label)} on_click={() => on_page('troubleshoot')} />
+    {props.on_customize_layout && <MenuItem icon={SlidersHorizontal} label="Customize player" shortcut={touch ? undefined : 'Shift+E'} on_click={props.on_customize_layout} />}
+    {!touch && <MenuItem icon={Keyboard} label="Shortcuts" shortcut="?" on_click={props.on_open_shortcuts} />}
   </div>;
 }
 
 function SpeedPage({ speed, on_speed, on_back, on_close }: { speed: number; on_speed: (speed: number) => void; on_back: () => void; on_close: () => void }) {
   return <>
-    <div className="settings-header">
-      <button type="button" className="settings-back" aria-label="Back to settings" onClick={on_back}><ChevronLeft /></button>
-      <h2>{TITLES.speed}</h2>
-    </div>
+    <PageHeader title={TITLES.speed} on_back={on_back} />
     <div className="settings-list">
       {PLAYBACK_SPEEDS.map(rate => <button type="button" role="menuitemradio" className="settings-option" key={rate} aria-checked={rate === speed}
         onClick={() => { on_speed(rate); on_close(); }}>
@@ -172,10 +208,7 @@ function SpeedPage({ speed, on_speed, on_back, on_close }: { speed: number; on_s
 
 function SleepPage({ mode, on_select, on_back, on_close }: { mode: SleepMode; on_select: (mode: SleepMode) => void; on_back: () => void; on_close: () => void }) {
   return <>
-    <div className="settings-header">
-      <button type="button" className="settings-back" aria-label="Back to settings" onClick={on_back}><ChevronLeft /></button>
-      <h2>{TITLES.sleep}</h2>
-    </div>
+    <PageHeader title={TITLES.sleep} on_back={on_back} />
     <div className="settings-list">
       {SLEEP_OPTIONS.map(option => <button type="button" role="menuitemradio" className="settings-option" key={String(option.mode)} aria-checked={option.mode === mode}
         onClick={() => { on_select(option.mode); on_close(); }}>
@@ -194,10 +227,7 @@ function AudioDevicePage({ devices, selected, on_select, on_back, on_close }: {
   on_close: () => void;
 }) {
   return <>
-    <div className="settings-header">
-      <button type="button" className="settings-back" aria-label="Back to settings" onClick={on_back}><ChevronLeft /></button>
-      <h2>{TITLES.audio_device}</h2>
-    </div>
+    <PageHeader title={TITLES.audio_device} on_back={on_back} />
     <div className="settings-list">
       {devices.map(device => {
         const checked = device.name === selected;
@@ -217,10 +247,7 @@ function SubtitleStylePage({ style, on_update, on_back }: {
   on_back: () => void;
 }) {
   return <>
-    <div className="settings-header">
-      <button type="button" className="settings-back" aria-label="Back to settings" onClick={on_back}><ChevronLeft /></button>
-      <h2>{TITLES.sub_style}</h2>
-    </div>
+    <PageHeader title={TITLES.sub_style} on_back={on_back} />
     <div className="settings-style-body">
       <div className="settings-style-group">
         <span className="settings-timing-label">Size</span>
@@ -266,12 +293,12 @@ function SubtitleTimingBar({ timing }: { timing: SubtitleTimingControls }) {
   </div>;
 }
 
-function TrackPage({ title, menu, allow_off, external, timing, on_back, on_close }: {
+function TrackPage({ title, menu, allow_off, external, children, on_back, on_close }: {
   title: string;
   menu: TrackMenu;
   allow_off: boolean;
   external?: ExternalSubtitleMenu;
-  timing?: SubtitleTimingControls;
+  children?: ReactNode;
   on_back: () => void;
   on_close: () => void;
 }) {
@@ -279,11 +306,9 @@ function TrackPage({ title, menu, allow_off, external, timing, on_back, on_close
   const external_active = external?.selected_id ?? null;
 
   return <>
-    <div className="settings-header">
-      <button type="button" className="settings-back" aria-label="Back to settings" onClick={on_back}><ChevronLeft /></button>
-      <h2>{title}</h2>
-    </div>
+    <PageHeader title={title} on_back={on_back} />
     <div className="settings-list">
+      {children}
       {options.map(option => {
         const checked = external_active === null && option.id === menu.selected;
         return <button type="button" role="menuitemradio" className="settings-option" key={option.id ?? 'off'} aria-checked={checked}
@@ -306,8 +331,16 @@ function TrackPage({ title, menu, allow_off, external, timing, on_back, on_close
         })}
       </>}
     </div>
-    {timing && <SubtitleTimingBar timing={timing} />}
   </>;
+}
+
+function navigate_menu(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  event.preventDefault();
+  const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+  const current = buttons.findIndex(button => button === document.activeElement);
+  const step = event.key === 'ArrowUp' ? -1 : 1;
+  buttons[(current + step + buttons.length) % buttons.length]?.focus();
 }
 
 export function SettingsMenu(props: Props) {
@@ -315,26 +348,47 @@ export function SettingsMenu(props: Props) {
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const target = panel.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel.current?.querySelector<HTMLElement>('button');
+    const target = panel.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ?? panel.current?.querySelector<HTMLElement>('button');
     target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
   }, [page]);
 
   const back = () => on_page('main');
   const close = () => on_page(null);
-  const drag_dismiss = use_drag_dismiss(close);
+  const device = props.audio_devices.find(item => item.name === props.audio_device)?.description ?? 'Default';
   return <>
-    <div className="settings-scrim" data-layout={props.touch ? 'sheet' : 'popover'} aria-hidden="true"
-      onPointerDown={event => { event.stopPropagation(); close(); }} />
-    <div ref={panel} className="settings-menu" data-layout={props.touch ? 'sheet' : 'popover'} role="menu" aria-label={TITLES[page]}
+    <div className="settings-scrim" aria-hidden="true" onPointerDown={event => { event.stopPropagation(); close(); }} />
+    <div ref={panel} className="settings-menu" data-page={page} onKeyDown={navigate_menu} role="menu" aria-label={TITLES[page]}
       onPointerDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
-      {props.touch && <div className="settings-sheet-handle" {...drag_dismiss}><span className="sheet-handle-bar" aria-hidden="true" /></div>}
       {page === 'main' && <MainPage {...props} />}
+      {page === 'advanced' && <AdvancedPage {...props} />}
+      {page === 'auto_skip' && <AutoSkipPage on_back={back} on_undo={props.on_undo_skip} />}
+      {page === 'troubleshoot' && <>
+        <PageHeader title={TITLES.troubleshoot} on_back={() => on_page('advanced')} />
+        <div className="settings-list">
+          {props.on_retry && <MenuItem icon={RotateCw} label="Retry playback" on_click={() => { close(); props.on_retry?.(); }} />}
+          <MenuItem submenu icon={Layers} label="Change source" value={props.source_label} on_click={props.on_sources} />
+        </div>
+      </>}
+      {page === 'resize' && <>
+        <PageHeader title={TITLES.resize} on_back={back} />
+        <div className="settings-list">
+          {RESIZE_MODES.map(mode => <button key={mode} type="button" role="menuitemradio" className="settings-option"
+            aria-checked={mode === props.resize_mode} onClick={() => { props.on_resize(mode); close(); }}>
+            {mode === props.resize_mode && <Check />}{capitalize(mode)}
+          </button>)}
+          {props.on_toggle_orientation && <MenuItem icon={RotateCw} label="Lock orientation" checked={props.orientation_locked}
+            value={props.orientation_locked ? 'On' : 'Off'} on_click={props.on_toggle_orientation} />}
+        </div>
+      </>}
       {page === 'speed' && <SpeedPage speed={speed} on_speed={on_speed} on_back={back} on_close={close} />}
       {page === 'sleep' && <SleepPage mode={props.sleep_mode} on_select={props.on_sleep_mode} on_back={back} on_close={close} />}
-      {page === 'audio_device' && <AudioDevicePage devices={props.audio_devices} selected={props.audio_device} on_select={props.on_audio_device} on_back={back} on_close={close} />}
-      {page === 'sub_style' && <SubtitleStylePage style={props.subtitle_style} on_update={props.on_subtitle_style} on_back={back} />}
-      {page === 'subtitles' && <TrackPage title={TITLES.subtitles} menu={subtitles} allow_off external={external_subtitles} timing={subtitle_timing} on_back={back} on_close={close} />}
-      {page === 'audio' && <TrackPage title={TITLES.audio} menu={audio} allow_off={false} on_back={back} on_close={close} />}
+      {page === 'audio_device' && <AudioDevicePage devices={props.audio_devices} selected={props.audio_device} on_select={props.on_audio_device} on_back={() => on_page('audio')} on_close={close} />}
+      {page === 'sub_style' && <><SubtitleStylePage style={props.subtitle_style} on_update={props.on_subtitle_style} on_back={back} /><SubtitleTimingBar timing={subtitle_timing} /></>}
+      {page === 'subtitles' && <TrackPage title={TITLES.subtitles} menu={subtitles} allow_off external={external_subtitles} on_back={close} on_close={close} />}
+      {page === 'audio' && <TrackPage title={TITLES.audio} menu={audio} allow_off={false} on_back={back} on_close={close}>
+        {props.audio_devices.length > 0 && <MenuItem submenu icon={Speaker} label={TITLES.audio_device} value={device} on_click={() => on_page('audio_device')} />}
+      </TrackPage>}
     </div>
   </>;
 }
