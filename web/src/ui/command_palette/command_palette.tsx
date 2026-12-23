@@ -14,6 +14,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
+import { catalog_url } from '../../catalog/api';
 import { read, send } from '../../catalog/client';
 import type { CatalogEntry, CatalogPage } from '../../catalog/types';
 import { register_back_handler } from '../../navigation/back_handler';
@@ -64,9 +65,11 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void read<CatalogPage>(`/api/search?q=${encodeURIComponent(trimmed)}`, controller.signal)
+      void read<CatalogPage>(catalog_url({ query: trimmed, sort: 'relevance', page: 1 }), controller.signal)
         .then(data => set_results(data.items.slice(0, 6)))
-        .catch(() => undefined);
+        .catch(() => {
+          if (!controller.signal.aborted) set_results([]);
+        });
     }, 180);
     return () => {
       window.clearTimeout(timer);

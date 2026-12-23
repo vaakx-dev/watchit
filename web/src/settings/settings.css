@@ -157,7 +157,9 @@ main:has(> .settings) { container-type: size; }
   .settings-side { position: static; height: auto; overflow-y: visible; padding: 12px 0 24px; background: transparent; border-right: 0; }
   .settings-side .page-title { padding: 0 4px; }
   .rail-divider { display: none; }
-  .settings[data-picked="true"] .settings-side, .settings[data-picked="false"] .settings-content { display: none; }
+  .settings[data-picked="true"][data-searching="false"] .settings-side, .settings[data-picked="false"][data-searching="false"] .settings-content { display: none; }
+  .settings[data-searching="true"] .settings-side { padding-bottom: 12px; }
+  .settings[data-searching="true"] .settings-nav, .settings[data-searching="true"] .settings-canvas > .settings-back { display: none; }
   .settings-content { padding: 0 0 32px; background: transparent; }
   .settings-drill { animation: settings-drill-in .15s cubic-bezier(.22, 1, .36, 1); }
   .settings-canvas > .settings-back { display: inline-flex; margin-top: var(--space-3); }

@@ -3,18 +3,43 @@ import { Search, X } from 'lucide-react';
 import { search_route } from '../navigation/route';
 import { remember_search } from '../search/recent/api';
 import { typing } from '../ui/typing';
+import {
+  clear_search_input,
+  create_search_field_state,
+  flush_search_input,
+  should_schedule_search_sync,
+  sync_search_route,
+  update_search_input,
+  type SearchNavigation,
+  type SearchTransition,
+} from './search_state';
 
 const TYPING_DELAY = 250;
 
+function apply_navigation(navigation: SearchNavigation | null) {
+  if (!navigation) return;
+  if (navigation.mode === 'push') {
+    window.location.hash = navigation.hash;
+  } else {
+    window.location.replace(navigation.hash);
+  }
+}
+
 export function SearchField({ query }: { query: string | null }) {
   const input = useRef<HTMLInputElement>(null);
-  const [text, set_text] = useState(query ?? '');
-  const [shown_query, set_shown_query] = useState(query);
+  const [field, set_field] = useState(() => create_search_field_state(query));
   const [focused, set_focused] = useState(false);
 
-  if (query !== shown_query) {
-    set_shown_query(query);
-    if ((query ?? '') !== text) set_text(query ?? '');
+  const synced = sync_search_route(field, query);
+  if (synced !== field) set_field(synced);
+
+  const field_ref = useRef(synced);
+  field_ref.current = synced;
+
+  function commit(transition: SearchTransition) {
+    field_ref.current = transition.state;
+    set_field(transition.state);
+    apply_navigation(transition.navigation);
   }
 
   useEffect(() => {
@@ -32,28 +57,36 @@ export function SearchField({ query }: { query: string | null }) {
     return () => window.removeEventListener('keydown', focus);
   }, []);
 
+  const needs_sync = should_schedule_search_sync(synced);
+
   useEffect(() => {
-    if (query === null || text === query) return;
-    const timer = setTimeout(() => window.location.replace(search_route(text)), TYPING_DELAY);
+    if (!needs_sync) return;
+    const timer = setTimeout(() => {
+      commit(flush_search_input(field_ref.current, window.location.hash));
+    }, TYPING_DELAY);
     return () => clearTimeout(timer);
-  }, [text, query]);
+  }, [needs_sync, synced.text, synced.shown_query]);
 
   function change(value: string) {
-    set_text(value);
-    if (query === null) window.location.hash = search_route(value);
+    commit(update_search_input(field_ref.current, value, window.location.hash));
   }
 
   function clear() {
-    set_text('');
-    if (query !== null) window.location.replace(search_route(''));
+    commit(clear_search_input(field_ref.current, window.location.hash));
   }
 
-  return <form className="search-field-row" role="search" data-active={focused || text !== '' || undefined} onSubmit={event => {
+  const { text } = synced;
+
+  return <form className="search-field-row" role="search" data-tauri-drag-region="false" data-active={focused || text !== '' || undefined} onSubmit={event => {
     event.preventDefault();
+    commit(flush_search_input(field_ref.current, window.location.hash));
     if (text.trim()) void remember_search(text);
     input.current?.blur();
   }}>
-    <div className="search-field">
+    <div className="search-field" onClick={event => {
+      if (event.target instanceof Element && event.target.closest('button, input')) return;
+      input.current?.focus();
+    }}>
       <Search />
       <label className="sr-only" htmlFor="search-input">Search titles</label>
       <input ref={input} id="search-input" value={text} name="q" type="search" enterKeyHint="search"

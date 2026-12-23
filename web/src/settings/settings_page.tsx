@@ -36,7 +36,7 @@ export function SettingsPage({ section, ...context }: SettingsContext & { sectio
     set_query('');
   }
 
-  return <div className="settings" data-picked={section !== null || trimmed.length > 0}>
+  return <div className="settings" data-picked={section !== null} data-searching={trimmed.length > 0}>
     <aside className="settings-side">
       <h1 className="page-title">Settings</h1>
       <SectionNav current={current.id} query={query} context={context} on_query={set_query} on_select_section={select_section} />
