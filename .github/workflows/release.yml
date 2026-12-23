@@ -15,11 +15,11 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_12: |-
-        - Added a Pin on top button to the desktop player controls and restored it automatically for saved desktop layouts.
-        - Replaced the default desktop browser right-click menu with Watchit's player menu on the video stage while preserving native text editing menus.
-        - Grouped online subtitles by language with numbered versions and refreshed the player settings menu.
-        - Added live player layout preset switching and customization in Settings > Playback, and standardized Home navigation labels.
+      NOTES_0_5_13: |-
+        - Preserved rapid search typing from non-search screens, fixed click-to-focus on the header search bar, and restored live catalog results in the Command Palette.
+        - Kept the mobile Settings search bar visible while filtering settings.
+        - Cleaned up workspace state ownership across web, server, desktop, and mobile, and trimmed the README to the current workspace layout.
+        - Hardened embedded server tests and added isolated headless browser search verification in CI.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -75,7 +75,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.12' && env.NOTES_0_5_12 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.13' && env.NOTES_0_5_13 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
