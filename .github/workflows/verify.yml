@@ -40,9 +40,29 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Run server Rust tests
         run: cargo test --locked --workspace --exclude watchit-desktop
+
+      - name: Build web bundle and server binary for isolated search verification
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+          cargo build --locked --bin watchit-server
+
+      - name: Verify realistic search typing and results in isolated headless browser
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm --prefix "$RUNNER_TEMP/pw" install --no-save playwright-core
+          CHROME_PATH="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_PATH"
+          CHROME_PATH="$CHROME_PATH" PLAYWRIGHT_DIR="$RUNNER_TEMP/pw" \
+            node server/app/tests/search-flow.mjs target/debug/watchit-server web/dist
 
   windows:
     runs-on: windows-latest
