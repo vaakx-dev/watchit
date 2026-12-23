@@ -51,14 +51,14 @@ function seed_catalog(data_dir) {
   try {
     const now = Date.now();
     const insert = db.prepare(`
-      INSERT INTO titles (id, kind, title, search, year, genres, anime, popularity, detail, updated_at, verified_at)
+      INSERT OR REPLACE INTO titles (id, kind, title, search, year, genres, anime, popularity, detail, updated_at, verified_at)
       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
     `);
     insert.run(
-      'tt1160419',
+      'tt9900101',
       'movie',
-      'Dune',
-      'dune',
+      'Kestrel Horizon',
+      'kestrel horizon',
       2021,
       '["Sci-Fi"]',
       100,
@@ -67,10 +67,10 @@ function seed_catalog(data_dir) {
       now,
     );
     insert.run(
-      'tt2543164',
+      'tt9900102',
       'movie',
-      'Arrival',
-      'arrival',
+      'Solstice Harbor',
+      'solstice harbor',
       2016,
       '["Sci-Fi"]',
       90,
@@ -109,14 +109,14 @@ async function verify_browser(origin, session) {
     const search_input = page.locator('#search-input');
     await search_field.waitFor({ state: 'visible', timeout: 15000 });
     await search_field.click({ position: { x: 12, y: 12 } });
-    await page.keyboard.type('dune', { delay: 15 });
+    await page.keyboard.type('kestrel', { delay: 15 });
 
-    await page.waitForFunction(() => window.location.hash === '#/search?q=dune', { timeout: 10000 });
-    assert.equal(await search_input.inputValue(), 'dune');
+    await page.waitForFunction(() => window.location.hash === '#/search?q=kestrel', { timeout: 10000 });
+    assert.equal(await search_input.inputValue(), 'kestrel');
 
     const results = page.locator('.search-results');
-    await results.getByText('Dune', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
-    assert.equal(await results.getByText('Arrival', { exact: true }).count(), 0);
+    await results.getByText('Kestrel Horizon', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await results.getByText('Solstice Harbor', { exact: true }).count(), 0);
 
     await page.locator('.search-clear').click();
     await page.waitForFunction(() => window.location.hash === '#/search', { timeout: 10000 });
@@ -127,10 +127,10 @@ async function verify_browser(origin, session) {
     await page.keyboard.press('Control+k');
     const palette_input = page.getByLabel('Command palette search');
     await palette_input.waitFor({ state: 'visible', timeout: 10000 });
-    await palette_input.pressSequentially('arrival', { delay: 15 });
+    await palette_input.pressSequentially('solstice', { delay: 15 });
 
     const palette_list = page.locator('.palette-list');
-    await palette_list.getByRole('option', { name: /Arrival/ }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await palette_list.getByRole('option', { name: /Solstice Harbor/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     assert.deepEqual(invalid_search_requests, []);
     console.log('search-flow: header typing, search results, clear, and command palette verified');
   } finally {
