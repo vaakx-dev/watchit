@@ -49,6 +49,7 @@ async function create_session(origin) {
 function seed_catalog(data_dir) {
   const db = new DatabaseSync(join(data_dir, 'watchit.sqlite'));
   try {
+    db.exec('PRAGMA busy_timeout = 10000;');
     const now = Date.now();
     const insert = db.prepare(`
       INSERT OR REPLACE INTO titles (id, kind, title, search, year, genres, anime, popularity, detail, updated_at, verified_at)
