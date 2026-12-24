@@ -15,11 +15,10 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_13: |-
-        - Preserved rapid search typing from non-search screens, fixed click-to-focus on the header search bar, and restored live catalog results in the Command Palette.
-        - Kept the mobile Settings search bar visible while filtering settings.
-        - Cleaned up workspace state ownership across web, server, desktop, and mobile, and trimmed the README to the current workspace layout.
-        - Hardened embedded server tests and added isolated headless browser search verification in CI.
+      NOTES_0_5_14: |-
+        - Added profile region selection in onboarding and Settings > Appearance, resolving regional titles across browse, search, library, rankings, shelves, and sync.
+        - Restored scroll positions and view state across back and forward navigation on Discover, Search, Library, Downloads, and Settings.
+        - Added download storage budget checks with low-space warnings and cleanup prompts, plus improved torrent metadata and recovery scheduling.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -75,7 +74,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.13' && env.NOTES_0_5_13 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.14' && env.NOTES_0_5_14 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
