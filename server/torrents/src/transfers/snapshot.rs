@@ -48,6 +48,7 @@ pub fn snapshot(entry: &Entry) -> Transfer {
         return Transfer {
             state: State::Moving,
             error: None,
+            storage_block: None,
             verification_progress: None,
             stalled_since: None,
             download_bps: 0,
@@ -104,6 +105,7 @@ pub fn snapshot(entry: &Entry) -> Transfer {
         kind: entry.record.kind,
         state,
         error: error(entry, &progress, state),
+        storage_block: (state == State::Queued).then(|| entry.slot.storage_block()).flatten(),
         files,
         size_bytes: progress.size_bytes,
         downloaded_bytes: progress.downloaded_bytes,

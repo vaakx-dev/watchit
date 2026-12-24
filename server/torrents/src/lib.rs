@@ -42,6 +42,7 @@ pub fn router(torrents: Torrents) -> Router {
         )
         .route("/api/torrents/storage", get(transfers::routes::storage))
         .route("/api/torrents/storage/clean", post(transfers::routes::clean_storage))
+        .route("/api/torrents/storage/check", post(transfers::routes::check_storage_budget))
         .route("/api/torrents/{info_hash}/{file_index}/raw", get(media::raw::raw))
         .route("/api/transfers", get(transfers::routes::list).post(transfers::routes::create))
         .route("/api/transfers/magnet", post(transfers::routes::add_magnet))
@@ -72,6 +73,10 @@ pub fn export_types(config: &Config) -> Result<(), ExportError> {
     transfers::storage::PinStatus::export_all(config)?;
     transfers::storage::StorageSummary::export_all(config)?;
     transfers::storage::StorageCleanResult::export_all(config)?;
+    transfers::storage::BudgetCheckRequest::export_all(config)?;
+    queue::BudgetCheck::export_all(config)?;
+    queue::BudgetStatus::export_all(config)?;
+    transfers::model::StorageBlock::export_all(config)?;
     followed::FollowedShow::export_all(config)?;
     followed::routes::FollowedShows::export_all(config)?;
     followed::routes::FollowPatch::export_all(config)?;

@@ -3,6 +3,7 @@ import { CatalogStatus } from '../../catalog/components/status';
 import { plural } from '../../catalog/kinds';
 import type { CatalogKind } from '../../catalog/types';
 import { discover_route } from '../../navigation/route';
+import { use_entry_state } from '../../navigation/scroll';
 import { use_downloaded_title_ids } from '../../torrents/transfer_store';
 import { EmptyState } from '../../ui/empty_state';
 import { NearEnd } from '../../ui/near_end';
@@ -49,7 +50,7 @@ function Results({ first, query, view, library, only_ids, show_all }: {
   only_ids: ReadonlySet<string> | null;
   show_all: () => void;
 }) {
-  const [pages, set_pages] = useState(1);
+  const [pages, set_pages] = use_entry_state(`mine:pages:${query.shelf}:${query.kind}:${query.sort}`, 1);
   const more = () => set_pages(count => count + 1);
   const list_class = view === 'grid' ? 'myshows-grid' : 'myshows-list';
   if (!first) return <div className={list_class} role="status" aria-label="Loading titles"><Loading view={view} /></div>;
@@ -65,10 +66,10 @@ function Results({ first, query, view, library, only_ids, show_all }: {
 }
 
 export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) {
-  const [kind, set_kind] = useState<CatalogKind>('all');
-  const [sorts, set_sorts] = useState<Partial<Record<Shelf, LibrarySort>>>({});
-  const [views, set_views] = useState<Partial<Record<Shelf, View>>>({});
-  const [downloaded_only, set_downloaded_only] = useState(false);
+  const [kind, set_kind] = use_entry_state<CatalogKind>('mine:kind', 'all');
+  const [sorts, set_sorts] = use_entry_state<Partial<Record<Shelf, LibrarySort>>>('mine:sorts', {});
+  const [views, set_views] = use_entry_state<Partial<Record<Shelf, View>>>('mine:views', {});
+  const [downloaded_only, set_downloaded_only] = use_entry_state('mine:downloaded_only', false);
   const filter_ids = use_downloaded_title_ids(downloaded_only);
   const sort = sorts[shelf] ?? default_sort(shelf);
   const view = views[shelf] ?? default_view(shelf);
@@ -88,8 +89,8 @@ export function MyShows({ shelf, library }: { shelf: Shelf; library: Library }) 
         on_toggle_downloaded={() => set_downloaded_only(value => !value)}
       />
       <Tools kind={kind} sort={sort} sort_set={sort !== default_sort(shelf)} view={view} on_kind={set_kind}
-        on_sort={next => set_sorts({ ...sorts, [shelf]: next })}
-        on_view={next => set_views({ ...views, [shelf]: next })} />
+        on_sort={next => set_sorts(current => ({ ...current, [shelf]: next }))}
+        on_view={next => set_views(current => ({ ...current, [shelf]: next }))} />
       <div className="myshows-body">
         {resource.status === 'error'
           ? <CatalogStatus error={resource.error} retry={retry} />

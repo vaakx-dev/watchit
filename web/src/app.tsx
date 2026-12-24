@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { install_back_handler } from './navigation/back_handler';
 import { parse_deep_link } from './navigation/deep_link';
-import { ensure_pop_listener, restore_scroll_position, save_scroll_position } from './navigation/scroll';
+import { ensure_navigation_listeners, restore_navigation_scroll, use_navigation_entry } from './navigation/scroll';
 import { use_history_shortcuts } from './navigation/use_history_shortcuts';
 import { listen_deep_link, take_pending_deep_link } from './platform/android_player';
 import { listen_desktop_file_drop, listen_desktop_open_url, take_pending_launch_args } from './platform/desktop_bridge';
@@ -17,12 +17,14 @@ import { catalog_url, use_title } from './catalog/api';
 import { use_saved_title } from './sync/use_pc_media';
 import { preload_page, read } from './catalog/client';
 import type { EpisodePage, TitleResult } from './catalog/types';
+import { BudgetHost } from './downloads/budget/budget_host';
 import { ReadyNotifications } from './downloads/notify/ready_notifications';
 import type { ContinuePage } from './library/types';
 import { use_library } from './library/use_library';
 import { use_library_refresh } from './library/use_library_refresh';
 import { parse_route, use_route } from './navigation/route';
 import { complete_onboarding, is_onboarding_pending } from './onboarding/state';
+import { subscribe_region_changed } from './region/regions';
 import { ProfilePicker } from './profiles/profile_picker';
 import type { Profile } from './profiles/types';
 import { Header } from './shell/header';
@@ -74,11 +76,15 @@ function RouteFallback({ view }: { view: string }) {
 
 export function App({ profile, profiles, on_profiles_changed }: Props) {
   const route = use_route();
+  const navigation_entry = use_navigation_entry();
   use_history_shortcuts(framed);
   const library = use_library();
   const main = useRef<HTMLElement>(null);
   const { resource, retry } = use_title('id' in route ? route.id : undefined);
   use_library_refresh(library, retry);
+  useEffect(() => subscribe_region_changed(() => {
+    library.retry();
+  }), [library.retry]);
   const [last_watch, set_last_watch] = useState<TitleResult | null>(null);
   const [palette_open, set_palette_open] = useState(false);
   const [shortcuts_open, set_shortcuts_open] = useState(false);
@@ -133,7 +139,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const searching = route.view === 'search';
 
   useEffect(() => {
-    ensure_pop_listener();
+    ensure_navigation_listeners();
     return install_back_handler();
   }, []);
 
@@ -200,12 +206,15 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     show_toast({ message });
   }), []);
 
+  useLayoutEffect(() => {
+    if (watching) return;
+    return restore_navigation_scroll(navigation_entry);
+  }, [navigation_entry.id, navigation_entry.kind, watching]);
+
   useEffect(() => {
     if (watching) return;
-    restore_scroll_position(route_key);
     const target = searching ? document.getElementById('search-input') : main.current;
     target?.focus({ preventScroll: true });
-    return () => { save_scroll_position(route_key); };
   }, [route_key, searching, watching]);
 
   useEffect(() => {
@@ -252,6 +261,7 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     </main>
     {!watching && <TabBar route={route} />}
     <ReadyNotifications />
+    <BudgetHost route={route} />
     <ContextMenuHost />
     {(palette_open || shortcuts_open) && <Suspense fallback={null}>
       {palette_open && <CommandPalette open={palette_open} on_close={() => set_palette_open(false)} on_open_shortcuts={() => set_shortcuts_open(true)} />}

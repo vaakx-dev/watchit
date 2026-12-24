@@ -19,7 +19,7 @@ export function DownloadingRow({ transfer, place, reorder }: { transfer: Transfe
   return <DownloadRow
     lead={<Poster src={title?.artwork ?? ''} name={name} href={href} />}
     name={<><a href={href}>{name}</a>{episode && <span className="download-episode">{episode}</span>}</>}
-    sub={<StatusText narrow={narrow_parts(transfer, place)} wide={wide_parts(transfer, place, quality)} />}
+    sub={<StatusText narrow={narrow_parts(transfer, place, label)} wide={wide_parts(transfer, place, quality, label)} />}
     detail={transfer_detail(transfer)}
     meta={meta_lines(transfer).map(line => <span key={line}>{line}</span>)}
     progress={transfer.state === 'queued' || transfer.state === 'error' ? undefined : transfer}

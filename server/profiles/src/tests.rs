@@ -73,6 +73,7 @@ fn cannot_delete_or_demote_last_admin_until_another_admin_exists() {
         &ProfilePatch {
             name: None,
             is_admin: Some(false),
+            region: None,
         },
     )
     .err()
@@ -88,6 +89,7 @@ fn cannot_delete_or_demote_last_admin_until_another_admin_exists() {
         &ProfilePatch {
             name: None,
             is_admin: Some(true),
+            region: None,
         },
     )
     .unwrap();
@@ -99,6 +101,7 @@ fn cannot_delete_or_demote_last_admin_until_another_admin_exists() {
         &ProfilePatch {
             name: None,
             is_admin: Some(false),
+            region: None,
         },
     )
     .unwrap();
@@ -190,6 +193,7 @@ fn seeded_profile_operations_always_preserve_an_admin() {
                         &ProfilePatch {
                             name: None,
                             is_admin: Some(!target.is_admin),
+                            region: None,
                         },
                     );
                 }
@@ -409,9 +413,9 @@ fn viewer_cache_expires_entries_evicts_at_capacity_and_rejects_stale_stores() {
     let digest_a = [1u8; 32];
     let digest_b = [2u8; 32];
     let digest_c = [3u8; 32];
-    let viewer_a = Viewer { profile: 1, admin: true };
-    let viewer_b = Viewer { profile: 2, admin: false };
-    let viewer_c = Viewer { profile: 3, admin: false };
+    let viewer_a = Viewer { profile: 1, admin: true, region: None };
+    let viewer_b = Viewer { profile: 2, admin: false, region: None };
+    let viewer_c = Viewer { profile: 3, admin: false, region: None };
 
     let LookupResult::Miss { generation } = cache.lookup_session(&digest_a, base) else {
         panic!("expected initial miss");
@@ -576,7 +580,7 @@ fn profiles_cache_invalidates_immediately_on_logout_switch_revoke_update_delete_
 
         let _ = pin::change(
             State(profiles.clone()),
-            Viewer { profile: alice.id, admin: true },
+            Viewer { profile: alice.id, admin: true, region: None },
             ConnectInfo(client),
             session_headers(&switched.token),
             ProfileId(alice.id),
@@ -592,11 +596,12 @@ fn profiles_cache_invalidates_immediately_on_logout_switch_revoke_update_delete_
 
         let _ = profile_mod::update(
             State(profiles.clone()),
-            Viewer { profile: alice.id, admin: true },
+            Viewer { profile: alice.id, admin: true, region: None },
             ProfileId(bob.id),
             JsonBody(ProfilePatch {
                 name: None,
                 is_admin: Some(true),
+                region: None,
             }),
         )
         .await
@@ -606,11 +611,12 @@ fn profiles_cache_invalidates_immediately_on_logout_switch_revoke_update_delete_
 
         let _ = profile_mod::update(
             State(profiles.clone()),
-            Viewer { profile: alice.id, admin: true },
+            Viewer { profile: alice.id, admin: true, region: None },
             ProfileId(bob.id),
             JsonBody(ProfilePatch {
                 name: None,
                 is_admin: Some(false),
+                region: None,
             }),
         )
         .await
@@ -620,7 +626,7 @@ fn profiles_cache_invalidates_immediately_on_logout_switch_revoke_update_delete_
 
         let _ = profile_mod::delete(
             State(profiles.clone()),
-            Viewer { profile: alice.id, admin: true },
+            Viewer { profile: alice.id, admin: true, region: None },
             ProfileId(bob.id),
             JsonBody(DeleteProfile {
                 confirm: "Bob".to_owned(),
@@ -720,7 +726,7 @@ fn concurrent_revoke_and_lookup_never_resurrect_revoked_session() {
             } else {
                 let _ = pin::change(
                     State(profiles.clone()),
-                    Viewer { profile: alice.id, admin: true },
+                    Viewer { profile: alice.id, admin: true, region: None },
                     ConnectInfo(client),
                     session_headers(&session_b.token),
                     ProfileId(alice.id),

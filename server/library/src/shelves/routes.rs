@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use watchit_catalog::MediaKind;
-use watchit_core::{AppResult, Viewer, json_cached};
+use watchit_core::{AppResult, Viewer, effective_region, json_cached};
 
 use super::items::build_items;
 use super::query::{LibrarySort, Shelf, continue_page, counts, shelf_page};
@@ -15,6 +15,7 @@ pub async fn page(State(library): State<Library>, viewer: Viewer, headers: Heade
     let sort = params.choice("sort", "recent", LibrarySort::parse, "Invalid library sort.")?;
     let kind = params.kind()?;
     let number = params.page()?;
+    let region = effective_region(viewer, &headers);
     let catalog = library.catalog.clone();
     let page = library
         .db
@@ -26,7 +27,7 @@ pub async fn page(State(library): State<Library>, viewer: Viewer, headers: Heade
             } else {
                 shelf_page(conn, viewer.profile, shelf, kind, sort, number)?
             };
-            let (items, artwork_status) = build_items(conn, &catalog, viewer.profile, &rows)?;
+            let (items, artwork_status) = build_items(conn, &catalog, viewer.profile, &rows, region)?;
             Ok(LibraryPage {
                 items,
                 page: number,
@@ -43,12 +44,13 @@ pub async fn page(State(library): State<Library>, viewer: Viewer, headers: Heade
 pub async fn continuing(State(library): State<Library>, viewer: Viewer, headers: HeaderMap, params: Params) -> AppResult<Response> {
     let kind = params.kind()?;
     let number = params.page()?;
+    let region = effective_region(viewer, &headers);
     let catalog = library.catalog.clone();
     let page = library
         .db
         .run(move |conn| {
             let (rows, has_next) = continue_page(conn, viewer.profile, kind, number)?;
-            let (items, artwork_status) = build_items(conn, &catalog, viewer.profile, &rows)?;
+            let (items, artwork_status) = build_items(conn, &catalog, viewer.profile, &rows, region)?;
             for item in items.iter().filter(|item| item.title.kind == MediaKind::Series && item.seasons.is_some()) {
                 catalog.episodes_pending(conn, &item.title.id)?;
             }

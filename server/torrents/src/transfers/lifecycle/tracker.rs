@@ -284,7 +284,7 @@ async fn metadata_peer_retries_the_same_hash_without_a_second_announce() {
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let source = Trackers::Magnet(vec![format!("http://{}/announce?key={SECRET}", tracker.local_addr().unwrap())]);
     let session = transfers.session.clone();
-    let metadata = tokio::spawn(async move { resolve(&session, &hash, &source, Default::default()).await });
+    let metadata = tokio::spawn(async move { resolve(&session, &hash, &source, &[], Default::default()).await });
     reply_with_peer(&tracker, &peer).await;
     let (_connection, _handshake) = timeout(WAIT, retry_peer(&peer)).await.unwrap();
     assert!(timeout(Duration::from_millis(100), announce(&tracker)).await.is_err());

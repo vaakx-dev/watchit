@@ -39,14 +39,19 @@ pub fn create(conn: &Connection, profile: i64) -> AppResult<String> {
 pub(crate) fn viewer_by_digest(conn: &Connection, digest: &[u8; 32]) -> AppResult<Option<Viewer>> {
     let hash = hex::encode(digest);
     let mut query = conn.prepare_cached(
-        "SELECT s.profile_id, p.is_admin, s.last_used_at
+        "SELECT s.profile_id, p.is_admin, p.region, s.last_used_at
          FROM sessions s
          JOIN profiles p ON p.id = s.profile_id
          WHERE s.token_hash = ?",
     )?;
-    let Some((profile, admin, last_used_at)) = query
+    let Some((profile, admin, region, last_used_at)) = query
         .query_row([&hash], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?, row.get::<_, i64>(2)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
         })
         .optional()?
     else {
@@ -57,7 +62,11 @@ pub(crate) fn viewer_by_digest(conn: &Connection, digest: &[u8; 32]) -> AppResul
         conn.prepare_cached("UPDATE sessions SET last_used_at = ? WHERE token_hash = ?")?
             .execute(params![now, hash])?;
     }
-    Ok(Some(Viewer { profile, admin }))
+    Ok(Some(Viewer {
+        profile,
+        admin,
+        region: region.as_deref().and_then(watchit_core::Region::parse),
+    }))
 }
 
 #[cfg(test)]

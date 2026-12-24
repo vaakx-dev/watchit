@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { responses } from '../cache/responses';
+import { get_region_revision, subscribe_region_changed } from '../region/regions';
 import { clear_fresh, error_message, HttpError, peek_fresh, read, read_fresh, request } from './client';
 import type { ArtworkStatus, CatalogEntry, CatalogPage, CatalogQuery, EpisodeNavigation, EpisodePage, ImportStatus, RelatedTitles, TitleResult } from './types';
 
@@ -25,16 +26,17 @@ function initial<T extends object>(url: string | null, cache: boolean): Resource
 
 export function use_resource<T extends object>(url: string | null, { cache = true } = {}) {
   const [revision, set_revision] = useState(0);
+  const region_revision = useSyncExternalStore(subscribe_region_changed, get_region_revision, get_region_revision);
   const [result, set_result] = useState(() => ({ url, resource: initial<T>(url, cache), failures: 0 }));
 
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
     set_result(previous => previous.url === url && previous.resource.status === 'ready' ? previous : { url, resource: initial<T>(url, cache), failures: 0 });
-    if (!cache && revision > 0) clear_fresh(url);
+    if (!cache && (revision > 0 || region_revision > 0)) clear_fresh(url);
     const load = cache
       ? read<T>(url, controller.signal)
-      : revision === 0
+      : revision === 0 && region_revision === 0
         ? read_fresh<T>(url, controller.signal)
         : request<T>(url, { signal: controller.signal });
     void load.then(data => {
@@ -53,7 +55,7 @@ export function use_resource<T extends object>(url: string | null, { cache = tru
       });
     });
     return () => controller.abort();
-  }, [url, revision, cache]);
+  }, [url, revision, region_revision, cache]);
 
   const resource = result.url === url ? result.resource : initial<T>(url, cache);
   const retry = useCallback(() => set_revision(value => value + 1), []);

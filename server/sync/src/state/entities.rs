@@ -28,6 +28,8 @@ struct ProfilePayload {
     created_at: String,
     is_admin: bool,
     avatar_seed: i64,
+    #[serde(default)]
+    region: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -162,17 +164,32 @@ fn resolve_profile_id(conn: &Connection, profile_name: &str) -> AppResult<Option
     .map_err(AppError::from)
 }
 
+fn has_profile_region_column(conn: &Connection) -> AppResult<bool> {
+    let mut statement = conn.prepare("PRAGMA table_info(profiles)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(columns.iter().any(|column| column == "region"))
+}
+
 fn collect_profiles(conn: &Connection, live: &mut LiveEntities) -> AppResult<()> {
     if !table_exists(conn, "profiles")? {
         return Ok(());
     }
-    let mut statement = conn.prepare("SELECT name, created_at, is_admin, avatar_seed FROM profiles")?;
+    let has_region = has_profile_region_column(conn)?;
+    let sql = if has_region {
+        "SELECT name, created_at, is_admin, avatar_seed, region FROM profiles"
+    } else {
+        "SELECT name, created_at, is_admin, avatar_seed, NULL FROM profiles"
+    };
+    let mut statement = conn.prepare(sql)?;
     let rows = statement.query_map([], |row| {
         Ok(ProfilePayload {
             name: row.get(0)?,
             created_at: row.get(1)?,
             is_admin: row.get::<_, i64>(2)? != 0,
             avatar_seed: row.get(3)?,
+            region: row.get(4)?,
         })
     })?;
     for row in rows {
@@ -515,11 +532,24 @@ fn apply_profile(conn: &Connection, record: &SyncRecord) -> AppResult<()> {
     let Some(payload) = decode_payload::<ProfilePayload>(record)? else {
         return Ok(());
     };
+    let has_region = has_profile_region_column(conn)?;
     match resolve_profile_id(conn, &payload.name)? {
+        Some(id) if has_region => {
+            conn.execute(
+                "UPDATE profiles SET name = ?1, is_admin = ?2, avatar_seed = ?3, region = ?4 WHERE id = ?5",
+                params![payload.name, i64::from(payload.is_admin), payload.avatar_seed, payload.region, id],
+            )?;
+        }
         Some(id) => {
             conn.execute(
                 "UPDATE profiles SET name = ?1, is_admin = ?2, avatar_seed = ?3 WHERE id = ?4",
                 params![payload.name, i64::from(payload.is_admin), payload.avatar_seed, id],
+            )?;
+        }
+        None if has_region => {
+            conn.execute(
+                "INSERT INTO profiles (name, created_at, is_admin, avatar_seed, region) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![payload.name, payload.created_at, i64::from(payload.is_admin), payload.avatar_seed, payload.region],
             )?;
         }
         None => {

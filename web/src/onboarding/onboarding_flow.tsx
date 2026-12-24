@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check } from 'lucide-react';
 import { awaiting_items, use_title } from '../catalog/api';
+import { error_message } from '../catalog/client';
 import {
   create_onboarding_home_preferences,
   save_home_preferences,
@@ -9,10 +10,13 @@ import {
 import { use_trending } from '../catalog/use_trending';
 import type { Library } from '../library/use_library';
 import type { PresetId } from '../playback/player/layout/types';
+import { update_profile } from '../profiles/api';
 import type { Profile } from '../profiles/types';
+import { effective_region, notify_region_changed, type RegionCode } from '../region/regions';
 import { Brand } from '../shell/brand';
 import { framed } from '../title_bar/frame';
 import { WindowStrip } from '../title_bar/window_strip';
+import { show_toast } from '../ui/toast/toast_store';
 import { HomeLayoutStep } from './home_layout_step';
 import {
   commit_onboarding_player_preset,
@@ -47,8 +51,31 @@ export function OnboardingFlow({
     create_onboarding_home_preferences().rows.map(row => ({ ...row })),
   );
   const [selected_preset, set_selected_preset] = useState<PresetId | null>(null);
+  const [region, set_region] = useState<RegionCode>(() => effective_region(profile.region));
+  const [saving_region, set_saving_region] = useState(false);
   const [finishing, set_finishing] = useState(false);
   const preset = selected_preset ?? initial_onboarding_preset(player_device);
+
+  useEffect(() => {
+    set_region(effective_region(profile.region));
+  }, [profile.id, profile.region]);
+
+  async function handle_region_change(next: RegionCode) {
+    if (saving_region || next === region) return;
+    const previous = region;
+    set_region(next);
+    set_saving_region(true);
+    try {
+      await update_profile(profile.id, { region: next });
+      notify_region_changed();
+      on_profile_changed();
+    } catch (cause: unknown) {
+      set_region(previous);
+      show_toast({ message: error_message(cause, 'Could not update region.') });
+    } finally {
+      set_saving_region(false);
+    }
+  }
 
   const trending = use_trending({});
   const catalog_items = trending.resource.status === 'ready' ? trending.resource.data.items : [];
@@ -85,6 +112,11 @@ export function OnboardingFlow({
     if (finishing) return;
     set_finishing(true);
     try {
+      if (commit_player && profile.region !== region) {
+        await update_profile(profile.id, { region });
+        notify_region_changed();
+        on_profile_changed();
+      }
       save_home_preferences(profile.id, {
         featured_banner,
         rows,
@@ -94,6 +126,8 @@ export function OnboardingFlow({
         await commit_onboarding_player_preset(selected_preset, player_device);
       }
       on_complete();
+    } catch (cause: unknown) {
+      show_toast({ message: error_message(cause, 'Could not finish setup.') });
     } finally {
       set_finishing(false);
     }
@@ -161,6 +195,9 @@ export function OnboardingFlow({
             profile={profile}
             device={layout_device}
             library={library}
+            region={region}
+            saving_region={saving_region}
+            on_region_change={next => void handle_region_change(next)}
             items={catalog_items}
             loading={catalog_loading}
             error={catalog_error}

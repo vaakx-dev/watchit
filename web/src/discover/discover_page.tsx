@@ -3,7 +3,6 @@ import { use_catalog } from '../catalog/api';
 import type { CatalogKind, CatalogQuery, GenreOption } from '../catalog/types';
 import type { Library } from '../library/use_library';
 import { DISCOVER_DEFAULTS, discover_href, type DiscoverQuery } from '../navigation/discover';
-import { scroll_to_top } from '../navigation/scroll';
 import { DiscoverFilters } from './discover_filters';
 import { genre_label } from './genres/genre_menu';
 import { Results } from './results/results';
@@ -25,7 +24,6 @@ export function DiscoverPage({ query, library }: { query: DiscoverQuery; library
 
   function change(next: Partial<DiscoverQuery>) {
     window.location.hash = discover_href({ ...query, ...next });
-    scroll_to_top();
   }
 
   return <section className="discover page-gutter" aria-labelledby="discover-title">

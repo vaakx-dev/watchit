@@ -55,6 +55,7 @@ pub struct Transfers {
     pub titles: Arc<dyn Titles>,
     pub bandwidth: Bandwidth,
     pub session_folder: PathBuf,
+    pub(crate) discovery: crate::engine::Discovery,
     settings: RwLock<Settings>,
     entries: Mutex<HashMap<String, Entry>>,
     mutations: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
@@ -83,6 +84,20 @@ impl Transfers {
         settings: Settings,
         bandwidth: Bandwidth,
     ) -> Arc<Self> {
+        let discovery = crate::engine::Discovery::for_session(&session);
+        Self::new_with_discovery(db, session, search, titles, session_folder, settings, bandwidth, discovery)
+    }
+
+    pub fn new_with_discovery(
+        db: Db,
+        session: Arc<Session>,
+        search: Search,
+        titles: Arc<dyn Titles>,
+        session_folder: PathBuf,
+        settings: Settings,
+        bandwidth: Bandwidth,
+        discovery: crate::engine::Discovery,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             session,
@@ -90,6 +105,7 @@ impl Transfers {
             titles,
             bandwidth,
             session_folder,
+            discovery,
             settings: RwLock::new(settings),
             entries: Mutex::default(),
             mutations: Mutex::default(),

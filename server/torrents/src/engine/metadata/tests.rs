@@ -90,7 +90,7 @@ async fn attach(session: &Arc<Session>, folder: &Path, metadata: &Metadata, trac
         trackers: Trackers::Private,
         tracker_handoff,
     };
-    let handle = add_resolved(session, metadata, request).await.unwrap();
+    let handle = add_resolved(session, metadata, request, &[]).await.unwrap();
     handle.wait_until_initialized().await.unwrap();
     session.unpause(&handle).await.unwrap();
     handle
@@ -183,7 +183,7 @@ async fn failed_metadata_peers_rotate_without_crowding_out_a_new_source() {
         send_metadata(&seed).await;
     };
     let (metadata, ()) = timeout(Duration::from_secs(18), async {
-        tokio::join!(resolve(&session, &hash, &sources, Default::default()), serve)
+        tokio::join!(resolve(&session, &hash, &sources, &[], Default::default()), serve)
     })
     .await
     .unwrap();
@@ -236,7 +236,7 @@ async fn handoff(resolution: Resolution) {
         send_metadata(&seed).await;
     };
     let handoff = TrackerHandoff::default();
-    let (metadata, ()) = tokio::join!(resolve(&session, &hash, &sources, handoff.clone()), serve);
+    let (metadata, ()) = tokio::join!(resolve(&session, &hash, &sources, &[], handoff.clone()), serve);
     let metadata = metadata.unwrap();
     assert!(metadata.private);
     let handle = attach(&session, folder.path(), &metadata, Some(handoff)).await;

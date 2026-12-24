@@ -3,11 +3,11 @@ use std::path::PathBuf;
 
 use librqbit::{TorrentStats, TorrentStatsState};
 
-use super::admission::Admission;
+use super::admission::{Admission, WaitReason};
 use crate::locations::root_of;
 use crate::settings::Settings;
 use crate::transfers::evict::STREAM_IDLE_PAUSE_SECS;
-use crate::transfers::model::Kind;
+use crate::transfers::model::{Kind, StorageBlock};
 use crate::transfers::{Entry, Progress};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum Slot {
     Seeding,
     Finished,
     Active,
-    Queued(Option<&'static str>),
+    Queued(Option<WaitReason>),
 }
 
 impl Slot {
@@ -32,7 +32,14 @@ impl Slot {
 
     pub fn waiting(self) -> Option<&'static str> {
         match self {
-            Self::Queued(reason) => reason,
+            Self::Queued(reason) => reason.map(WaitReason::message),
+            _ => None,
+        }
+    }
+
+    pub fn storage_block(self) -> Option<StorageBlock> {
+        match self {
+            Self::Queued(reason) => reason.and_then(WaitReason::storage_block),
             _ => None,
         }
     }
@@ -41,7 +48,6 @@ impl Slot {
 const RECOVERY_SECS: i64 = 2;
 const YIELD_SECS: i64 = 9;
 const RETRY_SECS: i64 = 8;
-const STALLED: &str = "No progress. Retrying automatically.";
 
 #[derive(Default)]
 pub enum Activity {
@@ -193,13 +199,13 @@ fn slot(entry: &Entry, settings: &Settings, admission: &mut Admission, now: i64,
             Slot::Streaming
         }
     } else if paused {
-        Slot::Queued(Some("Paused while you're watching."))
+        Slot::Queued(Some(WaitReason::PausedWhileWatching))
     } else if matches!(entry.activity, Activity::Yielded(Some(at)) if now < at) {
-        Slot::Queued(Some(STALLED))
+        Slot::Queued(Some(WaitReason::Stalled))
     } else {
         match admission.admit(&root_of(&entry.record.download_dir), progress.remaining()) {
             Ok(()) => Slot::Active,
-            Err(reason) => Slot::Queued(reason.or(entry.activity.stalled_since().map(|_| STALLED))),
+            Err(reason) => Slot::Queued(reason.or(entry.activity.stalled_since().map(|_| WaitReason::Stalled))),
         }
     }
 }

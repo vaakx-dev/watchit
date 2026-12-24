@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { Card, type CardMeta } from '../../catalog/components/card';
 import { GridSkeleton } from '../../catalog/components/skeleton';
@@ -6,6 +5,7 @@ import { CatalogStatus } from '../../catalog/components/status';
 import { awaiting_items, type use_catalog } from '../../catalog/api';
 import type { CatalogQuery } from '../../catalog/types';
 import type { Library } from '../../library/use_library';
+import { use_entry_state } from '../../navigation/scroll';
 import { EmptyState } from '../../ui/empty_state';
 import { NextPage } from './next_page';
 
@@ -16,7 +16,7 @@ export function Results({ first, query, meta, library, on_reset }: {
   library: Library;
   on_reset: (() => void) | null;
 }) {
-  const [pages, set_pages] = useState(2);
+  const [pages, set_pages] = use_entry_state('discover:pages', 2);
   const { resource, retry } = first;
   if (resource.status === 'error') return <CatalogStatus error={resource.error} retry={retry} />;
   if (resource.status !== 'ready' || awaiting_items(resource)) return <GridSkeleton />;

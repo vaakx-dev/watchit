@@ -4,6 +4,7 @@ mod tests;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use bytes::Bytes;
@@ -12,6 +13,28 @@ use serde::{Deserialize, Serialize};
 
 use super::magnet::magnet;
 use super::{FALLBACK_TRACKERS, Handle};
+
+pub const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Debug)]
+pub struct Discovery {
+    pub fallback_trackers: Vec<String>,
+    pub metadata_timeout: Duration,
+}
+
+impl Discovery {
+    pub fn for_session(session: &Session) -> Self {
+        let fallback_trackers = if session.listen_addr().is_some() {
+            FALLBACK_TRACKERS.iter().map(|url| (*url).to_owned()).collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            fallback_trackers,
+            metadata_timeout: METADATA_TIMEOUT,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct MetadataFile {
@@ -29,31 +52,55 @@ pub enum Trackers {
     Legacy(Vec<String>),
 }
 
+fn merge_trackers(target: &mut Vec<String>, extra: impl IntoIterator<Item = String>) -> bool {
+    let mut changed = false;
+    for tracker in extra {
+        if !tracker.is_empty() && !target.iter().any(|existing| existing == &tracker) {
+            target.push(tracker);
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Trackers {
-    pub fn update(&mut self, incoming: Self) {
+    pub fn update(&mut self, incoming: Self) -> bool {
         match (&mut *self, incoming) {
-            (Self::Private, _) => {}
-            (_, Self::Private) => *self = Self::Private,
-            (_, Self::Public(trackers)) => *self = Self::Public(trackers),
-            (Self::Magnet(current), Self::Magnet(trackers)) if !trackers.is_empty() => *current = trackers,
-            _ => {}
+            (Self::Private, _) => false,
+            (_, Self::Private) => {
+                *self = Self::Private;
+                true
+            }
+            (Self::Public(current), Self::Public(trackers)) => merge_trackers(current, trackers),
+            (Self::Magnet(current), Self::Public(trackers)) if current.is_empty() => {
+                *self = Self::Public(trackers);
+                true
+            }
+            (Self::Legacy(_), Self::Public(trackers)) => {
+                *self = Self::Public(trackers);
+                true
+            }
+            (Self::Magnet(current), Self::Magnet(trackers)) => merge_trackers(current, trackers),
+            _ => false,
         }
     }
 
-    pub fn remember_public_sources(&mut self, handle: &Handle) {
+    pub fn remember_public_sources(&mut self, handle: &Handle, fallback_trackers: &[String]) {
         let Self::Public(sources) = self else { return };
         for tracker in &handle.shared().trackers {
-            if !FALLBACK_TRACKERS.contains(&tracker.as_str()) && !sources.iter().any(|source| source == tracker.as_str()) {
-                sources.push(tracker.to_string());
+            let url = tracker.as_str();
+            if !FALLBACK_TRACKERS.contains(&url)
+                && !fallback_trackers.iter().any(|fallback| fallback == url)
+                && !sources.iter().any(|source| source == url)
+            {
+                sources.push(url.to_owned());
             }
         }
     }
 }
 
-fn public_sources(session: &Session, mut sources: Vec<String>) -> Vec<String> {
-    if session.listen_addr().is_some() {
-        sources.extend(FALLBACK_TRACKERS.iter().map(|url| url.to_string()));
-    }
+fn public_sources(fallback_trackers: &[String], mut sources: Vec<String>) -> Vec<String> {
+    merge_trackers(&mut sources, fallback_trackers.iter().cloned());
     sources
 }
 
@@ -119,13 +166,28 @@ pub async fn cached_metadata(session: &Arc<Session>, folder: &Path, hash: &str) 
     Ok(metadata)
 }
 
-pub async fn resolve(session: &Arc<Session>, info_hash: &str, trackers: &Trackers, handoff: TrackerHandoff) -> anyhow::Result<Metadata> {
+pub async fn resolve(
+    session: &Arc<Session>,
+    info_hash: &str,
+    trackers: &Trackers,
+    fallback_trackers: &[String],
+    handoff: TrackerHandoff,
+) -> anyhow::Result<Metadata> {
     let sources = match trackers {
         Trackers::Magnet(sources) => sources.clone(),
-        Trackers::Public(sources) => public_sources(session, sources.clone()),
+        Trackers::Public(sources) => public_sources(fallback_trackers, sources.clone()),
         Trackers::Private | Trackers::Legacy(_) => anyhow::bail!("Missing torrent metadata. Add the original .torrent file again."),
     };
-    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, &sources)), Some(handoff)).await?;
+    let (_, metadata) = list_torrent(session, AddTorrent::from_url(magnet(info_hash, &sources)), Some(handoff))
+        .await
+        .map_err(|error| {
+            let message = format!("{error:#}");
+            if message.contains("no known way to resolve peers") {
+                anyhow::anyhow!("Could not fetch torrent details because no trackers or peer discovery are available.")
+            } else {
+                error
+            }
+        })?;
     Ok(metadata)
 }
 
@@ -155,7 +217,12 @@ impl Metadata {
     }
 }
 
-pub async fn add_resolved(session: &Arc<Session>, metadata: &Metadata, request: AddRequest) -> anyhow::Result<Handle> {
+pub async fn add_resolved(
+    session: &Arc<Session>,
+    metadata: &Metadata,
+    request: AddRequest,
+    fallback_trackers: &[String],
+) -> anyhow::Result<Handle> {
     let options = AddTorrentOptions {
         paused: request.paused,
         only_files: Some(request.only_files),
@@ -164,7 +231,7 @@ pub async fn add_resolved(session: &Arc<Session>, metadata: &Metadata, request: 
         initial_peers: (!metadata.private).then(|| metadata.seen_peers.clone()),
         tracker_handoff: request.tracker_handoff,
         trackers: match request.trackers {
-            Trackers::Public(sources) if !metadata.private => Some(public_sources(session, sources)),
+            Trackers::Public(sources) if !metadata.private => Some(public_sources(fallback_trackers, sources)),
             _ => None,
         },
         ..Default::default()

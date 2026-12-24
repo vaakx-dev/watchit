@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use watchit_artwork::ArtworkStatus;
 use watchit_catalog::{Catalog, MediaKind};
-use watchit_core::AppResult;
+use watchit_core::{AppResult, Region};
 
 use super::types::LibraryItem;
 use crate::progress::series_progress_batch;
@@ -15,9 +15,15 @@ struct Length {
     season_episodes: Option<i64>,
 }
 
-pub fn build_items(conn: &Connection, catalog: &Catalog, profile: i64, rows: &[LibraryRow]) -> AppResult<(Vec<LibraryItem>, ArtworkStatus)> {
+pub fn build_items(
+    conn: &Connection,
+    catalog: &Catalog,
+    profile: i64,
+    rows: &[LibraryRow],
+    region: Option<Region>,
+) -> AppResult<(Vec<LibraryItem>, ArtworkStatus)> {
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let (entries, artwork_status) = catalog.entries(conn, &ids)?;
+    let (entries, artwork_status) = catalog.entries(conn, &ids, region)?;
     let mut by_id: HashMap<String, _> = entries.into_iter().map(|entry| (entry.id.clone(), entry)).collect();
     let non_series_ids: Vec<String> = rows
         .iter()

@@ -1,6 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use watchit_catalog::{Catalog, CatalogKind};
-use watchit_core::{AppError, AppResult};
+use watchit_core::{AppError, AppResult, Region};
 
 use super::types::{RankedItem, RankingTier, Rankings, UnratedTitles};
 use crate::query::kind_condition;
@@ -62,7 +62,7 @@ pub fn place(conn: &mut Connection, profile: i64, id: &str, before: Option<&str>
     Ok(())
 }
 
-pub fn rankings(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind) -> AppResult<Rankings> {
+pub fn rankings(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind, region: Option<Region>) -> AppResult<Rankings> {
     let sql = format!(
         "{LIBRARY_TITLES} SELECT * FROM lib WHERE rating IS NOT NULL AND {} ORDER BY {RANKING_ORDER}",
         kind_condition(kind)
@@ -71,7 +71,7 @@ pub fn rankings(conn: &Connection, catalog: &Catalog, profile: i64, kind: Catalo
         .prepare_cached(&sql)?
         .query_map([profile], LibraryRow::read)?
         .collect::<rusqlite::Result<_>>()?;
-    let (items, _) = build_items(conn, catalog, profile, &rows)?;
+    let (items, _) = build_items(conn, catalog, profile, &rows, region)?;
     let mut tiers: Vec<RankingTier> = Vec::new();
     for (index, (row, item)) in rows.iter().zip(items).enumerate() {
         let Some(rating) = row.rating else { continue };
@@ -89,7 +89,7 @@ pub fn rankings(conn: &Connection, catalog: &Catalog, profile: i64, kind: Catalo
     Ok(Rankings { kind, tiers })
 }
 
-pub fn unrated(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind) -> AppResult<UnratedTitles> {
+pub fn unrated(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind, region: Option<Region>) -> AppResult<UnratedTitles> {
     let sql = format!(
         "{LIBRARY_TITLES} SELECT id FROM lib WHERE status = 'watched' AND rating IS NULL AND {} ORDER BY {RECENT_ORDER}",
         kind_condition(kind)
@@ -98,6 +98,6 @@ pub fn unrated(conn: &Connection, catalog: &Catalog, profile: i64, kind: Catalog
         .prepare_cached(&sql)?
         .query_map([profile], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let (titles, _) = catalog.entries(conn, &ids)?;
+    let (titles, _) = catalog.entries(conn, &ids, region)?;
     Ok(UnratedTitles { kind, titles })
 }

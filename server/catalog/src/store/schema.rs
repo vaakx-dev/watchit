@@ -71,6 +71,17 @@ pub(crate) fn create(conn: &Connection) -> AppResult<()> {
             failed INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS regional_titles (
+            title_id TEXT NOT NULL REFERENCES titles(id) ON DELETE CASCADE,
+            region TEXT NOT NULL,
+            title TEXT NOT NULL,
+            PRIMARY KEY (title_id, region)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS regional_title_sync (
+            title_id TEXT PRIMARY KEY REFERENCES titles(id) ON DELETE CASCADE,
+            failed INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS catalog_settings (key TEXT PRIMARY KEY, value REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS titles_browse_year ON titles({BROWSE_ORDER}) WHERE kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_browse_title ON titles(title COLLATE NOCASE, id) WHERE kind <> 'episode';
@@ -93,7 +104,8 @@ pub(crate) fn create(conn: &Connection) -> AppResult<()> {
         CREATE INDEX IF NOT EXISTS titles_anime_trending_active ON titles(anime_rank, kind DESC, id) WHERE anime = 1 AND anime_rank IS NOT NULL AND kind <> 'episode';
         CREATE INDEX IF NOT EXISTS titles_episodes ON titles(series_id, season, episode, id) WHERE kind = 'episode' AND series_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS title_genres_genre ON title_genres(genre_id, title_id);
-        CREATE INDEX IF NOT EXISTS trending_title ON trending(id, kind, day);"
+        CREATE INDEX IF NOT EXISTS trending_title ON trending(id, kind, day);
+        CREATE INDEX IF NOT EXISTS regional_titles_region ON regional_titles(region, title_id);"
     ))?;
     Db::optimize_connection(conn)?;
     Ok(())

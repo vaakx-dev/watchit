@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 use watchit_catalog::MediaKind;
-use watchit_core::AppResult;
+use watchit_core::{AppResult, Region};
 
 use super::store;
 use super::types::LibrarySnapshot;
@@ -22,11 +22,11 @@ fn ids(conn: &Connection, profile: i64, condition: &str, order: &str, limit: i64
 }
 
 impl Library {
-    pub(crate) fn snapshot_from(&self, conn: &Connection, profile: i64) -> AppResult<LibrarySnapshot> {
+    pub(crate) fn snapshot_from(&self, conn: &Connection, profile: i64, region: Option<Region>) -> AppResult<LibrarySnapshot> {
         let saved = ids(conn, profile, "e.saved = 1", "titles.title COLLATE NOCASE, titles.id", -1)?;
         let recent = ids(conn, profile, "e.opened_at IS NOT NULL", "e.opened_at DESC, titles.id", RECENT_LIMIT)?;
-        let (saved, _) = self.catalog.entries(conn, &saved)?;
-        let (recent, artwork_status) = self.catalog.entries(conn, &recent)?;
+        let (saved, _) = self.catalog.entries(conn, &saved, region)?;
+        let (recent, artwork_status) = self.catalog.entries(conn, &recent, region)?;
         Ok(LibrarySnapshot {
             entries: store::all(conn, profile)?,
             seasons: seasons::all(conn, profile)?,
@@ -36,9 +36,9 @@ impl Library {
         })
     }
 
-    pub(crate) async fn snapshot(&self, profile: i64) -> AppResult<LibrarySnapshot> {
+    pub(crate) async fn snapshot(&self, profile: i64, region: Option<Region>) -> AppResult<LibrarySnapshot> {
         let library = self.clone();
-        self.db.run(move |conn| library.snapshot_from(conn, profile)).await
+        self.db.run(move |conn| library.snapshot_from(conn, profile, region)).await
     }
 
     pub(crate) fn request_missing(&self, conn: &Connection, profile: i64) -> AppResult<()> {

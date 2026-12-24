@@ -272,3 +272,54 @@ async fn verification_and_engine_errors_leave_room_for_another_download() {
     assert_eq!(transfers.transfer(&next).unwrap().state, State::Downloading);
     transfers.session.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn budget_blocked_download_reports_storage_block_and_resumes_when_budget_is_raised() {
+    use crate::queue::BudgetStatus;
+    use crate::transfers::model::StorageBlock;
+    use crate::transfers::storage::BudgetCheckRequest;
+
+    let folder = tempfile::tempdir().unwrap();
+    let transfers = setup(&folder).await;
+    transfers.db.run(|conn| crate::settings::create_table(conn)).await.unwrap();
+    transfers.settings.write().unwrap().disk_budget_bytes = Some(1);
+    let large = Bytes::from_static(b"d4:infod6:lengthi1024e4:name9:large.mp412:piece lengthi16384e6:pieces20:abcdefghijklmnopqrstee");
+    let blocked_id = enqueue(&transfers, large).await;
+    transfers.reconcile(Default::default(), 0).await;
+
+    let blocked = transfers.transfer(&blocked_id).unwrap();
+    assert_eq!(blocked.state, State::Queued);
+    assert_eq!(blocked.storage_block, Some(StorageBlock::DiskBudget));
+    assert_eq!(blocked.error.as_deref(), Some("Waiting for room in the disk budget."));
+
+    let check = transfers
+        .check_storage_budget(BudgetCheckRequest {
+            size_bytes: None,
+            info_hash: None,
+            transfer_ids: Some(vec![blocked_id.clone()]),
+        })
+        .unwrap();
+    assert_eq!(check.status, BudgetStatus::BudgetExceeded);
+    assert_eq!(check.required_bytes, 1024);
+    assert_eq!(check.shortfall_bytes, 1023);
+    let raised = check.recommended_budget_bytes.unwrap();
+    assert!(raised >= check.projected_bytes);
+
+    transfers
+        .change_settings(
+            move |current| {
+                let mut next = current.clone();
+                next.disk_budget_bytes = Some(raised);
+                Ok(next)
+            },
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+    transfers.reconcile(Default::default(), 1).await;
+
+    let resumed = transfers.transfer(&blocked_id).unwrap();
+    assert_eq!(resumed.state, State::Downloading);
+    assert_eq!(resumed.storage_block, None);
+    transfers.session.stop().await;
+}

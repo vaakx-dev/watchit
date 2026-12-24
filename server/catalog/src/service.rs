@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use rusqlite::Connection;
 use watchit_artwork::{Artwork, ArtworkStatus};
-use watchit_core::{AppResult, Context, Db};
+use watchit_core::{AppResult, Context, Db, Region};
 
 use crate::attribution::Attribution;
 use crate::model::{CatalogEntry, EpisodeEntry, MediaKind};
 use crate::personal::{Personal, SeriesProgress, TitleExtras};
 use crate::providers::Providers;
+use crate::regional::{self, RegionalTitles};
 use crate::related::franchises::Franchises;
 use crate::settings::MetadataHours;
 use crate::store::browse::Facets;
@@ -27,6 +28,7 @@ pub(crate) struct Inner {
     pub artwork: Artwork,
     pub sync: Sync,
     pub franchises: Franchises,
+    pub regional: RegionalTitles,
     pub facets: Arc<Facets>,
     pub metadata: MetadataHours,
     pub providers: Providers,
@@ -47,16 +49,19 @@ impl Catalog {
         let syncing = enabled("WATCHIT_SYNC");
         let facets = Arc::new(Facets::default());
         let attribution = Attribution::open(context, &artwork)?;
-        let sync = Sync::open(db.clone(), syncing, metadata.clone(), facets.clone(), attribution)?;
+        let regional = RegionalTitles::new(db.clone(), syncing);
+        let sync = Sync::open(db.clone(), syncing, metadata.clone(), facets.clone(), attribution, regional.clone())?;
         let franchises = Franchises::new(db.clone(), syncing);
         sync.start(&context.background);
         franchises.start(&context.background);
+        regional.start(&context.background);
         let providers = Providers::new(context.paths.root().join("providers.json"));
         let inner = Inner {
             db,
             artwork,
             sync,
             franchises,
+            regional,
             facets,
             metadata,
             providers,
@@ -76,8 +81,15 @@ impl Catalog {
         self.personal.as_deref()
     }
 
-    pub fn entries(&self, conn: &Connection, ids: &[String]) -> AppResult<(Vec<CatalogEntry>, ArtworkStatus)> {
-        let rows = titles::rows(conn, ids)?;
+    pub fn entries(&self, conn: &Connection, ids: &[String], region: Option<Region>) -> AppResult<(Vec<CatalogEntry>, ArtworkStatus)> {
+        let mut rows = titles::rows(conn, ids)?;
+        regional::apply_rows(conn, &mut rows, region)?;
+        let lookup_ids: Vec<String> = rows
+            .iter()
+            .filter(|row| row.kind != MediaKind::Episode)
+            .map(|row| row.id.clone())
+            .collect();
+        self.inner.regional.ensure(conn, &lookup_ids, false)?;
         let images = images(conn, &self.inner.artwork, &rows)?;
         Ok((rows.iter().map(|row| row.entry(&images)).collect(), images.status))
     }

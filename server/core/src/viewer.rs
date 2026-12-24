@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use axum::http::request::Parts;
 
-use crate::{AppError, AppResult};
+use crate::{AppError, AppResult, Region};
 
 pub const SESSION_HEADER: &str = "X-Watchit-Session";
 
@@ -11,6 +11,7 @@ pub const SESSION_HEADER: &str = "X-Watchit-Session";
 pub struct Viewer {
     pub profile: i64,
     pub admin: bool,
+    pub region: Option<Region>,
 }
 
 impl Viewer {

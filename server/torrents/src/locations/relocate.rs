@@ -244,7 +244,7 @@ impl Transfers {
                 tracker_handoff: entry.tracker_handoff.clone(),
             }
         };
-        let handle = engine::add_resolved(&self.session, &metadata, request).await?;
+        let handle = engine::add_resolved(&self.session, &metadata, request, &self.discovery.fallback_trackers).await?;
         Ok((handle, metadata.files))
     }
 }

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { use_resource } from '../../catalog/api';
+import { error_message } from '../../catalog/client';
 import { use_dialog_back } from '../../navigation/use_dialog_back';
+import { confirm_download_budget } from '../budget/budget_dialog_store';
 import { FilterPanel } from '../../torrents/filters/filter_panel';
 import { FilterToolbar } from '../../torrents/filters/filter_toolbar';
 import { use_torrent_filters } from '../../torrents/filters/use_torrent_filters';
@@ -39,7 +41,11 @@ export function SourcePicker({ heading, url, season, start, on_close, exclude_ha
   const quick_results = useMemo(() => filter_quick_sources(results, quick), [results, quick]);
   const filters = use_torrent_filters(quick_results, season);
   const [filters_open, set_filters_open] = useState(false);
+  const [checking, set_checking] = useState(false);
+  const [check_error, set_check_error] = useState<string | null>(null);
   const { pending, error, run } = use_add_download(start);
+  const busy = pending || checking;
+  const shown_error = check_error ?? error;
   const best = season ? null : (results[0] ?? null);
   const recommended_hash = results[0]?.info_hash ?? null;
 
@@ -47,6 +53,24 @@ export function SourcePicker({ heading, url, season, start, on_close, exclude_ha
   use_dialog_back(dialog);
 
   async function download(result: TorrentResult | null) {
+    set_check_error(null);
+    const chosen = result ?? (season ? results.find(item => item.season_pack && (item.seeders === null || item.seeders > 0)) ?? null : null);
+    if (chosen && chosen.size_bytes !== null) {
+      set_checking(true);
+      try {
+        const proceed = await confirm_download_budget({
+          label: heading,
+          size_bytes: chosen.size_bytes,
+          info_hash: chosen.info_hash,
+        });
+        if (!proceed) return;
+      } catch (cause) {
+        set_check_error(error_message(cause));
+        return;
+      } finally {
+        set_checking(false);
+      }
+    }
     if (await run(result, notify_wanted())) dialog.current?.close();
   }
 
@@ -76,15 +100,15 @@ export function SourcePicker({ heading, url, season, start, on_close, exclude_ha
       {filters.shown.length > 0 && <ul className="picker-rows">
         {filters.shown.map(result => <PickerRow key={`${result.info_hash}/${result.file_index ?? ''}`} result={result} season={season}
           recommended={result.info_hash === recommended_hash && result.file_index === results[0]?.file_index}
-          disabled={pending} on_download={() => void download(result)} />)}
+          disabled={busy} on_download={() => void download(result)} />)}
       </ul>}
     </div>
     <footer className="picker-foot">
-      {error && <p className="picker-error" role="alert">{error}</p>}
+      {shown_error && <p className="picker-error" role="alert">{shown_error}</p>}
       <NotifySwitch />
       <div className="picker-actions">
         <button type="button" className="button secondary" onClick={() => dialog.current?.close()}>Cancel</button>
-        {(season || best) && <button type="button" className="button primary" disabled={pending || resource.status === 'loading'}
+        {(season || best) && <button type="button" className="button primary" disabled={busy || resource.status === 'loading'}
           onClick={() => void download(best)}>
           <Sparkles />Download recommended
         </button>}

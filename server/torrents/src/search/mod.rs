@@ -109,8 +109,11 @@ impl Search {
 
     fn remember(&self, found: &[Candidate]) {
         let mut trackers = self.trackers.lock().expect("trackers lock");
-        for candidate in found.iter().filter(|candidate| !candidate.trackers.is_empty()) {
-            trackers.insert(candidate.result.info_hash.clone(), candidate.trackers.clone());
+        for candidate in found {
+            let entry = trackers.entry(candidate.result.info_hash.clone()).or_default();
+            if !candidate.trackers.is_empty() {
+                *entry = candidate.trackers.clone();
+            }
         }
     }
 }

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filter_and_sort_transfers } from '../downloads/filter';
 import { create_back_router } from '../navigation/back_handler';
 import { parse_deep_link } from '../navigation/deep_link';
-import { create_scroll_history } from '../navigation/scroll';
 import type { Transfer } from '../torrents/types';
 import { clamp_menu_position } from './context_menu/context_menu';
 import { downloaded_title_ids } from './offline/use_online';
@@ -52,19 +51,6 @@ describe('context menu positioning', () => {
       { width: 800, height: 600 },
     );
     expect(pos).toEqual({ left: 12, top: 12 });
-  });
-});
-
-describe('scroll history', () => {
-  it('saves, loads, and evicts oldest entries past capacity', () => {
-    const history = create_scroll_history();
-    history.save('#/', 420.6);
-    expect(history.load('#/')).toBe(421);
-    expect(history.load('#/missing')).toBeNull();
-
-    for (let i = 0; i < 65; i += 1) history.save(`#/route-${i}`, i * 10);
-    expect(history.load('#/')).toBeNull();
-    expect(history.load('#/route-64')).toBe(640);
   });
 });
 

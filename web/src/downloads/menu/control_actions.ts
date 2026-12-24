@@ -1,4 +1,4 @@
-import { Bell, BellOff, ChevronsUp, Pause, Play } from 'lucide-react';
+import { Bell, BellOff, ChevronsUp, Pause, Play, RotateCw } from 'lucide-react';
 import { update_transfer } from '../../torrents/api';
 import type { Transfer } from '../../torrents/types';
 import { toggle_notify } from '../notify/toggle_notify';
@@ -15,7 +15,9 @@ export function toggle_pause(transfer: Transfer) {
 
 export function control_actions(transfer: Transfer, run: (work: () => Promise<unknown>) => void): MenuAction[] {
   const resume = resumable(transfer);
-  const actions: MenuAction[] = [{ label: resume ? 'Resume' : 'Pause', icon: resume ? Play : Pause, run: () => run(() => toggle_pause(transfer)) }];
+  const label = transfer.state === 'error' ? 'Retry' : resume ? 'Resume' : 'Pause';
+  const icon = transfer.state === 'error' ? RotateCw : resume ? Play : Pause;
+  const actions: MenuAction[] = [{ label, icon, run: () => run(() => toggle_pause(transfer)) }];
   if (transfer.queue_position !== 0) actions.push({ label: 'Download next', icon: ChevronsUp, run: () => run(() => move_to(transfer, 0)) });
   if (transfer.readiness.state !== 'ready') actions.push(transfer.notify_when_ready
     ? { label: 'Don’t notify me', icon: BellOff, run: () => run(() => toggle_notify(transfer)) }

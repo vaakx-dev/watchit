@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Download, Gauge, HardDrive, Info, MonitorPlay, Palette, Smartphone, Sparkles, Trophy, Users, type LucideIcon } from 'lucide-react';
 import type { Profile } from '../profiles/types';
 import { binge_preferences } from '../playback/binge/preferences';
+import { effective_region, region_label } from '../region/regions';
 import { ACCENT_PRESETS, accent_color } from '../styles/theme';
 import { AboutSection } from './about/about_section';
 import { AppearanceSection } from './appearance/appearance_section';
@@ -27,10 +28,11 @@ export type Section = {
 
 type SectionGroup = { label: string; sections: Section[] };
 
-function appearance_summary(): string {
+function appearance_summary(context: SettingsContext): string {
   const current = accent_color();
   const preset = ACCENT_PRESETS.find(item => item.hex.toLowerCase() === current.toLowerCase());
-  return preset ? `Dark · ${preset.label}` : `Dark · ${current}`;
+  const theme = preset ? `Dark · ${preset.label}` : `Dark · ${current}`;
+  return `${theme} · ${region_label(effective_region(context.profile.region))}`;
 }
 
 function playback_summary(): string {
@@ -47,9 +49,9 @@ export const GROUPS: SectionGroup[] = [
       id: 'appearance',
       label: 'Appearance',
       icon: Palette,
-      keywords: 'theme accent color density compact comfortable layout display',
+      keywords: 'theme accent color density compact comfortable layout display region country locale titles',
       summary: appearance_summary,
-      render: () => <AppearanceSection />,
+      render: context => <AppearanceSection profile={context.profile} on_profile_changed={context.on_profiles_changed} />,
     },
     {
       id: 'quality',

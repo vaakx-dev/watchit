@@ -87,6 +87,8 @@ pub(crate) fn clear_details(conn: &mut Connection) -> AppResult<()> {
         [serde_json::to_string(&Detail::default()).map_err(AppError::internal)?],
     )?;
     tx.execute("DELETE FROM franchises", [])?;
+    tx.execute("DELETE FROM regional_titles", [])?;
+    tx.execute("DELETE FROM regional_title_sync", [])?;
     tx.commit()?;
     Ok(())
 }
@@ -165,6 +167,11 @@ fn write(conn: &Connection, record: &Record, now: i64, verified_at: Option<i64>)
     let genres = serde_json::to_string(&record.genre_labels()).map_err(AppError::internal)?;
     let detail = serde_json::to_string(&record.detail).map_err(AppError::internal)?;
     let poster = record.poster_key().map(|key| key.as_str().to_owned());
+    let search = if record.kind == MediaKind::Episode {
+        crate::store::search::normalize_search(&record.title)
+    } else {
+        crate::regional::search_text_for_stored(conn, &record.id, &record.title)?
+    };
     conn.prepare_cached(
         "INSERT INTO titles (id, kind, title, search, year, poster, genres, anime, imdb_rating, popularity, series_id, season, episode, detail, updated_at, verified_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
@@ -177,7 +184,7 @@ fn write(conn: &Connection, record: &Record, now: i64, verified_at: Option<i64>)
         record.id,
         record.kind.as_str(),
         record.title,
-        record.title.to_lowercase(),
+        search,
         record.year,
         poster,
         genres,

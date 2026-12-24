@@ -1,6 +1,6 @@
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
-use watchit_core::{AppError, AppResult, Viewer};
+use watchit_core::{AppError, AppResult, Region, Viewer};
 
 use super::types::{Avatar, Profile, ProfilePatch};
 use crate::pin;
@@ -11,13 +11,25 @@ pub const TABLE: &str = "
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
     created_at TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
-    avatar_seed INTEGER NOT NULL DEFAULT 0
+    avatar_seed INTEGER NOT NULL DEFAULT 0,
+    region TEXT
   );
 ";
 
+pub fn migrate(conn: &Connection) -> AppResult<()> {
+    let mut statement = conn.prepare("PRAGMA table_info(profiles)")?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|column| column == "region") {
+        conn.execute("ALTER TABLE profiles ADD COLUMN region TEXT", [])?;
+    }
+    Ok(())
+}
+
 pub const NAME_LIMIT: usize = 24;
 
-const COLUMNS: &str = "id, name, created_at, is_admin, avatar_seed,
+const COLUMNS: &str = "id, name, created_at, is_admin, avatar_seed, region,
   EXISTS (SELECT 1 FROM profile_pins WHERE profile_id = profiles.id) AS has_pin,
   (SELECT updated_at FROM profile_avatars WHERE profile_id = profiles.id) AS avatar_version";
 
@@ -32,6 +44,7 @@ fn avatar(id: i64, seed: i64, version: Option<i64>) -> Avatar {
 
 fn from_row(row: &Row) -> rusqlite::Result<Profile> {
     let id = row.get("id")?;
+    let region: Option<String> = row.get("region")?;
     Ok(Profile {
         id,
         name: row.get("name")?,
@@ -39,6 +52,7 @@ fn from_row(row: &Row) -> rusqlite::Result<Profile> {
         is_admin: row.get("is_admin")?,
         has_pin: row.get("has_pin")?,
         avatar: avatar(id, row.get("avatar_seed")?, row.get("avatar_version")?),
+        region: region.as_deref().and_then(Region::parse).map(|code| code.as_str().to_owned()),
     })
 }
 
@@ -58,12 +72,14 @@ pub fn existing(conn: &Connection, id: i64) -> AppResult<Profile> {
 }
 
 pub fn viewer(conn: &Connection, id: i64) -> AppResult<Option<Viewer>> {
-    let mut query = conn.prepare_cached("SELECT is_admin FROM profiles WHERE id = ?")?;
+    let mut query = conn.prepare_cached("SELECT is_admin, region FROM profiles WHERE id = ?")?;
     Ok(query
         .query_row([id], |row| {
+            let region: Option<String> = row.get(1)?;
             Ok(Viewer {
                 profile: id,
                 admin: row.get(0)?,
+                region: region.as_deref().and_then(Region::parse),
             })
         })
         .optional()?)
@@ -129,6 +145,11 @@ pub fn update(conn: &mut Connection, id: i64, patch: &ProfilePatch) -> AppResult
     }
     if let Some(admin) = patch.is_admin {
         tx.execute("UPDATE profiles SET is_admin = ? WHERE id = ?", params![admin, id])?;
+    }
+    if let Some(region) = &patch.region {
+        let parsed = Region::parse(region)
+            .ok_or_else(|| AppError::bad_request("Region must be a 2-letter ISO country code."))?;
+        tx.execute("UPDATE profiles SET region = ? WHERE id = ?", params![parsed.as_str(), id])?;
     }
     let profile = existing(&tx, id)?;
     tx.commit()?;

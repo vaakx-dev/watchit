@@ -5,7 +5,7 @@ use axum::response::Response;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use watchit_artwork::{Artwork, ImageSettings, ImageSettingsPatch};
-use watchit_core::{AppError, AppResult, JsonBody, Viewer, json_cached};
+use watchit_core::{AppError, AppResult, JsonBody, Viewer, effective_region, json_cached};
 
 use crate::model::{CacheSettings, CacheStatus, CatalogResponse, ImportStatus, TrendingResponse};
 use crate::routes::params::Params;
@@ -62,6 +62,7 @@ pub(crate) async fn list(
         sort: params.sort()?,
     };
     let hide = params.hide()?;
+    let region = effective_region(viewer, &headers);
     let response = catalog
         .inner
         .db
@@ -70,11 +71,17 @@ pub(crate) async fn list(
             move |conn| {
                 let inner = &catalog.inner;
                 let excluded = catalog.hidden(conn, viewer, &hide)?;
-                let page = browse(conn, &inner.artwork, &inner.facets, &query, &excluded, inner.metadata.ms())?;
+                let page = browse(conn, &inner.artwork, &inner.facets, &query, &excluded, inner.metadata.ms(), region)?;
                 for item in page.items.iter().filter(|item| item.artwork.is_empty()) {
                     inner.sync.title(conn, &item.id)?;
                 }
-                let imports = inner.sync.catalog(conn, &query, page.items.is_empty())?;
+                let page_ids: Vec<String> = page.items.iter().map(|item| item.id.clone()).collect();
+                let regional_pending = inner.regional.ensure(conn, &page_ids, !query.query.is_empty())?
+                    || (!query.query.is_empty() && page.items.is_empty() && inner.regional.has_pending());
+                let mut imports = inner.sync.catalog(conn, &query, page.items.is_empty())?;
+                if regional_pending {
+                    imports.pending = true;
+                }
                 Ok(CatalogResponse { page, imports })
             }
         })
@@ -90,6 +97,7 @@ pub(crate) async fn trending_list(
 ) -> AppResult<Response> {
     let params = Params(params);
     let (kind, page, hide, hero) = (params.kind()?, params.page()?, params.hide()?, params.hero()?);
+    let region = effective_region(viewer, &headers);
     let response = catalog
         .inner
         .db
@@ -97,11 +105,14 @@ pub(crate) async fn trending_list(
             let catalog = catalog.clone();
             move |conn| {
                 let excluded = catalog.hidden(conn, viewer, &hide)?;
-                let page = trending::page(conn, &catalog.inner.artwork, kind, page, &excluded, hero)?;
-                Ok(TrendingResponse {
-                    page,
-                    imports: catalog.inner.sync.trending(kind),
-                })
+                let page = trending::page(conn, &catalog.inner.artwork, kind, page, &excluded, hero, region)?;
+                let page_ids: Vec<String> = page.items.iter().map(|item| item.entry.id.clone()).collect();
+                let regional_pending = catalog.inner.regional.ensure(conn, &page_ids, false)?;
+                let mut imports = catalog.inner.sync.trending(kind);
+                if regional_pending {
+                    imports.pending = true;
+                }
+                Ok(TrendingResponse { page, imports })
             }
         })
         .await?;

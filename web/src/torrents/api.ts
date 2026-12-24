@@ -1,6 +1,8 @@
 import { request, send } from '../catalog/client';
 import type { NewTransfer } from '../generated/torrents/NewTransfer';
 import type {
+  BudgetCheck,
+  BudgetCheckRequest,
   FollowedShow,
   FollowedShows,
   FollowPatch,
@@ -80,6 +82,10 @@ export function read_storage(signal?: AbortSignal) {
 
 export function clean_storage() {
   return send<StorageCleanResult>('/api/torrents/storage/clean', 'POST', {});
+}
+
+export function check_storage_budget(body: BudgetCheckRequest) {
+  return send<BudgetCheck>('/api/torrents/storage/check', 'POST', body);
 }
 
 export function set_transfer_pin(info_hash: string, pinned: boolean) {

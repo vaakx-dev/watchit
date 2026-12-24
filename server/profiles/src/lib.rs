@@ -34,7 +34,10 @@ pub struct Profiles {
 impl Profiles {
     pub fn open(context: &Context) -> AppResult<Self> {
         let tables = [profile::TABLE, pin::TABLES, session::TABLE, avatar::TABLE, show_prefs::TABLE].concat();
-        context.db.run_blocking(|conn| Ok(conn.execute_batch(&tables)?))?;
+        context.db.run_blocking(|conn| {
+            conn.execute_batch(&tables)?;
+            profile::migrate(conn)
+        })?;
         Ok(Self {
             db: context.db.clone(),
             cache: ViewerCache::new(),

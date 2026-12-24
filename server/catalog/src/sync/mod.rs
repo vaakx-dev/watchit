@@ -16,6 +16,7 @@ use watchit_core::{AppError, AppResult, Db};
 
 use crate::attribution::Attribution;
 use crate::cinemeta::source::Source;
+use crate::regional::RegionalTitles;
 use crate::settings::MetadataHours;
 use crate::store::browse::Facets;
 use crate::store::record::browsable_count;
@@ -31,6 +32,7 @@ pub(crate) struct Inner {
     imported: AtomicI64,
     facets: Arc<Facets>,
     attribution: Attribution,
+    regional: RegionalTitles,
 }
 
 #[derive(Clone)]
@@ -66,7 +68,14 @@ pub(crate) fn delete_job(conn: &Connection, key: &str) -> AppResult<()> {
 }
 
 impl Sync {
-    pub fn open(db: Db, enabled: bool, metadata: MetadataHours, facets: Arc<Facets>, attribution: Attribution) -> AppResult<Self> {
+    pub fn open(
+        db: Db,
+        enabled: bool,
+        metadata: MetadataHours,
+        facets: Arc<Facets>,
+        attribution: Attribution,
+        regional: RegionalTitles,
+    ) -> AppResult<Self> {
         let (jobs, imported) = db.run_blocking(|conn| Ok((load_jobs(conn)?, browsable_count(conn)?)))?;
         let mut queue = Queue::default();
         for job in jobs {
@@ -83,6 +92,7 @@ impl Sync {
                 imported: AtomicI64::new(imported),
                 facets,
                 attribution,
+                regional,
             }),
         })
     }

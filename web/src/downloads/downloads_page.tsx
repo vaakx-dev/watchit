@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Download, Search } from 'lucide-react';
 import { discover_route } from '../navigation/route';
+import { use_entry_state } from '../navigation/scroll';
 import { PhoneCopy } from '../sync/pc_media_bar';
 import { use_pc_media } from '../sync/use_pc_media';
 import { refresh_transfers, use_disk_polling, use_transfers } from '../torrents/transfer_store';
 import { Choices } from '../ui/choices';
 import { EmptyState } from '../ui/empty_state';
 import { PullToRefresh } from '../ui/pull_to_refresh';
+import { BudgetBanner } from './budget/budget_banner';
 import { CacheLine } from './cache/cache_line';
 import { DownloadedSection } from './downloaded/downloaded_section';
 import { DownloadingSection } from './downloading/downloading_section';
@@ -32,9 +34,9 @@ function Notice({ live, error }: { live: boolean; error: string | null }) {
 function DownloadsList() {
   use_disk_polling();
   const { transfers, disks, live, error } = use_transfers();
-  const [query, set_query] = useState('');
-  const [filter, set_filter] = useState<DownloadsFilter>('all');
-  const [sort, set_sort] = useState<DownloadsSort>('recent');
+  const [query, set_query] = use_entry_state('downloads:query', '');
+  const [filter, set_filter] = use_entry_state<DownloadsFilter>('downloads:filter', 'all');
+  const [sort, set_sort] = use_entry_state<DownloadsSort>('downloads:sort', 'recent');
   const base = useMemo(() => sections(transfers), [transfers]);
   const phone = use_pc_media();
   const copies = useMemo(
@@ -55,6 +57,7 @@ function DownloadsList() {
         <StatusLine transfers={transfers} disks={disks} />
       </header>
       <Notice live={live} error={error} />
+      <BudgetBanner transfers={base.downloading} visible={shown.downloading} />
       {has_downloads && <div className="downloads-controls">
         <label className="downloads-search">
           <Search aria-hidden="true" />

@@ -3,9 +3,34 @@ use std::path::{Path, PathBuf};
 
 use crate::locations::free_bytes;
 use crate::settings::Settings;
+use crate::transfers::model::StorageBlock;
 
-const WAITING_FOR_BUDGET: &str = "Waiting for room in the disk budget.";
-const WAITING_FOR_DISK: &str = "Waiting for free disk space.";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    PausedWhileWatching,
+    Stalled,
+    DiskBudget,
+    DiskSpace,
+}
+
+impl WaitReason {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::PausedWhileWatching => "Paused while you're watching.",
+            Self::Stalled => "No progress. Retrying automatically.",
+            Self::DiskBudget => "Waiting for room in the disk budget.",
+            Self::DiskSpace => "Waiting for free disk space.",
+        }
+    }
+
+    pub fn storage_block(self) -> Option<StorageBlock> {
+        match self {
+            Self::DiskBudget => Some(StorageBlock::DiskBudget),
+            Self::DiskSpace => Some(StorageBlock::DiskSpace),
+            Self::PausedWhileWatching | Self::Stalled => None,
+        }
+    }
+}
 
 struct Room {
     budget: Option<u64>,
@@ -38,16 +63,16 @@ impl Admission {
         })
     }
 
-    pub fn admit(&mut self, drive: &Path, remaining: u64) -> Result<(), Option<&'static str>> {
+    pub fn admit(&mut self, drive: &Path, remaining: u64) -> Result<(), Option<WaitReason>> {
         if self.slots == 0 {
             return Err(None);
         }
         let room = self.room(drive);
-        if room.budget.is_some_and(|budget| remaining > budget) {
-            return Err(Some(WAITING_FOR_BUDGET));
-        }
         if remaining > room.disk {
-            return Err(Some(WAITING_FOR_DISK));
+            return Err(Some(WaitReason::DiskSpace));
+        }
+        if room.budget.is_some_and(|budget| remaining > budget) {
+            return Err(Some(WaitReason::DiskBudget));
         }
         room.budget = room.budget.map(|budget| budget - remaining);
         room.disk -= remaining;

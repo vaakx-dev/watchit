@@ -4,10 +4,11 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use rusqlite::types::Value;
 use watchit_artwork::Artwork;
-use watchit_core::AppResult;
+use watchit_core::{AppResult, Region};
 
 use crate::genres::{GenreOption, is_minor};
 use crate::model::{CatalogKind, CatalogPage, CatalogSort};
+use crate::regional;
 use crate::store::entry::{ENTRY_COLUMNS, PAGE_SIZE, freshness, images, offset, page_rows};
 use crate::store::schema::TOP_RATED_ORDER;
 use crate::store::search::{self, TextFilter};
@@ -63,7 +64,8 @@ pub(crate) fn trending_column(kind: CatalogKind) -> &'static str {
     if kind == CatalogKind::Anime { "anime_rank" } else { "trending_rank" }
 }
 
-const RELEVANCE_ORDER: &str = "CASE WHEN titles.search = ? THEN 0 WHEN titles.search LIKE ? ESCAPE '\\' THEN 1
+const RELEVANCE_ORDER: &str = "CASE WHEN (char(10) || titles.search || char(10)) LIKE ? ESCAPE '\\' THEN 0
+    WHEN (char(10) || titles.search) LIKE ? ESCAPE '\\' THEN 1
     WHEN titles.search LIKE ? ESCAPE '\\' THEN 2 ELSE 3 END, popularity DESC NULLS LAST, imdb_rating DESC NULLS LAST, year DESC, title COLLATE NOCASE, id";
 
 fn trending_order(kind: CatalogKind) -> String {
@@ -75,10 +77,11 @@ fn order(query: &BrowseQuery, parameters: &mut Vec<Value>) -> String {
     match query.sort {
         CatalogSort::Relevance if query.query.is_empty() => trending_order(query.kind),
         CatalogSort::Relevance => {
-            let text = query.query.to_lowercase();
-            parameters.push(Value::Text(text.clone()));
-            parameters.push(Value::Text(format!("{}%", search::escape_like(&text))));
-            parameters.push(Value::Text(format!("% {}%", search::escape_like(&text))));
+            let text = search::normalize_search(&query.query);
+            let escaped = search::escape_like(&text);
+            parameters.push(Value::Text(format!("%\n{escaped}\n%")));
+            parameters.push(Value::Text(format!("%\n{escaped}%")));
+            parameters.push(Value::Text(format!("% {escaped}%")));
             RELEVANCE_ORDER.into()
         }
         CatalogSort::Title => "title COLLATE NOCASE, id".into(),
@@ -160,6 +163,7 @@ pub(crate) fn browse(
     query: &BrowseQuery,
     excluded: &[String],
     metadata_ms: i64,
+    region: Option<Region>,
 ) -> AppResult<CatalogPage> {
     let filter = search::text_filter(&query.query);
     let from = from_clause(&filter);
@@ -206,7 +210,8 @@ pub(crate) fn browse(
     parameters.push(Value::Integer(PAGE_SIZE as i64 + 1));
     parameters.push(Value::Integer(page_offset));
     let sql = format!("SELECT {ENTRY_COLUMNS} FROM {from} WHERE {page_filters} ORDER BY {order} LIMIT ? OFFSET ?");
-    let (rows, has_next) = page_rows(&mut *conn.prepare_cached(&sql)?, rusqlite::params_from_iter(parameters))?;
+    let (mut rows, has_next) = page_rows(&mut *conn.prepare_cached(&sql)?, rusqlite::params_from_iter(parameters))?;
+    regional::apply_rows(conn, &mut rows, region)?;
     let images = images(conn, artwork, &rows)?;
     Ok(CatalogPage {
         items: rows.iter().map(|row| row.entry(&images)).collect(),

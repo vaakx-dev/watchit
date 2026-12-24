@@ -5,7 +5,7 @@ const KEY = 'watchit:responses:2';
 const LIMIT = 32;
 const MAX_LENGTH = 1_000_000;
 
-type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
+type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'> & Partial<Pick<globalThis.Storage, 'removeItem'>>;
 
 export function create_responses(storage?: Storage, profile: number | null = null) {
   const key = `${KEY}:${profile}`;
@@ -44,6 +44,15 @@ export function create_responses(storage?: Storage, profile: number | null = nul
     delete(url: string) {
       load();
       dirty = entries.delete(url) || dirty;
+    },
+    clear() {
+      loaded = true;
+      entries.clear();
+      dirty = false;
+      try {
+        if (storage?.removeItem) storage.removeItem(key);
+        else storage?.setItem(key, '[]');
+      } catch { undefined; }
     },
     flush() {
       if (!storage || !dirty) return;

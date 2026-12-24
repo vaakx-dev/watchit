@@ -95,11 +95,32 @@ pub(crate) fn fts_phrase(lower: &str) -> String {
     phrase
 }
 
+pub(crate) fn normalize_search(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .replace(['\u{2019}', '\u{2018}', '\u{02bc}'], "'")
+}
+
+pub(crate) fn build_search_text(default_title: &str, alternates: &[String]) -> String {
+    let primary = normalize_search(default_title);
+    let mut lines = vec![primary];
+    for alternate in alternates {
+        let normalized = normalize_search(alternate);
+        if !normalized.is_empty() && !lines.iter().any(|existing| existing == &normalized) {
+            lines.push(normalized);
+        }
+    }
+    lines.join("\n")
+}
+
 pub(crate) fn text_filter(query: &str) -> TextFilter {
     if query.is_empty() {
         return TextFilter::None;
     }
-    let lower = query.to_lowercase();
+    let lower = normalize_search(query);
+    if lower.is_empty() {
+        return TextFilter::None;
+    }
     let like_pattern = format!("%{}%", escape_like(&lower));
     if lower.chars().count() >= MIN_TRIGRAM_CHARS && !lower.contains('\0') {
         return TextFilter::Fts {
@@ -155,7 +176,15 @@ mod tests {
             let artwork = self.artwork.clone();
             self.context
                 .db
-                .run_blocking(|conn| browse(conn, &artwork, facets, query, &[], 86_400_000))
+                .run_blocking(|conn| browse(conn, &artwork, facets, query, &[], 86_400_000, None))
+                .unwrap()
+        }
+
+        fn browse_region(&self, facets: &Facets, query: &BrowseQuery, region: Option<watchit_core::Region>) -> CatalogPage {
+            let artwork = self.artwork.clone();
+            self.context
+                .db
+                .run_blocking(|conn| browse(conn, &artwork, facets, query, &[], 86_400_000, region))
                 .unwrap()
         }
     }
@@ -494,6 +523,7 @@ mod tests {
         let app = crate::router(catalog).layer(axum::Extension(watchit_core::Viewer {
             profile: 1,
             admin: true,
+            region: None,
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -554,5 +584,70 @@ mod tests {
         context.background.finished().await;
         drop(context);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn regional_titles_resolve_per_region_and_match_search_by_either_title() {
+        let env = TestEnv::open();
+        let facets = Facets::default();
+        let now = crate::clock::now_ms();
+        env.run(|conn| {
+            create(conn).unwrap();
+            save(
+                conn,
+                &[make_record("tt0241527", MediaKind::Movie, "Harry Potter and the Sorcerer's Stone", 2001, &["Fantasy"])],
+                Some(now),
+            )
+            .unwrap();
+            crate::regional::save_for_title(
+                conn,
+                "tt0241527",
+                &[
+                    crate::regional::resolve::RegionalFact {
+                        title: "Harry Potter and the Philosopher's Stone".into(),
+                        lang: "en-gb".into(),
+                        country: None,
+                        official: true,
+                    },
+                    crate::regional::resolve::RegionalFact {
+                        title: "Harry Potter and the Sorcerer's Stone".into(),
+                        lang: "en".into(),
+                        country: watchit_core::Region::parse("US"),
+                        official: true,
+                    },
+                ],
+                false,
+            )
+            .unwrap();
+        });
+
+        let au = watchit_core::Region::parse("AU");
+        let us = watchit_core::Region::parse("US");
+
+        for term in ["Philosopher's Stone", "Philosopher\u{2019}s Stone", "Sorcerer's Stone"] {
+            let query = BrowseQuery {
+                page: 1,
+                query: term.into(),
+                kind: CatalogKind::All,
+                genre: String::new(),
+                sort: CatalogSort::Relevance,
+            };
+            let au_page = env.browse_region(&facets, &query, au);
+            assert_eq!(au_page.items.len(), 1);
+            assert_eq!(au_page.items[0].id, "tt0241527");
+            assert_eq!(au_page.items[0].title, "Harry Potter and the Philosopher's Stone");
+
+            let us_page = env.browse_region(&facets, &query, us);
+            assert_eq!(us_page.items.len(), 1);
+            assert_eq!(us_page.items[0].id, "tt0241527");
+            assert_eq!(us_page.items[0].title, "Harry Potter and the Sorcerer's Stone");
+
+            let fallback_page = env.browse_region(&facets, &query, None);
+            assert_eq!(fallback_page.items.len(), 1);
+            assert_eq!(fallback_page.items[0].title, "Harry Potter and the Sorcerer's Stone");
+        }
+
+        let canonical = env.run(|conn| crate::store::record::title_and_year(conn, "tt0241527").unwrap());
+        assert_eq!(canonical, Some(("Harry Potter and the Sorcerer's Stone".into(), Some(2001))));
     }
 }

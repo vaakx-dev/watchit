@@ -20,11 +20,12 @@ use super::control::Change;
 use super::model::{Kind, Transfer};
 use super::prebuffer::PrebufferStatus;
 use super::record::{Choice, Pick};
-use super::storage::{PinStatus, StorageCleanResult, StorageSummary};
+use super::storage::{BudgetCheckRequest, PinStatus, StorageCleanResult, StorageSummary};
 use super::{SeasonRequest, TransferEvent};
 use crate::bandwidth::SpeedStatus;
 use crate::locations::Disk;
 use crate::quality::QualityProfile;
+use crate::queue::BudgetCheck;
 use crate::service::Torrents;
 use crate::title_id::TitleId;
 
@@ -319,6 +320,14 @@ pub async fn storage(State(torrents): State<Torrents>) -> AppResult<Json<Storage
 pub async fn clean_storage(State(torrents): State<Torrents>) -> AppResult<Json<StorageCleanResult>> {
     let transfers = torrents.transfers().await?;
     tokio::spawn(async move { transfers.clean_storage().await }).await.map_err(AppError::internal)?.map(Json)
+}
+
+pub async fn check_storage_budget(
+    State(torrents): State<Torrents>,
+    JsonBody(body): JsonBody<BudgetCheckRequest>,
+) -> AppResult<Json<BudgetCheck>> {
+    let transfers = torrents.transfers().await?;
+    transfers.check_storage_budget(body).map(Json)
 }
 
 fn sse_event(event: TransferEvent) -> Option<Event> {

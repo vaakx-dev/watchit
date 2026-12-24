@@ -6,6 +6,7 @@ mod ids;
 mod model;
 mod personal;
 mod providers;
+mod regional;
 mod related;
 mod routes;
 mod service;

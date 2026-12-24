@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Shuffle } from 'lucide-react';
+import { Check, Globe, Shuffle } from 'lucide-react';
 import { error_message } from '../catalog/client';
 import type { CatalogEntry } from '../catalog/types';
 import type { Library } from '../library/use_library';
@@ -7,12 +7,16 @@ import type { DeviceKind } from '../playback/player/layout/types';
 import { shuffle_avatar, update_profile } from '../profiles/api';
 import { ProfileAvatar } from '../profiles/avatar';
 import { PROFILE_NAME_LIMIT, type Profile } from '../profiles/types';
+import { REGIONS, type RegionCode } from '../region/regions';
 import { show_toast } from '../ui/toast/toast_store';
 
 interface TasteStepProps {
   profile: Profile;
   device: DeviceKind;
   library: Library;
+  region: RegionCode;
+  saving_region: boolean;
+  on_region_change: (next: RegionCode) => void;
   items: readonly CatalogEntry[];
   loading: boolean;
   error: string | null;
@@ -28,6 +32,9 @@ export function TasteStep({
   profile,
   device,
   library,
+  region,
+  saving_region,
+  on_region_change,
   items,
   loading,
   error,
@@ -93,32 +100,48 @@ export function TasteStep({
           <h1 id="ob-taste-heading">Pick a few favourites</h1>
           <p>Optional — helps tune Home right away.</p>
         </div>
-        <div className="ob-profile-pill">
-          <button
-            type="button"
-            className="ob-avatar-btn"
-            aria-label="Shuffle avatar"
-            disabled={shuffling}
-            onClick={() => void handle_shuffle()}
-          >
-            <ProfileAvatar profile={profile} />
-            <span className="ob-avatar-shuffle" aria-hidden="true">
-              <Shuffle />
-            </span>
-          </button>
-          <input
-            className="ob-name-input"
-            type="text"
-            value={name}
-            disabled={saving_name}
-            onChange={event => set_name(event.target.value)}
-            onBlur={() => void commit_name()}
-            onKeyDown={event => {
-              if (event.key === 'Enter') event.currentTarget.blur();
-            }}
-            aria-label="Profile name"
-            maxLength={PROFILE_NAME_LIMIT}
-          />
+        <div className="ob-identity-controls">
+          <label className="ob-region-pill">
+            <Globe className="ob-region-icon" aria-hidden="true" />
+            <select
+              className="ob-region-select"
+              aria-label="Region"
+              value={region}
+              disabled={saving_region}
+              onChange={event => on_region_change(event.target.value as RegionCode)}
+            >
+              {REGIONS.map(option => (
+                <option key={option.code} value={option.code}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="ob-profile-pill">
+            <button
+              type="button"
+              className="ob-avatar-btn"
+              aria-label="Shuffle avatar"
+              disabled={shuffling}
+              onClick={() => void handle_shuffle()}
+            >
+              <ProfileAvatar profile={profile} />
+              <span className="ob-avatar-shuffle" aria-hidden="true">
+                <Shuffle />
+              </span>
+            </button>
+            <input
+              className="ob-name-input"
+              type="text"
+              value={name}
+              disabled={saving_name}
+              onChange={event => set_name(event.target.value)}
+              onBlur={() => void commit_name()}
+              onKeyDown={event => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+              aria-label="Profile name"
+              maxLength={PROFILE_NAME_LIMIT}
+            />
+          </div>
         </div>
       </div>
 

@@ -1,9 +1,10 @@
 import { duration_text } from '../../catalog/format';
 import { bytes, percent, speed } from '../../torrents/format';
 import type { Transfer } from '../../torrents/types';
+import { open_blocked_budget_dialog } from '../budget/budget_dialog_store';
 import { displayed_progress } from '../states';
 import { readiness_text } from '../readiness/readiness_text';
-import { present, type Part } from '../row/status_text';
+import { present, type Part, type PartAction } from '../row/status_text';
 
 function running(transfer: Transfer) {
   return transfer.state === 'downloading';
@@ -60,11 +61,26 @@ export function transfer_detail(transfer: Transfer) {
   ]);
 }
 
-function lead(transfer: Transfer, place: number | null): Part | null {
+function waiting_action(transfer: Transfer, label?: string): PartAction | undefined {
+  if (transfer.storage_block === 'disk_budget') {
+    return {
+      label: 'Raise budget',
+      on_click: () => {
+        void open_blocked_budget_dialog({ label: label ?? transfer.name, transfer_ids: [transfer.id] });
+      },
+    };
+  }
+  if (transfer.storage_block === 'disk_space') {
+    return { label: 'Manage storage', href: '#/settings/downloads' };
+  }
+  return undefined;
+}
+
+function lead(transfer: Transfer, place: number | null, label?: string): Part | null {
   if (transfer.state === 'error') return { text: transfer.error ?? 'This download failed.', tone: 'failed' };
   if (transfer.state === 'verifying') return 'Checking files';
   if (transfer.state === 'metadata') return 'Fetching details';
-  if (transfer.state === 'queued' && transfer.error) return { text: transfer.error, tone: 'waiting' };
+  if (transfer.state === 'queued' && transfer.error) return { text: transfer.error, tone: 'waiting', action: waiting_action(transfer, label) };
   if (transfer.state === 'paused') return 'Paused';
   if (transfer.state === 'queued') return place === 1 ? 'Waiting · next in line' : 'Waiting';
   if (transfer.state === 'moving') return 'Moving';
@@ -74,8 +90,8 @@ function lead(transfer: Transfer, place: number | null): Part | null {
   return readiness_text(transfer.readiness);
 }
 
-export function narrow_parts(transfer: Transfer, place: number | null) {
-  const first = lead(transfer, place);
+export function narrow_parts(transfer: Transfer, place: number | null, label?: string) {
+  const first = lead(transfer, place, label);
   if (transfer.state === 'queued') return present([first, bytes(transfer.size_bytes)]);
   if (transfer.state === 'metadata' || transfer.state === 'error') return present([first]);
   const progress = percent(displayed_progress(transfer));
@@ -83,10 +99,10 @@ export function narrow_parts(transfer: Transfer, place: number | null) {
   return present([progress, speed(transfer.download_bps), active_peers(transfer)]);
 }
 
-export function wide_parts(transfer: Transfer, place: number | null, quality: string | null) {
+export function wide_parts(transfer: Transfer, place: number | null, quality: string | null, label?: string) {
   const size = transfer.size_bytes ? bytes(transfer.size_bytes) : null;
   const amount = size && running(transfer) ? `${bytes(transfer.downloaded_bytes)} of ${size}` : size;
-  return present([lead(transfer, place) ?? 'Downloading', quality, amount, active_peers(transfer)]);
+  return present([lead(transfer, place, label) ?? 'Downloading', quality, amount, active_peers(transfer)]);
 }
 
 export function meta_lines(transfer: Transfer) {

@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import type { Library } from '../library/use_library';
+import { use_entry_state } from '../navigation/scroll';
 import { COMPACT_QUERY, use_media_query } from '../ui/use_media_query';
 import type { TitleFilters } from './filters/title_filters';
 import { SearchHome } from './home/search_home';
@@ -10,7 +10,7 @@ import './search.css';
 const OPENS_TITLE = 'a[href^="#/title/"], a[href^="#/watch/"]';
 
 export function SearchPage({ query, library }: { query: string; library: Library }) {
-  const [filters, set_filters] = useState(SEARCH_DEFAULTS);
+  const [filters, set_filters] = use_entry_state('search:filters', SEARCH_DEFAULTS);
   const compact = use_media_query(COMPACT_QUERY);
   const text = query.trim();
 

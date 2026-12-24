@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 use watchit_catalog::{Catalog, CatalogEntry, CatalogKind};
-use watchit_core::AppResult;
+use watchit_core::{AppResult, Region};
 
 use super::pairing::{Meeting, choose, meeting};
 use super::ratings::{Duelist, Outcome, Ratings};
@@ -43,9 +43,9 @@ fn gain(season: &Season, winner: &Duelist, loser: &Duelist) -> i64 {
     after.duelist(&winner.id).shown_rating() - winner.shown_rating()
 }
 
-fn entries(conn: &Connection, catalog: &Catalog, duelists: &[&Duelist]) -> AppResult<HashMap<String, CatalogEntry>> {
+fn entries(conn: &Connection, catalog: &Catalog, duelists: &[&Duelist], region: Option<Region>) -> AppResult<HashMap<String, CatalogEntry>> {
     let ids: Vec<String> = duelists.iter().map(|duelist| duelist.id.clone()).collect();
-    let (entries, _) = catalog.entries(conn, &ids)?;
+    let (entries, _) = catalog.entries(conn, &ids, region)?;
     Ok(entries.into_iter().map(|entry| (entry.id.clone(), entry)).collect())
 }
 
@@ -76,7 +76,14 @@ fn pick<'a>(season: &'a Season, conn: &Connection, profile: i64, replay: Option<
     Ok(choose(pool, &met).map(|(first, second)| (&pool[first], &pool[second])))
 }
 
-pub fn board(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind, replay: Option<(String, String)>) -> AppResult<DuelBoard> {
+pub fn board(
+    conn: &Connection,
+    catalog: &Catalog,
+    profile: i64,
+    kind: CatalogKind,
+    replay: Option<(String, String)>,
+    region: Option<Region>,
+) -> AppResult<DuelBoard> {
     let season = season(conn, profile, kind)?;
     let pair = pick(&season, conn, profile, replay)?;
     let top: Vec<&Duelist> = standings(&season.pool).into_iter().take(TOP).collect();
@@ -85,7 +92,7 @@ pub fn board(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKi
         .flat_map(|(first, second)| [*first, *second])
         .chain(top.iter().copied())
         .collect();
-    let entries = entries(conn, catalog, &shown)?;
+    let entries = entries(conn, catalog, &shown, region)?;
     let pair = pair
         .into_iter()
         .flat_map(|(first, second)| [(first, second), (second, first)])
@@ -110,10 +117,10 @@ pub fn board(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKi
     })
 }
 
-pub fn ranking(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind) -> AppResult<DuelRanking> {
+pub fn ranking(conn: &Connection, catalog: &Catalog, profile: i64, kind: CatalogKind, region: Option<Region>) -> AppResult<DuelRanking> {
     let season = season(conn, profile, kind)?;
     let played = standings(&season.pool);
-    let entries = entries(conn, catalog, &played)?;
+    let entries = entries(conn, catalog, &played, region)?;
     let items = played
         .iter()
         .enumerate()

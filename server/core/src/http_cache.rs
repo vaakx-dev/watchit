@@ -32,6 +32,7 @@ pub fn json_cached(headers: &HeaderMap, value: &impl Serialize) -> AppResult<Res
     let etag = format!("\"{tag}\"");
     let mut response_headers = HeaderMap::new();
     response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(PRIVATE_REVALIDATE));
+    response_headers.insert(header::VARY, HeaderValue::from_static("Accept-Language"));
     response_headers.insert(header::ETAG, HeaderValue::from_str(&etag).map_err(AppError::internal)?);
     if etag_matches(headers, &etag) {
         return Ok((StatusCode::NOT_MODIFIED, response_headers).into_response());

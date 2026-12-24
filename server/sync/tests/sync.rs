@@ -882,7 +882,11 @@ async fn pc_media_listing_range_streaming_and_client_download() {
     let reopened = SyncService::open(&client_ctx, _client_addr).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let phone = format!("http://{}", listener.local_addr().unwrap());
-    let app = watchit_sync::router(reopened).layer(axum::Extension(watchit_core::Viewer { profile: 7, admin: false }));
+    let app = watchit_sync::router(reopened).layer(axum::Extension(watchit_core::Viewer {
+        profile: 7,
+        admin: false,
+        region: None,
+    }));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let offline = http.get(format!("{phone}/api/sync/pc-media/downloads"))
         .send().await.unwrap().json::<watchit_sync::PcDownloadsResponse>().await.unwrap().downloads;

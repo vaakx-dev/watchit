@@ -19,6 +19,11 @@ impl Transfers {
             if ranks.contains_key(&hash) {
                 entry.saved = Some((entry.record.clone(), entry.files.clone()));
             }
+            if matches!(&entry.record.trackers, engine::Trackers::Magnet(sources) if sources.is_empty())
+                && crate::title_id::TitleId::parse(&entry.record.title_id).is_ok()
+            {
+                entry.record.trackers = engine::Trackers::Public(Vec::new());
+            }
             entry.library = library.remove(&hash).unwrap_or_default();
             entry.queue_rank = ranks.get(&hash).copied().unwrap_or_else(|| queue::next_rank(&self.entries()));
             let retry = entry.record.error.is_none()

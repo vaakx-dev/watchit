@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use watchit_core::{AppError, AppResult};
 
@@ -10,6 +10,23 @@ use super::add::valid_info_hash;
 use super::evict::{self, Candidate, STREAM_CACHE_BUDGET_BYTES};
 use super::model::Kind;
 use super::{store, watched};
+use crate::locations::{free_bytes, root_of};
+use crate::queue::{self, BudgetCheck, BudgetEvaluationInput, PendingDownload, Slot};
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "torrents/")]
+pub struct BudgetCheckRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub info_hash: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub transfer_ids: Option<Vec<String>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export_to = "torrents/")]
@@ -130,6 +147,84 @@ impl Transfers {
         let watched_ids = self.load_watched_ids(true).await;
         let candidates = self.current_candidates(&watched_ids);
         summarize(&candidates, STREAM_CACHE_BUDGET_BYTES)
+    }
+
+    pub fn check_storage_budget(&self, request: BudgetCheckRequest) -> AppResult<BudgetCheck> {
+        let settings = self.settings();
+        let entries = self.entries();
+        let mut target_hashes = HashSet::new();
+        let mut target_drive = root_of(&settings.download_dir);
+        let mut extra_required_bytes = 0u64;
+
+        if let Some(ids) = request.transfer_ids.filter(|list| !list.is_empty()) {
+            let mut matched = Vec::new();
+            for raw in ids {
+                let hash = valid_info_hash(&raw)?;
+                if let Some(entry) = entries.get(&hash) {
+                    matched.push(entry);
+                }
+            }
+            let Some(first) = matched.first() else {
+                return Err(AppError::not_found("Transfer not found."));
+            };
+            target_drive = root_of(&first.record.download_dir);
+            for entry in matched {
+                if root_of(&entry.record.download_dir) == target_drive {
+                    target_hashes.insert(entry.record.info_hash.clone());
+                }
+            }
+        } else {
+            let size_bytes = request.size_bytes.unwrap_or(0);
+            if let Some(raw_hash) = request.info_hash.filter(|value| !value.trim().is_empty()) {
+                let hash = valid_info_hash(&raw_hash)?;
+                if let Some(entry) = entries.get(&hash) {
+                    target_drive = root_of(&entry.record.download_dir);
+                    target_hashes.insert(hash);
+                    if entry.handle.is_none() {
+                        extra_required_bytes = size_bytes.saturating_sub(entry.progress().downloaded_bytes);
+                    }
+                } else {
+                    extra_required_bytes = size_bytes;
+                }
+            } else {
+                extra_required_bytes = size_bytes;
+            }
+        }
+
+        let used_bytes = queue::used_by_drive(&entries).get(&target_drive).copied().unwrap_or(0);
+        let mut pending = Vec::new();
+        for entry in entries.values() {
+            if root_of(&entry.record.download_dir) != target_drive {
+                continue;
+            }
+            let is_target = target_hashes.contains(&entry.record.info_hash);
+            if entry.handle.is_none() {
+                continue;
+            }
+            let progress = entry.progress();
+            let include = is_target
+                || (entry.record.kind == Kind::Download && !entry.record.paused && !entry.failed() && !progress.finished());
+            if !include {
+                continue;
+            }
+            pending.push(PendingDownload {
+                info_hash: entry.record.info_hash.clone(),
+                remaining_bytes: progress.remaining(),
+                active: entry.slot == Slot::Active,
+                queue_rank: entry.queue_rank,
+                added_at: entry.record.added_at,
+            });
+        }
+
+        Ok(queue::evaluate_budget(BudgetEvaluationInput {
+            drive: target_drive.to_string_lossy().into_owned(),
+            used_bytes,
+            budget_bytes: settings.disk_budget_bytes,
+            free_bytes: free_bytes(&target_drive),
+            pending,
+            target_hashes,
+            extra_required_bytes,
+        }))
     }
 
     pub async fn clean_storage(&self) -> AppResult<StorageCleanResult> {

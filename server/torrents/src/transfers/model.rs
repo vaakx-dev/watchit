@@ -77,6 +77,14 @@ pub enum StallReason {
     NoProgress,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "torrents/")]
+pub enum StorageBlock {
+    DiskBudget,
+    DiskSpace,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(export_to = "torrents/")]
 pub struct Transfer {
@@ -87,6 +95,9 @@ pub struct Transfer {
     pub kind: Kind,
     pub state: State,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub storage_block: Option<StorageBlock>,
     pub files: Vec<TransferFile>,
     pub size_bytes: u64,
     pub downloaded_bytes: u64,

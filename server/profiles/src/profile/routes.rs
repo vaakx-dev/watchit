@@ -35,8 +35,10 @@ pub async fn update(
     ProfileId(id): ProfileId,
     JsonBody(patch): JsonBody<ProfilePatch>,
 ) -> AppResult<Json<Profile>> {
-    if patch.name.is_none() && patch.is_admin.is_none() {
-        return Err(AppError::bad_request("Body may contain only a name string and an is_admin boolean."));
+    if patch.name.is_none() && patch.is_admin.is_none() && patch.region.is_none() {
+        return Err(AppError::bad_request(
+            "Body must contain at least one of name, is_admin, or region.",
+        ));
     }
     let guard = profiles.cache.begin_profile_mutation(id);
     let profile = profiles

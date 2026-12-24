@@ -223,6 +223,7 @@ async fn websocket_local_room_sync_roundtrip() {
     let viewer = Viewer {
         profile: 1,
         admin: true,
+        region: None,
     };
     let app = watchit_party::router(party).layer(Extension(viewer));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

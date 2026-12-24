@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use rusqlite::types::Value;
 use rusqlite::{Connection, params};
 use watchit_artwork::{Artwork, ImageSet, backdrop_url};
-use watchit_core::AppResult;
+use watchit_core::{AppResult, Region};
 
 use crate::clock::{DAY_MS, day, now_ms};
 use crate::model::{CatalogKind, TrendingEntry, TrendingPage};
+use crate::regional;
 use crate::store::browse::{excluded_condition, kind_condition, trending_column};
 use crate::store::entry::{ENTRY_COLUMNS, ENTRY_WIDTH, EntryRow, PAGE_SIZE, images, offset};
 
@@ -143,8 +144,18 @@ pub(crate) fn page(
     page: u32,
     excluded: &[String],
     hero: bool,
+    region: Option<Region>,
 ) -> AppResult<TrendingPage> {
-    let (rows, has_next) = query_rows(conn, kind, page, excluded, hero)?;
+    let (mut rows, has_next) = query_rows(conn, kind, page, excluded, hero)?;
+    if let Some(region) = region {
+        let ids: Vec<String> = rows.iter().map(|row| row.entry.id.clone()).collect();
+        let map = regional::lookup_batch(conn, &ids, Some(region))?;
+        for row in &mut rows {
+            if let Some(title) = map.get(&row.entry.id) {
+                row.entry.title = title.clone();
+            }
+        }
+    }
     let images = images(conn, artwork, rows.iter().map(|row| &row.entry))?;
     let kinds: &[&str] = if kind == CatalogKind::All {
         &["movie", "series"]

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { register_back_handler } from '../navigation/back_handler';
 import { matches_settings_query, SettingsSearchContext } from './search';
@@ -8,7 +8,6 @@ import './settings.css';
 
 export function SettingsPage({ section, ...context }: SettingsContext & { section: string | null }) {
   const [query, set_query] = useState('');
-  const index_scroll = useRef(0);
   const current = SECTIONS.find(item => item.id === section) ?? SECTIONS[0]!;
   const trimmed = query.trim();
 
@@ -18,10 +17,7 @@ export function SettingsPage({ section, ...context }: SettingsContext & { sectio
   }, [trimmed]);
 
   useEffect(() => {
-    if (section === null) {
-      window.scrollTo(0, index_scroll.current);
-      return;
-    }
+    if (section === null) return;
     return register_back_handler(() => {
       if (window.matchMedia('(max-width: 860px)').matches) {
         window.location.hash = '#/settings';
@@ -32,7 +28,6 @@ export function SettingsPage({ section, ...context }: SettingsContext & { sectio
   }, [section]);
 
   function select_section() {
-    if (section === null) index_scroll.current = window.scrollY;
     set_query('');
   }
 

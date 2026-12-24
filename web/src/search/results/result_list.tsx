@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import type { CatalogEntry, CatalogQuery } from '../../catalog/types';
+import { use_entry_state } from '../../navigation/scroll';
 import { NearEnd } from '../../ui/near_end';
 import { ResultPage, type RenderEntry } from './result_page';
 
@@ -10,7 +10,7 @@ export function ResultList({ className, entries, has_next, request, render }: {
   request: Omit<CatalogQuery, 'page'>;
   render: RenderEntry;
 }) {
-  const [pages, set_pages] = useState(1);
+  const [pages, set_pages] = use_entry_state(`search:pages:${JSON.stringify(request)}`, 1);
   const more = () => set_pages(count => count + 1);
 
   return <div className={className}>

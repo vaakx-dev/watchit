@@ -62,7 +62,7 @@ impl Transfers {
     async fn add_hash(self: &Arc<Self>, hash: &str, pick: Pick, kind: Kind, notify_when_ready: bool, owner: Owner) -> AppResult<Transfer> {
         let info_hash = valid_info_hash(hash)?;
         let addition = Addition {
-            trackers: Trackers::Magnet(self.search.trackers(&info_hash)),
+            trackers: Trackers::Public(self.search.trackers(&info_hash)),
             name: info_hash.clone(),
             info_hash,
             pick,
@@ -163,7 +163,7 @@ impl Transfers {
                 entry.record.kind = entry.record.kind.max(kind);
                 entry.record.notify_when_ready |= notify_when_ready;
                 entry.record.last_used_at = now();
-                entry.record.trackers.update(trackers);
+                let trackers_changed = entry.record.trackers.update(trackers);
                 if entry.handle.is_some() {
                     let resolved = pick::resolve(&[pick], &entry.available, &entry.record.name, &[]);
                     if kind == Kind::Stream
@@ -183,6 +183,9 @@ impl Transfers {
                     entry.files.sort_by_key(|file| file.index);
                     Ok(false)
                 } else {
+                    if trackers_changed && let Some(task) = entry.resolving.take() {
+                        task.abort();
+                    }
                     if !entry.record.picks.contains(&pick) {
                         entry.record.picks.push(pick);
                     }
@@ -229,12 +232,22 @@ impl Transfers {
         entry.record.error = None;
         let trackers = entry.record.trackers.clone();
         let handoff = entry.tracker_handoff.get_or_insert_default().clone();
+        let discovery = self.discovery.clone();
         let transfers = Arc::clone(self);
         let hash = info_hash.to_owned();
         let task = tokio::spawn(async move {
             let outcome = tokio::select! {
                 _ = transfers.session.cancellation_token().cancelled() => return,
-                result = engine::resolve(&transfers.session, &hash, &trackers, handoff) => result.map_err(|error| AppError::internal(format!("{error:#}"))),
+                result = tokio::time::timeout(
+                    discovery.metadata_timeout,
+                    engine::resolve(&transfers.session, &hash, &trackers, &discovery.fallback_trackers, handoff),
+                ) => match result {
+                    Ok(resolved) => resolved.map_err(|error| AppError::internal(format!("{error:#}"))),
+                    Err(_) => Err(AppError::new(
+                        axum::http::StatusCode::GATEWAY_TIMEOUT,
+                        "Could not fetch torrent details in time. Retry to try again.",
+                    )),
+                },
             };
             let _mutation = transfers.mutation(&hash).await;
             let current = transfers
@@ -290,12 +303,12 @@ impl Transfers {
             };
             (request, files)
         };
-        let handle = engine::add_resolved(&self.session, &metadata, request)
+        let handle = engine::add_resolved(&self.session, &metadata, request, &self.discovery.fallback_trackers)
             .await
             .map_err(|error| AppError::internal(format!("{error:#}")))?;
         let mut entries = self.entries();
         let entry = entries.get_mut(info_hash).ok_or_else(|| AppError::not_found("Transfer was removed."))?;
-        entry.record.trackers.remember_public_sources(&handle);
+        entry.record.trackers.remember_public_sources(&handle, &self.discovery.fallback_trackers);
         entry.record.name = metadata.name;
         entry.record.picks.clear();
         entry.files = files;

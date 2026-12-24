@@ -18,6 +18,7 @@ pub struct Profile {
     pub is_admin: bool,
     pub has_pin: bool,
     pub avatar: Avatar,
+    pub region: Option<String>,
 }
 
 #[derive(Deserialize, TS)]
@@ -30,6 +31,9 @@ pub struct ProfilePatch {
     #[serde(default)]
     #[ts(optional)]
     pub is_admin: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub region: Option<String>,
 }
 
 #[derive(Deserialize)]

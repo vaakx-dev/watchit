@@ -49,7 +49,7 @@ impl StepError {
 impl Inner {
     pub(crate) async fn publish_catalog(&self, metas: Vec<Meta>, filters: Filters) -> AppResult<Vec<Published>> {
         let metadata_ms = self.metadata.ms();
-        let (published, changed) = self
+        let published_result = self
             .db
             .run(move |conn| {
                 let transaction = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -77,10 +77,24 @@ impl Inner {
                         needs_detail,
                     });
                 }
+                let regional_ids: Vec<String> = published
+                    .iter()
+                    .filter(|item| item.kind != MediaKind::Episode)
+                    .map(|item| item.id.clone())
+                    .collect();
                 transaction.commit()?;
-                Ok((published, changed))
+                Ok((published, changed, regional_ids))
             })
             .await?;
+        let (published, changed, regional_ids) = published_result;
+        if !regional_ids.is_empty() {
+            let regional = self.regional.clone();
+            let high = filters.anime || filters.genre;
+            let _ = self
+                .db
+                .run(move |conn| regional.ensure(conn, &regional_ids, high))
+                .await;
+        }
         self.published(changed).await?;
         Ok(published)
     }
@@ -108,6 +122,14 @@ impl Inner {
             .await?
             .ok_or_else(SourceError::missing)?;
         self.published(changed).await?;
+        let regional_ids: Vec<String> = ids.iter().filter(|id| !id.contains(':')).cloned().collect();
+        if !regional_ids.is_empty() {
+            let regional = self.regional.clone();
+            let _ = self
+                .db
+                .run(move |conn| regional.ensure(conn, &regional_ids, true))
+                .await;
+        }
         Ok(ids)
     }
 

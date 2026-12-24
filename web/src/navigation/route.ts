@@ -4,6 +4,7 @@ import type { CatalogKind } from '../catalog/types';
 import { SHELVES, type Shelf } from '../library/types';
 import { discover_href, parse_discover, type DiscoverQuery } from './discover';
 import { parse_rankings, type RankingsQuery } from './rankings';
+import { ensure_navigation_listeners, sync_navigation_entry } from './scroll';
 
 export type Route =
   | { view: 'tonight' | 'profiles' | 'missing' }
@@ -83,8 +84,13 @@ export function section(route: Route): Route['view'] {
 }
 
 function subscribe(notify: () => void) {
-  window.addEventListener('hashchange', notify);
-  return () => window.removeEventListener('hashchange', notify);
+  ensure_navigation_listeners();
+  function on_hash_change() {
+    sync_navigation_entry();
+    notify();
+  }
+  window.addEventListener('hashchange', on_hash_change);
+  return () => window.removeEventListener('hashchange', on_hash_change);
 }
 
 export function use_route() {

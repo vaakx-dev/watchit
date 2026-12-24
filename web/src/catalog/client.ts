@@ -92,6 +92,15 @@ class Reads {
     if (!entry.users) entry.controller.abort();
   }
 
+  clear_all() {
+    this.handoffs.clear();
+    for (const [url, entry] of this.pending) {
+      this.pending.delete(url);
+      entry.preloaded = false;
+      if (!entry.users) entry.controller.abort();
+    }
+  }
+
   async preload<T extends object>(url: string) {
     const cached = this.peek<T>(url);
     if (cached !== undefined) return cached;
@@ -138,6 +147,11 @@ export const peek_fresh = fresh.peek.bind(fresh);
 export const clear_fresh = fresh.clear.bind(fresh);
 export const prefetch_fresh = fresh.preload.bind(fresh);
 export const read_fresh = fresh.read.bind(fresh);
+
+export function clear_all_caches() {
+  pages.clear_all();
+  fresh.clear_all();
+}
 
 export function error_message(cause: unknown, fallback = 'The server did not respond.') {
   return cause instanceof Error ? cause.message : fallback;

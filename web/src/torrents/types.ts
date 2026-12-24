@@ -1,3 +1,6 @@
+export type { BudgetCheck } from '../generated/torrents/BudgetCheck';
+export type { BudgetCheckRequest } from '../generated/torrents/BudgetCheckRequest';
+export type { BudgetStatus } from '../generated/torrents/BudgetStatus';
 export type { DiskUsage as Disk } from '../generated/torrents/DiskUsage';
 export type { FollowPatch } from '../generated/torrents/FollowPatch';
 export type { FollowedShow } from '../generated/torrents/FollowedShow';
@@ -15,6 +18,7 @@ export type { SourceHealth } from '../generated/torrents/SourceHealth';
 export type { SpeedMode } from '../generated/torrents/SpeedMode';
 export type { SpeedSchedule } from '../generated/torrents/SpeedSchedule';
 export type { SpeedStatus } from '../generated/torrents/SpeedStatus';
+export type { StorageBlock } from '../generated/torrents/StorageBlock';
 export type { StorageCleanResult } from '../generated/torrents/StorageCleanResult';
 export type { StorageSummary } from '../generated/torrents/StorageSummary';
 export type { TorrentResult } from '../generated/torrents/TorrentResult';

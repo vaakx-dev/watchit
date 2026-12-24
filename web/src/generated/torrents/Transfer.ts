@@ -2,9 +2,10 @@
 import type { PeerStats } from "./PeerStats";
 import type { Readiness } from "./Readiness";
 import type { StallReason } from "./StallReason";
+import type { StorageBlock } from "./StorageBlock";
 import type { TrackerStats } from "./TrackerStats";
 import type { TransferFile } from "./TransferFile";
 import type { TransferKind } from "./TransferKind";
 import type { TransferState } from "./TransferState";
 
-export type Transfer = { id: string, info_hash: string, name: string, title_id: string, kind: TransferKind, state: TransferState, error: string | null, files: Array<TransferFile>, size_bytes: number, downloaded_bytes: number, progress: number, verification_progress?: number, stalled_since?: number, download_bps: number, upload_bps: number, peers: number | null, peer_stats?: PeerStats, configured_trackers?: number, tracker_stats?: TrackerStats, stall_reason?: StallReason, recovery_attempts?: number, retry_at?: number, eta_seconds: number | null, added_at: number, notify_when_ready: boolean, pinned: boolean, readiness: Readiness, queue_position: number | null, };
+export type Transfer = { id: string, info_hash: string, name: string, title_id: string, kind: TransferKind, state: TransferState, error: string | null, storage_block?: StorageBlock, files: Array<TransferFile>, size_bytes: number, downloaded_bytes: number, progress: number, verification_progress?: number, stalled_since?: number, download_bps: number, upload_bps: number, peers: number | null, peer_stats?: PeerStats, configured_trackers?: number, tracker_stats?: TrackerStats, stall_reason?: StallReason, recovery_attempts?: number, retry_at?: number, eta_seconds: number | null, added_at: number, notify_when_ready: boolean, pinned: boolean, readiness: Readiness, queue_position: number | null, };

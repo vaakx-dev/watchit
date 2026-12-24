@@ -53,6 +53,9 @@ impl Transfers {
                 }
             }
             let refetch = resume && entry.handle.is_none();
+            if refetch {
+                entry.record.error = None;
+            }
             let restart = entry
                 .handle
                 .clone()
