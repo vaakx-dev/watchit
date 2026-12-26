@@ -15,8 +15,11 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_15: |-
-        - Merged split Sci-Fi genre filters in Discover by canonicalizing genre aliases across browse queries, catalog storage, and startup repair so Sci-Fi shows all matching titles without duplicates.
+      NOTES_0_5_16: |-
+        - Hardened security and auth across desktop and sync, including Content Security Policy enforcement, profile PIN and pairing token expiry/validation, sensitive log redaction, and safer installer hooks.
+        - Fixed backend concurrency and reliability issues across database locking, torrent transfer cleanup, HLS and subtitle playback, watch party sync, and library/catalog operations.
+        - Improved desktop playback and window stability, including audio output device filtering, window and tray state persistence, media controls, and update/recovery handling.
+        - Fixed web player, watch party sync, download deletion undo queue, modal focus trapping, keyboard shortcut, and UI state bugs.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -72,7 +75,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.15' && env.NOTES_0_5_15 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.16' && env.NOTES_0_5_16 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
