@@ -15,10 +15,8 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      NOTES_0_5_14: |-
-        - Added profile region selection in onboarding and Settings > Appearance, resolving regional titles across browse, search, library, rankings, shelves, and sync.
-        - Restored scroll positions and view state across back and forward navigation on Discover, Search, Library, Downloads, and Settings.
-        - Added download storage budget checks with low-space warnings and cleanup prompts, plus improved torrent metadata and recovery scheduling.
+      NOTES_0_5_15: |-
+        - Merged split Sci-Fi genre filters in Discover by canonicalizing genre aliases across browse queries, catalog storage, and startup repair so Sci-Fi shows all matching titles without duplicates.
     outputs:
       tag: ${{ steps.tag.outputs.name }}
     steps:
@@ -74,7 +72,7 @@ jobs:
           args: --config ../.github/prebuilt-web.json
           tagName: ${{ steps.tag.outputs.name }}
           releaseName: Watchit ${{ steps.tag.outputs.name }}
-          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.14' && env.NOTES_0_5_14 || '' }}
+          releaseBody: ${{ steps.tag.outputs.name == 'v0.5.15' && env.NOTES_0_5_15 || '' }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
