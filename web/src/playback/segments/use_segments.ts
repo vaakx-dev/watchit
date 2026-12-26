@@ -8,7 +8,18 @@ import {
   type PlaybackSegment,
 } from './segments';
 
-export function use_segments(title_id: string, session_id: string | null, time: number, on_seek: (seconds: number) => void) {
+export interface UseSegmentsOptions {
+  auto_skip_disabled?: boolean;
+}
+
+export function use_segments(
+  title_id: string,
+  session_id: string | null,
+  time: number,
+  on_seek: (seconds: number) => void,
+  options?: UseSegmentsOptions,
+) {
+  const auto_skip_disabled = Boolean(options?.auto_skip_disabled);
   const prefs = use_binge_preferences();
   const [state, set_state] = useState<{ key: string; segments: PlaybackSegment[] }>({ key: '', segments: [] });
   const [undo_skip, set_undo_skip] = useState(false);
@@ -37,11 +48,12 @@ export function use_segments(title_id: string, session_id: string | null, time: 
   const skip = active_skip_segment(segments, time);
 
   useEffect(() => {
+    if (auto_skip_disabled) return;
     const trigger = auto_skip.current.evaluate(title_id, skip, time_ref.current, prefs);
     if (!trigger) return;
     seek_ref.current(trigger.seek_to);
     set_undo_skip(true);
-  }, [prefs.auto_skip_intros, prefs.auto_skip_recaps, skip, title_id]);
+  }, [auto_skip_disabled, prefs.auto_skip_intros, prefs.auto_skip_recaps, skip, title_id]);
 
   const undo_auto_skip = useCallback(() => {
     const target = auto_skip.current.undo();
@@ -49,5 +61,9 @@ export function use_segments(title_id: string, session_id: string | null, time: 
     set_undo_skip(false);
   }, []);
 
-  return { segments, skip: should_auto_skip(skip, prefs) ? null : skip, undo_skip, undo_auto_skip };
+  const will_auto_skip = !auto_skip_disabled
+    && should_auto_skip(skip, prefs)
+    && !auto_skip.current.has_skipped(title_id, skip);
+
+  return { segments, skip: will_auto_skip ? null : skip, undo_skip, undo_auto_skip };
 }

@@ -50,12 +50,12 @@
 
 .volume { --slider-width: 92px; position: relative; display: flex; align-items: center; height: 32px; border-radius: var(--radius-control); }
 .volume > .player-button { width: 32px; }
-.volume-panel { display: flex; align-items: center; width: 0; height: 100%; overflow: hidden; transition: width .24s cubic-bezier(.22, 1, .36, 1); }
-.volume:focus-within .volume-panel { width: calc(var(--slider-width) + 14px); }
+.volume-panel { display: flex; align-items: center; width: 0; height: 100%; overflow: hidden; visibility: hidden; pointer-events: none; transition: width .24s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .24s; }
+.volume:focus-within .volume-panel { width: calc(var(--slider-width) + 14px); padding: 0 11px 0 3px; visibility: visible; pointer-events: auto; transition: width .24s cubic-bezier(.22, 1, .36, 1), visibility 0s linear 0s; }
 @media (hover: hover) {
-  .volume:hover .volume-panel { width: calc(var(--slider-width) + 14px); }
+  .volume:hover .volume-panel { width: calc(var(--slider-width) + 14px); padding: 0 11px 0 3px; visibility: visible; pointer-events: auto; transition: width .24s cubic-bezier(.22, 1, .36, 1), visibility 0s linear 0s; }
 }
-.volume-slider { --level: 100%; flex: none; width: var(--slider-width); height: 100%; margin: 0 0 0 3px; background: transparent; cursor: pointer; appearance: none; touch-action: none; }
+.volume-slider { --level: 100%; flex: 1 1 auto; width: 100%; min-width: 0; height: 100%; margin: 0; background: transparent; cursor: pointer; appearance: none; touch-action: none; }
 .volume-slider:focus-visible { outline-offset: -2px; }
 .volume-slider::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(90deg, var(--pl-accent, var(--ink)) var(--level), rgb(255 255 255 / .2) var(--level)); }
 .volume-slider::-moz-range-track { height: 3px; background: linear-gradient(90deg, var(--pl-accent, var(--ink)) var(--level), rgb(255 255 255 / .2) var(--level)); }

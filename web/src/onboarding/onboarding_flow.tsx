@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { awaiting_items, use_title } from '../catalog/api';
 import { error_message } from '../catalog/client';
@@ -54,7 +54,19 @@ export function OnboardingFlow({
   const [region, set_region] = useState<RegionCode>(() => effective_region(profile.region));
   const [saving_region, set_saving_region] = useState(false);
   const [finishing, set_finishing] = useState(false);
+  const previous_profile_id = useRef(profile.id);
   const preset = selected_preset ?? initial_onboarding_preset(player_device);
+
+  useEffect(() => {
+    if (previous_profile_id.current === profile.id) return;
+    previous_profile_id.current = profile.id;
+    set_step(1);
+    set_featured_banner(true);
+    set_rows(create_onboarding_home_preferences().rows.map(row => ({ ...row })));
+    set_selected_preset(null);
+    set_saving_region(false);
+    set_finishing(false);
+  }, [profile.id]);
 
   useEffect(() => {
     set_region(effective_region(profile.region));
@@ -83,7 +95,7 @@ export function OnboardingFlow({
   const catalog_error = trending.resource.status === 'error' ? trending.resource.error : null;
 
   const favorite_ids = useMemo(
-    () => Object.entries(library.entries)
+    () => Object.entries(library.entries ?? {})
       .filter(([, entry]) => Boolean(entry.favorite))
       .map(([id]) => id),
     [library.entries],
@@ -166,10 +178,11 @@ export function OnboardingFlow({
                 key={item.id}
                 type="button"
                 className="ob-step-pill"
+                disabled={finishing}
                 aria-current={active ? 'step' : undefined}
                 data-active={active || undefined}
                 data-done={done || undefined}
-                onClick={() => set_step(item.id)}
+                onClick={() => { if (!finishing) set_step(item.id); }}
               >
                 <span className="ob-step-num">
                   {done ? <Check aria-hidden="true" /> : item.id}

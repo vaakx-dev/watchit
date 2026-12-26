@@ -54,6 +54,8 @@ function pinch_resize_mode(start_distance: number, current_distance: number): Re
 }
 
 function use_surface_clicks(actions: SurfaceActions) {
+  const actions_ref = useRef(actions);
+  actions_ref.current = actions;
   const timer = useRef(0);
   const hold_timer = useRef(0);
   const holding_speed = useRef(false);
@@ -62,23 +64,62 @@ function use_surface_clicks(actions: SurfaceActions) {
   const seek_chain = useRef<{ at: number; zone: 'left' | 'right'; total: number } | null>(null);
   const touch_handled = useRef(0);
   const pointer_start = useRef<{ id: number; x: number; y: number; width: number; height: number; side: SurfaceZone; type: string } | null>(null);
+  const active_capture = useRef<{ element: HTMLDivElement; pointer_id: number } | null>(null);
+  const hold_cleanup = useRef<(() => void) | null>(null);
   const dragging_side = useRef<VerticalGestureSide | null>(null);
   const scrubbing_horizontal = useRef(false);
   const touches = useRef(new Map<number, { x: number; y: number }>());
   const pinch_start = useRef<number | null>(null);
   const pinch_applied = useRef(false);
 
+  function release_capture() {
+    const captured = active_capture.current;
+    active_capture.current = null;
+    if (!captured) return;
+    try {
+      if (captured.element.hasPointerCapture?.(captured.pointer_id)) {
+        captured.element.releasePointerCapture(captured.pointer_id);
+      }
+    } catch {
+      undefined;
+    }
+  }
+
+  function detach_hold_listeners() {
+    hold_cleanup.current?.();
+    hold_cleanup.current = null;
+  }
+
   function cancel_hold() {
     window.clearTimeout(hold_timer.current);
+    detach_hold_listeners();
     if (holding_speed.current) {
       holding_speed.current = false;
-      actions.on_hold_speed_end?.();
+      actions_ref.current.on_hold_speed_end?.();
     }
+  }
+
+  function attach_hold_listeners() {
+    detach_hold_listeners();
+    const end_hold = () => {
+      pointer_start.current = null;
+      release_capture();
+      cancel_hold();
+    };
+    window.addEventListener('pointerup', end_hold);
+    window.addEventListener('pointercancel', end_hold);
+    window.addEventListener('blur', end_hold);
+    hold_cleanup.current = () => {
+      window.removeEventListener('pointerup', end_hold);
+      window.removeEventListener('pointercancel', end_hold);
+      window.removeEventListener('blur', end_hold);
+    };
   }
 
   useEffect(() => () => {
     window.clearTimeout(timer.current);
-    window.clearTimeout(hold_timer.current);
+    release_capture();
+    cancel_hold();
   }, []);
 
   function on_pointer_down(event: PointerEvent<HTMLDivElement>) {
@@ -88,6 +129,7 @@ function use_surface_clicks(actions: SurfaceActions) {
     if (event.pointerType === 'touch') {
       touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (touches.current.size === 2) {
+        release_capture();
         cancel_hold();
         const [a, b] = Array.from(touches.current.values());
         if (a && b) {
@@ -109,6 +151,12 @@ function use_surface_clicks(actions: SurfaceActions) {
       side: zone,
       type: event.pointerType,
     };
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      active_capture.current = { element: event.currentTarget, pointer_id: event.pointerId };
+    } catch {
+      active_capture.current = null;
+    }
     dragging_side.current = null;
     scrubbing_horizontal.current = false;
     suppress_click.current = false;
@@ -118,7 +166,8 @@ function use_surface_clicks(actions: SurfaceActions) {
       if (dragging_side.current || scrubbing_horizontal.current || pinch_start.current !== null) return;
       holding_speed.current = true;
       suppress_click.current = true;
-      actions.on_hold_speed_start?.();
+      attach_hold_listeners();
+      actions_ref.current.on_hold_speed_start?.();
     }, HOLD_SPEED_MS);
   }
 
@@ -180,6 +229,7 @@ function use_surface_clicks(actions: SurfaceActions) {
     }
 
     const was_holding = holding_speed.current;
+    release_capture();
     cancel_hold();
 
     if (scrubbing_horizontal.current) {

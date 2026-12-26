@@ -119,6 +119,9 @@ fn chosen_audio(media: &Media, requested: Option<u32>) -> AppResult<Option<&Audi
 
 fn chosen_burn_in(media: &Media, requested: Option<u32>) -> AppResult<Option<u32>> {
     let Some(index) = requested else { return Ok(None) };
+    if index >= crate::external::FIRST_INDEX {
+        return Ok(None);
+    }
     let subtitle = media
         .subtitle(index)
         .ok_or_else(|| AppError::bad_request(format!("No subtitle track {index}.")))?;
@@ -254,6 +257,7 @@ mod tests {
         let encoders = Encoders {
             h264_nvenc: true,
             hevc_nvenc: true,
+            tonemap_cuda: true,
         };
 
         let mp4 = sample_media(&["mp4"], Some(sample_video("h264")), vec![sample_audio(1, "aac", true)], Vec::new());
@@ -433,6 +437,7 @@ mod tests {
             let encoders = Encoders {
                 h264_nvenc: rng.boolean(),
                 hevc_nvenc: rng.boolean(),
+                tonemap_cuda: rng.boolean(),
             };
             let media = sample_media(&[format], video.clone(), audio, subtitles);
             let decision = decide(&media, &request_for(client.clone(), audio_track, subtitle_track), encoders).unwrap();
@@ -475,6 +480,45 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn external_subtitle_indices_do_not_fail_or_trigger_burn_in() {
+        let media = sample_media(
+            &["mp4"],
+            Some(sample_video("h264")),
+            vec![sample_audio(1, "aac", true)],
+            Vec::new(),
+        );
+        let client = browser_client();
+        for index in [crate::external::FIRST_INDEX, crate::external::FIRST_INDEX + 3] {
+            let decision = decide(&media, &request_for(client.clone(), None, Some(index)), Encoders::default()).unwrap();
+            assert_eq!(decision.mode, Mode::Direct);
+            assert!(decision.burn_in.is_none());
+        }
+        let missing = decide(&media, &request_for(client, None, Some(99)), Encoders::default()).unwrap_err();
+        assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn max_height_below_floor_is_clamped_to_minimum_target() {
+        let media = sample_media(
+            &["mp4"],
+            Some(sample_video("h264")),
+            vec![sample_audio(1, "aac", true)],
+            Vec::new(),
+        );
+        for tiny in [0, 1, 3, 64] {
+            let mut client = browser_client();
+            client.max_height = tiny;
+            let decision = decide(&media, &request_for(client, None, None), Encoders::default()).unwrap();
+            assert_eq!(decision.mode, Mode::Transcode);
+            let Some(VideoPlan::Encode(target)) = decision.video else {
+                panic!("expected transcode target");
+            };
+            assert_eq!(target.width, 256);
+            assert_eq!(target.height, 144);
         }
     }
 }

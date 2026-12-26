@@ -1,11 +1,12 @@
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::response::Response;
+use axum::http::{HeaderMap, Uri, header};
+use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::broadcast;
-use watchit_core::Viewer;
+use watchit_core::{AppError, Viewer};
 
 use crate::Party;
 use crate::code::{Invite, is_invite_code};
@@ -14,6 +15,29 @@ use crate::p2p::RemoteSession;
 use crate::protocol::{ClientMessage, PartyToken, RoomMode, ServerMessage};
 
 const PARTY_TOKEN_PREFIX: &str = "/api/party";
+const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024;
+
+fn same_origin(headers: &HeaderMap) -> bool {
+    let Some(origin_header) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Some(origin) = origin_header
+        .to_str()
+        .ok()
+        .and_then(|value| value.parse::<Uri>().ok())
+        .and_then(|uri| uri.authority().map(|auth| auth.as_str().to_ascii_lowercase()))
+    else {
+        return false;
+    };
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_ascii_lowercase())
+    else {
+        return false;
+    };
+    origin == host
+}
 
 #[derive(Deserialize)]
 pub struct JoinQuery {
@@ -32,19 +56,37 @@ pub async fn token(State(party): State<Party>, viewer: Viewer) -> Json<PartyToke
     Json(PartyToken { token, ws_url })
 }
 
-pub async fn ws(State(party): State<Party>, _: Viewer, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| serve_socket(socket, party, None))
+pub async fn ws(
+    State(party): State<Party>,
+    _: Viewer,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if !same_origin(&headers) {
+        return AppError::forbidden("Cross-origin WebSocket connections are not allowed.").into_response();
+    }
+    upgrade
+        .max_message_size(MAX_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| serve_socket(socket, party, None))
 }
 
 pub async fn ws_room(
     State(party): State<Party>,
     _: Viewer,
+    headers: HeaderMap,
     Path(code): Path<String>,
     Query(query): Query<JoinQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    if !same_origin(&headers) {
+        return AppError::forbidden("Cross-origin WebSocket connections are not allowed.").into_response();
+    }
     let auto_join = query.name.map(|name| (code, name));
-    upgrade.on_upgrade(move |socket| serve_socket(socket, party, auto_join))
+    upgrade
+        .max_message_size(MAX_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| serve_socket(socket, party, auto_join))
 }
 
 async fn serve_socket(socket: WebSocket, party: Party, auto_join: Option<(String, String)>) {
@@ -82,7 +124,13 @@ async fn serve_socket(socket: WebSocket, party: Party, auto_join: Option<(String
                                     break;
                                 }
                             }
-                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                if let Some(state) = party.hub.state(&joined.short_code)
+                                    && !send_ws(&mut ws_tx, &ServerMessage::State { state }).await
+                                {
+                                    break;
+                                }
+                            }
                             Err(broadcast::error::RecvError::Closed) => {
                                 session = Session::Idle;
                                 if !send_ws(&mut ws_tx, &ServerMessage::Left { reason: Some("Room closed.".to_owned()) }).await {

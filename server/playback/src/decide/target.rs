@@ -1,4 +1,4 @@
-use super::browser::{frame_box, supports};
+use super::browser::{MIN_MAX_HEIGHT, frame_box, supports};
 use crate::api::ClientProfile;
 use crate::ffmpeg::Encoders;
 use crate::probe::{Transfer, VideoStream};
@@ -25,6 +25,8 @@ pub fn video_target(video: &VideoStream, client: &ClientProfile, encoders: Encod
 }
 
 fn fit(video: &VideoStream, (max_width, max_height): (u32, u32)) -> (u32, u32) {
+    let max_height = max_height.max(MIN_MAX_HEIGHT);
+    let max_width = max_width.max(MIN_MAX_HEIGHT.saturating_mul(16) / 9);
     let (width, height) = (f64::from(video.width.max(2)), f64::from(video.height.max(2)));
     let scale = (f64::from(max_width) / width).min(f64::from(max_height) / height).min(1.0);
     (even(width * scale), even(height * scale))

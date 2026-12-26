@@ -14,9 +14,19 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, M
 
 use crate::logging;
 
+const GET_ADVANCED_COLOR_INFO: i32 = 9;
 const GET_ADVANCED_COLOR_INFO_2: i32 = 15;
+const ADVANCED_COLOR_ENABLED_BIT: u32 = 1 << 1;
 const ADVANCED_COLOR_MODE_HDR: u32 = 2;
 const VISIBLE_RECHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+#[repr(C)]
+struct AdvancedColorInfo {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    value: u32,
+    color_encoding: u32,
+    bits_per_color_channel: u32,
+}
 
 #[repr(C)]
 struct AdvancedColorInfo2 {
@@ -250,15 +260,26 @@ fn source_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<DISPLAYCONFIG_SOURCE_DE
 }
 
 fn hdr_active(path: &DISPLAYCONFIG_PATH_INFO) -> Option<bool> {
-    let mut info: AdvancedColorInfo2 = unsafe { mem::zeroed() };
-    info.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+    let mut info2: AdvancedColorInfo2 = unsafe { mem::zeroed() };
+    info2.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
         r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(GET_ADVANCED_COLOR_INFO_2),
         size: mem::size_of::<AdvancedColorInfo2>() as u32,
         adapterId: path.targetInfo.adapterId,
         id: path.targetInfo.id,
     };
+    if unsafe { DisplayConfigGetDeviceInfo(&mut info2.header) } == 0 {
+        return Some(info2.active_color_mode == ADVANCED_COLOR_MODE_HDR);
+    }
+
+    let mut info: AdvancedColorInfo = unsafe { mem::zeroed() };
+    info.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(GET_ADVANCED_COLOR_INFO),
+        size: mem::size_of::<AdvancedColorInfo>() as u32,
+        adapterId: path.targetInfo.adapterId,
+        id: path.targetInfo.id,
+    };
     let status = unsafe { DisplayConfigGetDeviceInfo(&mut info.header) };
-    (status == 0).then_some(info.active_color_mode == ADVANCED_COLOR_MODE_HDR)
+    (status == 0).then_some((info.value & ADVANCED_COLOR_ENABLED_BIT) != 0)
 }
 
 #[cfg(test)]

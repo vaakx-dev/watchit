@@ -1,4 +1,5 @@
 pub mod add;
+mod cleanup;
 mod control;
 mod engine_view;
 mod entry;
@@ -22,7 +23,7 @@ pub mod storage;
 mod store;
 pub(crate) mod watched;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, Weak};
@@ -68,6 +69,7 @@ pub struct Transfers {
     pub(crate) follow_edit: tokio::sync::Mutex<()>,
     pub(crate) follow_changes: tokio::sync::watch::Sender<()>,
     persistence: Arc<tokio::sync::Mutex<()>>,
+    pending_deletions: Mutex<BTreeSet<cleanup::PendingDeletion>>,
 }
 
 pub fn now() -> i64 {
@@ -118,6 +120,7 @@ impl Transfers {
             follow_edit: tokio::sync::Mutex::default(),
             follow_changes: tokio::sync::watch::channel(()).0,
             persistence: Arc::default(),
+            pending_deletions: Mutex::default(),
         })
     }
 

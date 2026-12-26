@@ -117,18 +117,34 @@ fn only_admin(conn: &Connection, profile: &Profile) -> AppResult<bool> {
     Ok(profile.is_admin && admin_count(conn)? == 1)
 }
 
+#[cfg(test)]
 pub fn create(conn: &mut Connection, name: &str) -> AppResult<Profile> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let first = count(&tx)? == 0;
-    let name = available_name(&tx, name, None)?;
-    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-    tx.execute(
-        "INSERT INTO profiles (name, created_at, is_admin) VALUES (?, ?, ?)",
-        params![name, created_at, first],
-    )?;
-    let profile = existing(&tx, tx.last_insert_rowid())?;
+    let profile = insert_profile(&tx, name, first)?;
     tx.commit()?;
     Ok(profile)
+}
+
+pub fn create_with_auth(conn: &mut Connection, viewer: Option<Viewer>, name: &str) -> AppResult<Profile> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let first = count(&tx)? == 0;
+    if !first {
+        viewer.ok_or_else(AppError::signed_out)?.require_admin()?;
+    }
+    let profile = insert_profile(&tx, name, first)?;
+    tx.commit()?;
+    Ok(profile)
+}
+
+fn insert_profile(conn: &Connection, name: &str, admin: bool) -> AppResult<Profile> {
+    let name = available_name(conn, name, None)?;
+    let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    conn.execute(
+        "INSERT INTO profiles (name, created_at, is_admin) VALUES (?, ?, ?)",
+        params![name, created_at, admin],
+    )?;
+    existing(conn, conn.last_insert_rowid())
 }
 
 pub fn update(conn: &mut Connection, id: i64, patch: &ProfilePatch) -> AppResult<Profile> {

@@ -1,3 +1,4 @@
+use axum::http::StatusCode;
 use rand::RngExt;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -6,13 +7,24 @@ use watchit_core::{AppError, AppResult};
 
 use crate::clock::now_ms;
 
+pub const PAIRING_TOKEN_TTL_MS: i64 = 15 * 60_000;
+const ENROLL_FREE_ATTEMPTS: i64 = 5;
+const ENROLL_FIRST_LOCK_MS: i64 = 30_000;
+const ENROLL_LONGEST_LOCK_MS: i64 = 15 * 60_000;
+
 pub const TABLES: &str = "
   CREATE TABLE IF NOT EXISTS sync_device (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     device_id TEXT NOT NULL,
     device_name TEXT NOT NULL,
     pairing_token TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    pairing_token_created_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS pairing_attempts (
+    scope TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL,
+    locked_until INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS paired_devices (
     id TEXT PRIMARY KEY,
@@ -59,6 +71,7 @@ pub struct LocalDevice {
     pub device_name: String,
     pub pairing_token: String,
     pub created_at: i64,
+    pub pairing_token_created_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -148,6 +161,13 @@ pub(crate) fn table_exists(conn: &Connection, table: &str) -> AppResult<bool> {
 
 pub fn create_tables(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(TABLES)?;
+    if !conn.column_exists(None, c"sync_device", c"pairing_token_created_at")? {
+        conn.execute_batch("ALTER TABLE sync_device ADD COLUMN pairing_token_created_at INTEGER NOT NULL DEFAULT 0")?;
+        conn.execute(
+            "UPDATE sync_device SET pairing_token_created_at = created_at WHERE pairing_token_created_at = 0",
+            [],
+        )?;
+    }
     let tx = conn.unchecked_transaction()?;
     if let Some(token) = tx.query_row("SELECT pairing_token FROM sync_device", [], |row| row.get::<_, String>(0)).optional()?
         && tx.execute("DELETE FROM paired_devices WHERE token_hash = ?1", [hash_token(&token)])? > 0
@@ -164,35 +184,62 @@ pub fn create_tables(conn: &Connection) -> AppResult<()> {
 
 pub fn ensure_device(conn: &Connection) -> AppResult<LocalDevice> {
     let existing = conn
-        .prepare_cached("SELECT device_id, device_name, pairing_token, created_at FROM sync_device WHERE id = 1")?
+        .prepare_cached(
+            "SELECT device_id, device_name, pairing_token, created_at,
+                    CASE WHEN pairing_token_created_at > 0 THEN pairing_token_created_at ELSE created_at END
+             FROM sync_device WHERE id = 1",
+        )?
         .query_row([], |row| {
             Ok(LocalDevice {
                 device_id: row.get(0)?,
                 device_name: row.get(1)?,
                 pairing_token: row.get(2)?,
                 created_at: row.get(3)?,
+                pairing_token_created_at: row.get(4)?,
             })
         })
         .optional()?;
     if let Some(device) = existing {
         return Ok(device);
     }
+    let now = now_ms();
     let device = LocalDevice {
         device_id: random_hex(16),
         device_name: default_device_name(),
         pairing_token: random_hex(32),
-        created_at: now_ms(),
+        created_at: now,
+        pairing_token_created_at: now,
     };
     conn.execute(
-        "INSERT INTO sync_device (id, device_id, device_name, pairing_token, created_at) VALUES (1, ?1, ?2, ?3, ?4)",
-        params![device.device_id, device.device_name, device.pairing_token, device.created_at],
+        "INSERT INTO sync_device (id, device_id, device_name, pairing_token, created_at, pairing_token_created_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+        params![
+            device.device_id,
+            device.device_name,
+            device.pairing_token,
+            device.created_at,
+            device.pairing_token_created_at,
+        ],
     )?;
+    Ok(device)
+}
+
+pub fn ensure_fresh_pairing_token(conn: &Connection) -> AppResult<LocalDevice> {
+    let mut device = ensure_device(conn)?;
+    if now_ms().saturating_sub(device.pairing_token_created_at) >= PAIRING_TOKEN_TTL_MS {
+        device.pairing_token = rotate_pairing_token(conn)?;
+        device.pairing_token_created_at = now_ms();
+    }
     Ok(device)
 }
 
 pub fn rotate_pairing_token(conn: &Connection) -> AppResult<String> {
     let token = random_hex(32);
-    conn.execute("UPDATE sync_device SET pairing_token = ?1 WHERE id = 1", [&token])?;
+    let now = now_ms();
+    conn.execute(
+        "UPDATE sync_device SET pairing_token = ?1, pairing_token_created_at = ?2 WHERE id = 1",
+        params![&token, now],
+    )?;
     Ok(token)
 }
 
@@ -218,13 +265,93 @@ pub fn list_paired_devices(conn: &Connection) -> AppResult<Vec<PairedDevice>> {
     Ok(rows)
 }
 
+fn enroll_lock_ms(failures: i64) -> i64 {
+    let doublings = (failures - ENROLL_FREE_ATTEMPTS).clamp(0, 16) as u32;
+    (ENROLL_FIRST_LOCK_MS * 2_i64.pow(doublings)).min(ENROLL_LONGEST_LOCK_MS)
+}
+
+fn enroll_locked_error(until: i64, now: i64) -> AppError {
+    let seconds = (until - now + 999) / 1000;
+    AppError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        format!("Too many failed pairing attempts. Try again in {seconds} seconds."),
+    )
+    .retry_after(seconds as u64)
+}
+
+fn enroll_scopes(client: &str) -> Vec<String> {
+    if client == "global" {
+        vec!["global".to_owned()]
+    } else {
+        vec!["global".to_owned(), format!("client:{client}")]
+    }
+}
+
+fn enroll_locked_until(conn: &Connection, scope: &str) -> AppResult<i64> {
+    Ok(conn
+        .prepare_cached("SELECT locked_until FROM pairing_attempts WHERE scope = ?1")?
+        .query_row([scope], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0))
+}
+
+fn record_enroll_failure(conn: &Connection, scope: &str, now: i64) -> AppResult<i64> {
+    let failures: i64 = conn.query_row(
+        "INSERT INTO pairing_attempts (scope, failures, locked_until) VALUES (?1, 1, 0)
+         ON CONFLICT(scope) DO UPDATE SET failures = failures + 1 RETURNING failures",
+        [scope],
+        |row| row.get(0),
+    )?;
+    if failures >= ENROLL_FREE_ATTEMPTS {
+        conn.execute(
+            "UPDATE pairing_attempts SET locked_until = ?1 WHERE scope = ?2",
+            params![now + enroll_lock_ms(failures), scope],
+        )?;
+    }
+    Ok(failures)
+}
+
 pub fn enroll_device(conn: &mut Connection, code: &str, id: &str, name: &str) -> AppResult<String> {
+    enroll_device_for_client(conn, code, id, name, "global")
+}
+
+pub fn enroll_device_for_client(
+    conn: &mut Connection,
+    code: &str,
+    id: &str,
+    name: &str,
+    client: &str,
+) -> AppResult<String> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if code != ensure_device(&tx)?.pairing_token {
+    let now = now_ms();
+    let scopes = enroll_scopes(client);
+    let mut until = 0;
+    for scope in &scopes {
+        until = until.max(enroll_locked_until(&tx, scope)?);
+    }
+    if until > now {
+        return Err(enroll_locked_error(until, now));
+    }
+    let device = ensure_device(&tx)?;
+    if code != device.pairing_token {
+        let mut failures = 0;
+        for scope in &scopes {
+            failures = failures.max(record_enroll_failure(&tx, scope, now)?);
+        }
+        tx.commit()?;
+        if failures >= ENROLL_FREE_ATTEMPTS {
+            return Err(enroll_locked_error(now + enroll_lock_ms(failures), now));
+        }
         return Err(AppError::unauthorized("Invalid pairing code."));
+    }
+    if now.saturating_sub(device.pairing_token_created_at) >= PAIRING_TOKEN_TTL_MS {
+        return Err(AppError::unauthorized("Pairing code has expired. Generate a new code from PC Settings."));
     }
     if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
         return Err(AppError::bad_request("Invalid device ID."));
+    }
+    for scope in &scopes {
+        tx.execute("DELETE FROM pairing_attempts WHERE scope = ?1", [scope])?;
     }
     let token = random_hex(32);
     tx.execute(
@@ -232,7 +359,7 @@ pub fn enroll_device(conn: &mut Connection, code: &str, id: &str, name: &str) ->
          VALUES (?1, ?2, ?3, '[]', ?4, ?4)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, token_hash = excluded.token_hash,
              created_at = excluded.created_at, last_seen_at = excluded.last_seen_at",
-        params![id, name.trim(), hash_token(&token), now_ms()],
+        params![id, name.trim(), hash_token(&token), now],
     )?;
     tx.commit()?;
     Ok(token)

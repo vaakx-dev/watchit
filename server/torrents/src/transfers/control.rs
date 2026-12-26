@@ -223,6 +223,12 @@ impl Transfers {
         self.resolved.notify_waiters();
         self.emit_removed(info_hash);
         self.wake();
+        let download_dir = self.settings().download_dir().to_path_buf();
+        let cleanup_targets = if delete_files {
+            super::cleanup::collect_targets(entry.handle.as_ref(), &entry.library, &download_dir)
+        } else {
+            Vec::new()
+        };
         if let Some(handle) = entry.handle {
             self.session
                 .delete(handle.id().into(), delete_files)
@@ -230,7 +236,8 @@ impl Transfers {
                 .map_err(|error| AppError::internal(format!("Transfer removed, but engine cleanup failed: {error:#}")))?;
         }
         if delete_files {
-            Transfers::unlink_library(entry.library, self.settings().download_dir()).await;
+            Transfers::unlink_library(entry.library, &download_dir).await;
+            self.cleanup_or_defer(cleanup_targets).await;
         }
         Ok(true)
     }

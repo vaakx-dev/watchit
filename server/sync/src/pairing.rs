@@ -121,7 +121,7 @@ pub async fn detect_tailscale_url(listen: SocketAddr) -> Option<String> {
 pub async fn build_info(db: &Db, listen: SocketAddr) -> AppResult<PairingInfo> {
     let lan_urls = detect_lan_urls(listen);
     let (device_result, tailscale_url) = tokio::join!(
-        db.run(|conn| store::ensure_device(conn)),
+        db.run(|conn| store::ensure_fresh_pairing_token(conn)),
         detect_tailscale_url(listen),
     );
     let device: LocalDevice = device_result?;
@@ -154,9 +154,18 @@ pub fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
 
 pub fn normalize_base_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        Some(trimmed.to_owned())
-    } else {
-        None
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
     }
+    if !parsed.has_host() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return None;
+    }
+    if !matches!(parsed.path(), "" | "/") {
+        return None;
+    }
+    Some(parsed.as_str().trim_end_matches('/').to_owned())
 }

@@ -1,14 +1,19 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use r2d2::Pool;
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
+use tokio::sync::Semaphore;
 
 use crate::AppError;
+
+const DB_POOL_MAX_SIZE: u32 = 16;
 
 #[derive(Clone)]
 pub struct Db {
     pool: Pool<SqliteConnectionManager>,
+    permits: Arc<Semaphore>,
 }
 
 impl Db {
@@ -20,11 +25,14 @@ impl Db {
             )
         });
         let pool = Pool::builder()
-            .max_size(16)
+            .max_size(DB_POOL_MAX_SIZE)
             .min_idle(Some(2))
             .build(manager)
             .map_err(AppError::internal)?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            permits: Arc::new(Semaphore::new(DB_POOL_MAX_SIZE as usize)),
+        })
     }
 
     pub async fn run<T, F>(&self, work: F) -> Result<T, AppError>
@@ -32,8 +40,10 @@ impl Db {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T, AppError> + Send + 'static,
     {
+        let permit = self.permits.clone().acquire_owned().await.map_err(AppError::internal)?;
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let mut conn = pool.get().map_err(AppError::internal)?;
             work(&mut conn)
         })

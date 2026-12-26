@@ -73,6 +73,19 @@ describe('toast store', () => {
     expect(store.snapshot()).toEqual([]);
   });
 
+  it('clears timers for toasts evicted past the stack cap', () => {
+    vi.useFakeTimers();
+    const store = create_toast_store();
+    for (let index = 1; index <= 6; index += 1) {
+      store.show({ message: `Toast ${index}`, duration_ms: 5000 });
+    }
+    expect(store.snapshot().map(item => item.message)).toEqual(['Toast 4', 'Toast 5', 'Toast 6']);
+    expect(vi.getTimerCount()).toBe(3);
+
+    store.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('dismisses a specific toast immediately', () => {
     const store = create_toast_store();
     const id = store.show({ message: 'Removed', duration_ms: 0 });

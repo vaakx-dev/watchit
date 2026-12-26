@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use rusqlite::Connection;
+use watchit_catalog::CatalogKind;
 
 use super::pairing::{choose, meeting};
 use super::ratings::{Duelist, Outcome, Ratings};
@@ -150,13 +151,19 @@ fn pairing_meeting_is_symmetric_and_choose_never_self_pairs() {
 }
 
 #[test]
-fn duel_contender_check_enforces_distinct_watched_non_episodes() {
+fn duel_contender_check_enforces_distinct_watched_same_kind_and_scoped_undo() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
         "CREATE TABLE profiles (id INTEGER PRIMARY KEY);
-         CREATE TABLE titles (id TEXT PRIMARY KEY, kind TEXT NOT NULL);
+         CREATE TABLE titles (id TEXT PRIMARY KEY, kind TEXT NOT NULL, anime INTEGER NOT NULL DEFAULT 0);
          INSERT INTO profiles (id) VALUES (1);
-         INSERT INTO titles (id, kind) VALUES ('tt1', 'movie'), ('tt2', 'series'), ('tt2:1:1', 'episode'), ('tt3', 'movie');",
+         INSERT INTO titles (id, kind, anime) VALUES
+           ('tt1', 'movie', 0),
+           ('tt2', 'series', 0),
+           ('tt2:1:1', 'episode', 0),
+           ('tt3', 'movie', 0),
+           ('tt4', 'movie', 0),
+           ('tt5', 'series', 0);",
     )
     .unwrap();
     conn.execute_batch(crate::entries::TABLE).unwrap();
@@ -166,15 +173,32 @@ fn duel_contender_check_enforces_distinct_watched_non_episodes() {
            (1, 'tt1', 'watched'),
            (1, 'tt2', 'watched'),
            (1, 'tt2:1:1', 'watched'),
-           (1, 'tt3', 'watching');",
+           (1, 'tt3', 'watching'),
+           (1, 'tt4', 'watched'),
+           (1, 'tt5', 'watched');",
     )
     .unwrap();
 
-    assert!(store::record(&conn, 1, "tt1", "tt1", false).is_err());
-    assert!(store::record(&conn, 1, "tt1", "tt3", false).is_err());
-    assert!(store::record(&conn, 1, "tt1", "tt2:1:1", false).is_err());
-    store::record(&conn, 1, "tt1", "tt2", false).unwrap();
-    assert_eq!(store::outcomes(&conn, 1).unwrap().len(), 1);
-    assert_eq!(store::undo(&conn, 1).unwrap(), Some(("tt1".into(), "tt2".into())));
-    assert!(store::outcomes(&conn, 1).unwrap().is_empty());
+    assert!(store::record(&conn, 1, CatalogKind::Movie, "tt1", "tt1", false).is_err());
+    assert!(store::record(&conn, 1, CatalogKind::Movie, "tt1", "tt3", false).is_err());
+    assert!(store::record(&conn, 1, CatalogKind::Movie, "tt1", "tt2:1:1", false).is_err());
+    assert!(store::record(&conn, 1, CatalogKind::Movie, "tt1", "tt2", false).is_err());
+    assert!(store::record(&conn, 1, CatalogKind::All, "tt1", "tt2", false).is_err());
+    assert!(store::record(&conn, 1, CatalogKind::Series, "tt1", "tt4", false).is_err());
+    assert!(store::skip(&conn, 1, CatalogKind::All, "tt1", "tt2").is_err());
+
+    store::record(&conn, 1, CatalogKind::Movie, "tt1", "tt4", false).unwrap();
+    assert_eq!(store::outcomes(&conn, 1, CatalogKind::Movie).unwrap().len(), 1);
+    assert!(store::outcomes(&conn, 1, CatalogKind::Series).unwrap().is_empty());
+
+    assert_eq!(store::undo(&conn, 1, CatalogKind::Series).unwrap(), None);
+    assert_eq!(store::outcomes(&conn, 1, CatalogKind::Movie).unwrap().len(), 1);
+
+    store::record(&conn, 1, CatalogKind::Series, "tt2", "tt5", false).unwrap();
+    assert_eq!(store::outcomes(&conn, 1, CatalogKind::Series).unwrap().len(), 1);
+    assert_eq!(store::undo(&conn, 1, CatalogKind::Movie).unwrap(), Some(("tt1".into(), "tt4".into())));
+    assert!(store::outcomes(&conn, 1, CatalogKind::Movie).unwrap().is_empty());
+    assert_eq!(store::outcomes(&conn, 1, CatalogKind::Series).unwrap().len(), 1);
+    assert_eq!(store::undo(&conn, 1, CatalogKind::Series).unwrap(), Some(("tt2".into(), "tt5".into())));
+    assert!(store::outcomes(&conn, 1, CatalogKind::Series).unwrap().is_empty());
 }

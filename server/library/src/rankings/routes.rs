@@ -47,7 +47,7 @@ pub async fn place(
     let rankings = library
         .db
         .run(move |conn| {
-            store::place(conn, viewer.profile, &id, before.as_deref())?;
+            store::place(conn, viewer.profile, kind, &id, before.as_deref())?;
             store::rankings(conn, &catalog, viewer.profile, kind, region)
         })
         .await?;

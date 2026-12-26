@@ -1165,3 +1165,314 @@ async fn synced_profile_demotion_and_deletion_invalidate_warmed_caches_immediate
     let _ = std::fs::remove_dir_all(pc_dir);
     let _ = std::fs::remove_dir_all(phone_dir);
 }
+
+#[tokio::test]
+async fn non_admin_is_forbidden_from_pairing_and_sync_admin_routes() {
+    use axum::Extension;
+    use watchit_core::Viewer;
+
+    let dir = temp_dir("non-admin-routes");
+    let ctx = Context::open(dir.clone()).unwrap();
+    let sync = SyncService::open(&ctx, SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let guest = Viewer {
+        profile: 2,
+        admin: false,
+        region: None,
+    };
+    let app = watchit_sync::router(sync.clone()).layer(Extension(guest));
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    assert_eq!(client.get(format!("{base}/api/pairing/info")).send().await.unwrap().status(), 403);
+    assert_eq!(
+        client.delete(format!("{base}/api/pairing/devices/dev-1")).send().await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        client
+            .post(format!("{base}/api/sync/pair"))
+            .json(&serde_json::json!({ "pairing_code": "abc" }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(client.delete(format!("{base}/api/sync/pair")).send().await.unwrap().status(), 403);
+    assert_eq!(
+        client
+            .patch(format!("{base}/api/sync/config"))
+            .json(&serde_json::json!({ "prefer_pc_on_lan": false }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    server.abort();
+    ctx.background.stop();
+    drop((sync, ctx));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sync_cannot_demote_last_admin_and_preserves_multiple_duels_and_renames() {
+    use watchit_sync::state::SyncRecord;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    store::create_tables(&conn).unwrap();
+    create_app_tables(&conn);
+
+    conn.execute(
+        "INSERT INTO profiles (id, name, created_at, is_admin, avatar_seed)
+         VALUES (1, 'Alice', '2026-01-01T00:00:00.123Z', 1, 7)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO library_entries (profile_id, id, status) VALUES (1, 'tt0133093', 'watched')",
+        [],
+    )
+    .unwrap();
+
+    let demote = SyncRecord {
+        entity_type: "profile".into(),
+        entity_key: "alice".into(),
+        payload_json: Some(
+            r#"{"name":"Alice","created_at":"2026-01-01T00:00:00.123Z","is_admin":false,"avatar_seed":9}"#.into(),
+        ),
+        updated_at: 999_999_999_999_999,
+        deleted_at: None,
+    };
+    state::apply_changes(&mut conn, &[demote]).unwrap();
+    let is_admin: i64 = conn
+        .query_row("SELECT is_admin FROM profiles WHERE id = 1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(is_admin, 1);
+
+    let rename_records = vec![
+        SyncRecord {
+            entity_type: "profile".into(),
+            entity_key: "alice".into(),
+            payload_json: None,
+            updated_at: 999_999_999_999_999,
+            deleted_at: Some(999_999_999_999_999),
+        },
+        SyncRecord {
+            entity_type: "profile".into(),
+            entity_key: "alicia".into(),
+            payload_json: Some(
+                r#"{"name":"Alicia","created_at":"2026-01-01T00:00:00.123Z","is_admin":true,"avatar_seed":9}"#.into(),
+            ),
+            updated_at: 999_999_999_999_999,
+            deleted_at: None,
+        },
+    ];
+    state::apply_changes(&mut conn, &rename_records).unwrap();
+    let (id, name): (i64, String) = conn
+        .query_row("SELECT id, name FROM profiles", [], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    assert_eq!(id, 1);
+    assert_eq!(name, "Alicia");
+    let entry_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM library_entries WHERE profile_id = 1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(entry_count, 1);
+
+    let mut peer = Connection::open_in_memory().unwrap();
+    store::create_tables(&peer).unwrap();
+    create_app_tables(&peer);
+
+    conn.execute(
+        "INSERT INTO duel_results (profile_id, first, second, score) VALUES (1, 'tt1', 'tt2', 1.0)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO duel_results (profile_id, first, second, score) VALUES (1, 'tt1', 'tt2', 0.5)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO duel_results (profile_id, first, second, score) VALUES (1, 'tt1', 'tt2', 1.0)",
+        [],
+    )
+    .unwrap();
+
+    let (_, exported) = state::export_changes(&mut conn, 0).unwrap();
+    state::apply_changes(&mut peer, &exported).unwrap();
+
+    let mut stmt = peer
+        .prepare("SELECT score FROM duel_results WHERE first = 'tt1' AND second = 'tt2' ORDER BY id ASC")
+        .unwrap();
+    let scores: Vec<f64> = stmt
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(scores, vec![1.0, 0.5, 1.0]);
+}
+
+#[tokio::test]
+async fn sync_exchange_rejects_malformed_unknown_and_invalid_payloads_with_400() {
+    use watchit_sync::state::SyncRecord;
+
+    let (dir, ctx, sync, addr) = spawn_peer_server("exchange-validation").await;
+    ctx.db
+        .run_blocking(|conn| {
+            create_app_tables(conn);
+            conn.execute(
+                "INSERT INTO profiles (id, name, created_at, is_admin, avatar_seed)
+                 VALUES (1, 'Alice', '2026-01-01T00:00:00Z', 1, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let pairing_code = ctx
+        .db
+        .run_blocking(|conn| Ok(store::ensure_device(conn)?.pairing_token))
+        .unwrap();
+    let token = ctx
+        .db
+        .run_blocking(move |conn| store::enroll_device(conn, &pairing_code, "phone-val", "Phone"))
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    let url = format!("http://{addr}/api/sync/exchange");
+
+    let cases: Vec<SyncRecord> = vec![
+        SyncRecord {
+            entity_type: "library_entry".into(),
+            entity_key: "alice|tt1".into(),
+            payload_json: Some("{not-json".into()),
+            updated_at: 100,
+            deleted_at: None,
+        },
+        SyncRecord {
+            entity_type: "bogus".into(),
+            entity_key: "x".into(),
+            payload_json: Some("{}".into()),
+            updated_at: 100,
+            deleted_at: None,
+        },
+        SyncRecord {
+            entity_type: "library_entry".into(),
+            entity_key: "alice|tt1".into(),
+            payload_json: Some(
+                r#"{"profile":"Alice","id":"tt1","series_id":null,"rating":6.0,"status":"watched","favorite":false,"recommended":false,"saved":false,"opened_at":null,"position":null}"#.into(),
+            ),
+            updated_at: 100,
+            deleted_at: None,
+        },
+        SyncRecord {
+            entity_type: "library_entry".into(),
+            entity_key: "alice|tt1".into(),
+            payload_json: Some(
+                r#"{"profile":"Alice","id":"tt1","series_id":null,"rating":null,"status":"invalid_status","favorite":false,"recommended":false,"saved":false,"opened_at":null,"position":null}"#.into(),
+            ),
+            updated_at: 100,
+            deleted_at: None,
+        },
+        SyncRecord {
+            entity_type: "watch_progress".into(),
+            entity_key: "alice|tt1".into(),
+            payload_json: Some(
+                r#"{"profile":"Alice","id":"tt1","position_seconds":-5.0,"duration_seconds":100.0,"updated_at":"2026-01-01T00:00:00Z"}"#.into(),
+            ),
+            updated_at: 100,
+            deleted_at: None,
+        },
+        SyncRecord {
+            entity_type: "ranking_system".into(),
+            entity_key: "alice".into(),
+            payload_json: Some(r#"{"profile":"Alice","system":"bogus"}"#.into()),
+            updated_at: 100,
+            deleted_at: None,
+        },
+        SyncRecord {
+            entity_type: "show_preferences".into(),
+            entity_key: "alice|tt1".into(),
+            payload_json: Some(
+                r#"{"profile":"Alice","series_id":"tt1","audio_lang":null,"subtitle_lang":null,"subtitle_offset_ms":0,"playback_rate":99.0,"preferred_group":null,"updated_at":1}"#.into(),
+            ),
+            updated_at: 100,
+            deleted_at: None,
+        },
+    ];
+
+    for bad_record in cases {
+        let response = client
+            .post(&url)
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "peer_id": "phone-val",
+                "peer_name": "Phone",
+                "revision": 1,
+                "since_revision": 0,
+                "changes": [bad_record],
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+    }
+
+    let bogus_count: i64 = ctx
+        .db
+        .run_blocking(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM sync_state WHERE entity_type = 'bogus'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(bogus_count, 0);
+
+    ctx.background.stop();
+    drop((sync, ctx));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn enroll_rate_limits_expired_tokens_and_url_validation() {
+    assert_eq!(
+        watchit_sync::pairing::normalize_base_url("http://192.168.1.5:3000/"),
+        Some("http://192.168.1.5:3000".into())
+    );
+    assert_eq!(watchit_sync::pairing::normalize_base_url("http://"), None);
+    assert_eq!(watchit_sync::pairing::normalize_base_url("http://user:pass@127.0.0.1:3000"), None);
+    assert_eq!(watchit_sync::pairing::normalize_base_url("http://127.0.0.1:3000/extra?q=1"), None);
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    store::create_tables(&conn).unwrap();
+    let device = store::ensure_device(&conn).unwrap();
+
+    for _ in 0..4 {
+        let err = store::enroll_device_for_client(&mut conn, "wrong", "d1", "Phone", "10.0.0.1").unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::UNAUTHORIZED);
+    }
+    let locked = store::enroll_device_for_client(&mut conn, "wrong", "d1", "Phone", "10.0.0.1").unwrap_err();
+    assert_eq!(locked.status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert!(locked.retry_after.is_some());
+
+    let still_locked = store::enroll_device_for_client(&mut conn, &device.pairing_token, "d1", "Phone", "10.0.0.1").unwrap_err();
+    assert_eq!(still_locked.status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+
+    conn.execute("DELETE FROM pairing_attempts", []).unwrap();
+    conn.execute("UPDATE sync_device SET pairing_token_created_at = 1 WHERE id = 1", []).unwrap();
+    let expired = store::enroll_device_for_client(&mut conn, &device.pairing_token, "d1", "Phone", "10.0.0.1").unwrap_err();
+    assert_eq!(expired.status, axum::http::StatusCode::UNAUTHORIZED);
+
+    let refreshed = store::ensure_fresh_pairing_token(&conn).unwrap();
+    assert_ne!(refreshed.pairing_token, device.pairing_token);
+    store::enroll_device_for_client(&mut conn, &refreshed.pairing_token, "d1", "Phone", "10.0.0.1").unwrap();
+}

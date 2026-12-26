@@ -1,7 +1,8 @@
+use axum::http::StatusCode;
 use rusqlite::Connection;
 use watchit_catalog::MediaKind;
 
-use super::routes::dismiss_continue_watching;
+use super::routes::{EpisodeProgressSnapshot, dismiss_continue_watching, restore_progress, save_progress, validate_episode_snapshots};
 use super::rules::{Outcome, classify};
 use super::store;
 use crate::entries::{self, PersonalPatch};
@@ -223,4 +224,84 @@ fn dismiss_clears_active_status_and_series_progress_while_keeping_watched_status
     assert_eq!(movie_dismissed.previous_status, Some(Status::Watched));
     assert_eq!(movie_dismissed.entry.status, Some(Status::Watched));
     assert!(store::get(&conn, 1, "tt4000").unwrap().is_none());
+}
+
+#[test]
+fn restore_validates_episode_ids_and_writes_atomically_with_fk_unauthorized() {
+    let valid = validate_episode_snapshots(
+        "tt0903747",
+        &[
+            EpisodeProgressSnapshot {
+                id: "tt0903747:1:1".into(),
+                position_seconds: 300.0,
+                duration_seconds: 2400.0,
+            },
+            EpisodeProgressSnapshot {
+                id: "tt0903747".into(),
+                position_seconds: 120.0,
+                duration_seconds: 2400.0,
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(valid.len(), 2);
+
+    let foreign = validate_episode_snapshots(
+        "tt0903747",
+        &[EpisodeProgressSnapshot {
+            id: "tt0133093:1:1".into(),
+            position_seconds: 300.0,
+            duration_seconds: 2400.0,
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(foreign.status, StatusCode::BAD_REQUEST);
+
+    let garbage = validate_episode_snapshots(
+        "tt0903747",
+        &[EpisodeProgressSnapshot {
+            id: "not-a-valid-id".into(),
+            position_seconds: 300.0,
+            duration_seconds: 2400.0,
+        }],
+    )
+    .unwrap_err();
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
+
+    let mut conn = memory_db();
+    let series = TitleRef::new("tt0903747", MediaKind::Series);
+    let saved = save_progress(&mut conn, 1, "tt0903747", &series, 500.0, 2400.0).unwrap();
+    assert!(saved.resume.is_some());
+    assert!(saved.entry.last_opened_at.is_some());
+
+    let restored = restore_progress(
+        &mut conn,
+        1,
+        "tt0903747",
+        Some(Status::Watching),
+        Some(&series),
+        Some((600.0, 2400.0)),
+        &[("tt0903747:1:1".into(), 300.0, 2400.0)],
+    )
+    .unwrap();
+    assert_eq!(restored.entry.status, Some(Status::Watching));
+    assert!(store::get(&conn, 1, "tt0903747:1:1").unwrap().is_some());
+
+    let deleted_profile_save = save_progress(&mut conn, 999, "tt0903747", &series, 500.0, 2400.0)
+        .err()
+        .unwrap();
+    assert_eq!(deleted_profile_save.status, StatusCode::UNAUTHORIZED);
+
+    let deleted_profile_entry = entries::apply(
+        &mut conn,
+        999,
+        "tt0903747",
+        &series,
+        &PersonalPatch {
+            favorite: Some(true),
+            ..PersonalPatch::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(deleted_profile_entry.status, StatusCode::UNAUTHORIZED);
 }

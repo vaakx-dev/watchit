@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 use tauri::webview::WebviewBuilder;
@@ -17,34 +16,42 @@ use crate::{fullscreen, logging, title_bar, tray};
 const MAIN: &str = "main";
 const UI: &str = "ui";
 
+struct LaunchArgsState {
+    ready: bool,
+    pending: Vec<String>,
+}
+
 pub struct LaunchArgsBuffer {
-    ready: AtomicBool,
-    pending: Mutex<Vec<String>>,
+    state: Mutex<LaunchArgsState>,
 }
 
 impl LaunchArgsBuffer {
     pub fn new() -> Self {
         Self {
-            ready: AtomicBool::new(false),
-            pending: Mutex::new(Vec::new()),
+            state: Mutex::new(LaunchArgsState {
+                ready: false,
+                pending: Vec::new(),
+            }),
         }
     }
 
     pub fn push_if_not_ready(&self, args: &[String]) -> bool {
-        if self.ready.load(Ordering::Acquire) {
+        let targets = file_drop::classify_cli_args(args);
+        let mut state = self.state.lock().unwrap();
+        if state.ready {
             return false;
         }
-        let targets = file_drop::classify_cli_args(args);
-        let mut pending = self.pending.lock().unwrap();
-        pending.extend(targets.urls);
-        pending.extend(targets.files.into_iter().map(|path| path.to_string_lossy().into_owned()));
+        state.pending.extend(targets.urls);
+        state
+            .pending
+            .extend(targets.files.into_iter().map(|path| path.to_string_lossy().into_owned()));
         true
     }
 
     pub fn take_all(&self) -> Vec<String> {
-        self.ready.store(true, Ordering::Release);
-        let mut pending = self.pending.lock().unwrap();
-        std::mem::take(&mut *pending)
+        let mut state = self.state.lock().unwrap();
+        state.ready = true;
+        std::mem::take(&mut state.pending)
     }
 }
 

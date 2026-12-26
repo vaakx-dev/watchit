@@ -37,8 +37,8 @@ export function use_party_sync(input: PartySyncInput) {
 
   useEffect(() => {
     if (!party.state || !session_ready) return;
-    party.report_buffer(engine_state.waiting, engine_state.time);
-  }, [engine_state.time, engine_state.waiting, party, session_ready]);
+    party.report_buffer(engine_state.waiting, latest_time.current);
+  }, [engine_state.waiting, party, session_ready]);
 
   useEffect(() => {
     if (!party.state || !party.can_control || !session_ready) return;
@@ -62,6 +62,10 @@ export function use_party_sync(input: PartySyncInput) {
 
       if (decision.kind === 'pause') {
         if (!latest_paused.current) engine.pause();
+        if (decision.seek_pos !== undefined) {
+          last_hard_seek.current = now;
+          engine.seek(decision.seek_pos);
+        }
         if (last_applied_rate.current !== NORMAL_RATE) {
           engine.set_speed(NORMAL_RATE);
           last_applied_rate.current = NORMAL_RATE;

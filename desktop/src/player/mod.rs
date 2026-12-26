@@ -40,6 +40,7 @@ struct LifecycleState<T> {
 
 struct LazyRuntime<T> {
     state: Mutex<LifecycleState<T>>,
+    init_lock: Mutex<()>,
 }
 
 impl<T> LazyRuntime<T> {
@@ -49,6 +50,7 @@ impl<T> LazyRuntime<T> {
                 visible,
                 runtime: RuntimeState::Idle,
             }),
+            init_lock: Mutex::new(()),
         }
     }
 
@@ -60,17 +62,49 @@ impl<T> LazyRuntime<T> {
         }
     }
 
-    fn get_or_init(&self, init: impl FnOnce(bool) -> Result<T, String>) -> Result<Arc<T>, String> {
-        let mut state = self.state.lock().unwrap();
-        match &state.runtime {
-            RuntimeState::Active(runtime) => Ok(Arc::clone(runtime)),
-            RuntimeState::Stopped => Err("player is shutting down".into()),
-            RuntimeState::Idle => {
-                let runtime = Arc::new(init(state.visible)?);
-                state.runtime = RuntimeState::Active(Arc::clone(&runtime));
-                Ok(runtime)
+    fn get_or_init(
+        &self,
+        init: impl FnOnce(bool) -> Result<T, String>,
+        on_discard: impl FnOnce(&T),
+        on_visible_changed: impl FnOnce(&T, bool),
+    ) -> Result<Arc<T>, String> {
+        {
+            let state = self.state.lock().unwrap();
+            match &state.runtime {
+                RuntimeState::Active(runtime) => return Ok(Arc::clone(runtime)),
+                RuntimeState::Stopped => return Err("player is shutting down".into()),
+                RuntimeState::Idle => {}
             }
         }
+        let _init_guard = self.init_lock.lock().unwrap();
+        let initial_visible = {
+            let state = self.state.lock().unwrap();
+            match &state.runtime {
+                RuntimeState::Active(runtime) => return Ok(Arc::clone(runtime)),
+                RuntimeState::Stopped => return Err("player is shutting down".into()),
+                RuntimeState::Idle => state.visible,
+            }
+        };
+        let runtime = Arc::new(init(initial_visible)?);
+        let final_visible = {
+            let mut state = self.state.lock().unwrap();
+            match &state.runtime {
+                RuntimeState::Active(existing) => return Ok(Arc::clone(existing)),
+                RuntimeState::Stopped => {
+                    drop(state);
+                    on_discard(&runtime);
+                    return Err("player is shutting down".into());
+                }
+                RuntimeState::Idle => {
+                    state.runtime = RuntimeState::Active(Arc::clone(&runtime));
+                    state.visible
+                }
+            }
+        };
+        if final_visible != initial_visible {
+            on_visible_changed(&runtime, final_visible);
+        }
+        Ok(runtime)
     }
 
     fn set_visible(&self, visible: bool) -> Option<Arc<T>> {
@@ -175,7 +209,11 @@ impl Player {
     }
 
     pub(super) fn ensure_started(&self) -> Result<Arc<ActivePlayer>, String> {
-        self.runtime.get_or_init(|visible| ActivePlayer::start(&self.config, visible))
+        self.runtime.get_or_init(
+            |visible| ActivePlayer::start(&self.config, visible),
+            |active| active.shutdown(),
+            |active, visible| active.display_monitor.set_visible(visible),
+        )
     }
 
     pub fn pause(&self) {
@@ -265,11 +303,15 @@ mod tests {
             let inits = Arc::clone(&inits);
             handles.push(thread::spawn(move || {
                 runtime
-                    .get_or_init(|visible| {
-                        inits.fetch_add(1, Ordering::SeqCst);
-                        thread::sleep(Duration::from_millis(20));
-                        Ok(visible)
-                    })
+                    .get_or_init(
+                        |visible| {
+                            inits.fetch_add(1, Ordering::SeqCst);
+                            thread::sleep(Duration::from_millis(20));
+                            Ok(visible)
+                        },
+                        |_| {},
+                        |_, _| {},
+                    )
                     .unwrap()
             }));
         }
@@ -285,7 +327,7 @@ mod tests {
         assert!(stopped.is_some());
         assert!(runtime.stop().is_none());
         assert!(runtime.get().is_none());
-        assert!(runtime.get_or_init(|visible| Ok(visible)).is_err());
+        assert!(runtime.get_or_init(|visible| Ok(visible), |_| {}, |_, _| {}).is_err());
     }
 
     #[test]
@@ -293,11 +335,52 @@ mod tests {
         let runtime = LazyRuntime::<usize>::new(true);
         assert!(runtime.stop().is_none());
         let inits = AtomicUsize::new(0);
-        let result = runtime.get_or_init(|_| {
-            inits.fetch_add(1, Ordering::SeqCst);
-            Ok(1)
-        });
+        let result = runtime.get_or_init(
+            |_| {
+                inits.fetch_add(1, Ordering::SeqCst);
+                Ok(1)
+            },
+            |_| {},
+            |_, _| {},
+        );
         assert!(result.is_err());
         assert_eq!(inits.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn visibility_updates_do_not_deadlock_while_initializing() {
+        use std::sync::mpsc::channel;
+
+        let runtime = Arc::new(LazyRuntime::<bool>::new(false));
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let synced = Arc::new(AtomicUsize::new(0));
+        let synced_ref = Arc::clone(&synced);
+        let runtime_ref = Arc::clone(&runtime);
+
+        let handle = thread::spawn(move || {
+            runtime_ref
+                .get_or_init(
+                    |visible| {
+                        entered_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        Ok(visible)
+                    },
+                    |_| {},
+                    move |_, visible| {
+                        if visible {
+                            synced_ref.fetch_add(1, Ordering::SeqCst);
+                        }
+                    },
+                )
+                .unwrap()
+        });
+
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(runtime.get().is_none());
+        assert!(runtime.set_visible(true).is_none());
+        release_tx.send(()).unwrap();
+        let _ = handle.join().unwrap();
+        assert_eq!(synced.load(Ordering::SeqCst), 1);
     }
 }

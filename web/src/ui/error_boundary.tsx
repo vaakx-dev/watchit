@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Copy, RotateCcw, Trash2 } from 'lucide-react';
+import { version as app_version } from '../../package.json';
 import { local_storage, session_storage } from '../platform/storage';
 import { build_diagnostics, copy_diagnostics_text } from '../settings/about/diagnostics';
 
@@ -26,7 +27,7 @@ class ErrorBoundary extends Component<Props, State> {
   private async copy() {
     const message = this.state.error?.stack ?? this.state.error?.message ?? 'Unknown error';
     const text = build_diagnostics({
-      version: '0.4.0',
+      version: app_version,
       include_app: true,
       include_platform: true,
       include_route: true,

@@ -18,11 +18,25 @@ pub fn decode_text(bytes: &[u8]) -> String {
     decode_utf8_or_cp1252(bytes)
 }
 
+pub const MAX_SUBTITLE_BYTES: usize = 4 * 1024 * 1024;
+
+pub fn has_webvtt_header(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("WEBVTT") else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with([' ', '\t', '\n'])
+}
+
 pub fn normalize_webvtt(bytes: &[u8]) -> String {
     let text = normalize_newlines(&decode_text(bytes));
     let trimmed = text.trim_start_matches('\n');
-    if trimmed.starts_with("WEBVTT") {
-        let mut out = trimmed.to_owned();
+    if has_webvtt_header(trimmed) {
+        let mut out = match trimmed.split_once('\n') {
+            Some((header, rest)) if rest.is_empty() => format!("{header}\n\n"),
+            Some((_, rest)) if rest.starts_with('\n') => trimmed.to_owned(),
+            Some((header, rest)) => format!("{header}\n\n{rest}"),
+            None => format!("{trimmed}\n\n"),
+        };
         if !out.ends_with('\n') {
             out.push('\n');
         }
@@ -81,12 +95,31 @@ fn convert_srt_timing(line: &str) -> Option<String> {
     let (left, right) = line.split_once("-->")?;
     let start = normalize_timestamp(left.trim())?;
     let right_trimmed = right.trim_start();
-    let (end_token, settings) = match right_trimmed.find(char::is_whitespace) {
+    let (end_token, raw_settings) = match right_trimmed.find(char::is_whitespace) {
         Some(position) => (&right_trimmed[..position], &right_trimmed[position..]),
         None => (right_trimmed, ""),
     };
     let end = normalize_timestamp(end_token)?;
-    Some(format!("{start} --> {end}{settings}"))
+    let settings = filter_srt_settings(raw_settings);
+    if settings.is_empty() {
+        Some(format!("{start} --> {end}"))
+    } else {
+        Some(format!("{start} --> {end} {settings}"))
+    }
+}
+
+fn filter_srt_settings(raw: &str) -> String {
+    raw.split_whitespace()
+        .filter(|token| !is_srt_coordinate(token))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_srt_coordinate(token: &str) -> bool {
+    let Some((key, value)) = token.split_once(':') else {
+        return false;
+    };
+    matches!(key.to_ascii_lowercase().as_str(), "x1" | "x2" | "y1" | "y2") && digits_only(value)
 }
 
 fn normalize_timestamp(token: &str) -> Option<String> {
@@ -96,15 +129,20 @@ fn normalize_timestamp(token: &str) -> Option<String> {
     let second = parts.next()?;
     match parts.next() {
         Some(third) if parts.next().is_none() => {
-            if digits_only(first) && digits_only(second) && valid_seconds(third) {
-                Some(normalized)
+            if digits_only(first) && digits_only(second) {
+                let hours = pad_at_least_two(first);
+                let minutes = pad_two(second)?;
+                let seconds = format_seconds(third)?;
+                Some(format!("{hours}:{minutes}:{seconds}"))
             } else {
                 None
             }
         }
         None => {
-            if digits_only(first) && valid_seconds(second) {
-                Some(normalized)
+            if digits_only(first) {
+                let minutes = pad_two(first)?;
+                let seconds = format_seconds(second)?;
+                Some(format!("{minutes}:{seconds}"))
             } else {
                 None
             }
@@ -113,15 +151,48 @@ fn normalize_timestamp(token: &str) -> Option<String> {
     }
 }
 
-fn digits_only(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+fn pad_at_least_two(value: &str) -> String {
+    if value.len() < 2 {
+        format!("0{value}")
+    } else {
+        value.to_owned()
+    }
 }
 
-fn valid_seconds(value: &str) -> bool {
-    match value.split_once('.') {
-        Some((whole, frac)) => digits_only(whole) && digits_only(frac),
-        None => digits_only(value),
+fn pad_two(value: &str) -> Option<String> {
+    if !digits_only(value) || value.len() > 2 {
+        return None;
     }
+    Some(pad_at_least_two(value))
+}
+
+fn format_seconds(value: &str) -> Option<String> {
+    let (whole, frac) = match value.split_once('.') {
+        Some((whole, frac)) => (whole, Some(frac)),
+        None => (value, None),
+    };
+    let whole_padded = pad_two(whole)?;
+    let millis = match frac {
+        Some(frac) => {
+            if !digits_only(frac) {
+                return None;
+            }
+            let mut buf = String::with_capacity(3);
+            for ch in frac.chars().take(3) {
+                buf.push(ch);
+            }
+            while buf.len() < 3 {
+                buf.push('0');
+            }
+            buf
+        }
+        None => "000".to_owned(),
+    };
+    Some(format!("{whole_padded}.{millis}"))
+}
+
+fn digits_only(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -185,5 +256,36 @@ mod tests {
             assert!(vtt.starts_with("WEBVTT"));
             assert!(!vtt.contains('\r'));
         }
+    }
+
+    #[test]
+    fn strips_srt_coordinates_and_pads_timestamps() {
+        let srt = b"1\n0:1:2,5 --> 0:1:5,25 X1:000 X2:720 Y1:050 Y2:100\nLine one\n\n2\n1:2,3456 --> 1:4 x1:10 y2:20 align:middle\nLine two\n\n3\n100:2:3 --> 100:2:9,05\nLong\n";
+        let vtt = srt_to_webvtt(srt);
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n1\n00:01:02.500 --> 00:01:05.250\nLine one\n\n2\n01:02.345 --> 01:04.000 align:middle\nLine two\n\n3\n100:02:03.000 --> 100:02:09.050\nLong\n"
+        );
+    }
+
+    #[test]
+    fn normalize_webvtt_rejects_invalid_header_prefix_and_ensures_blank_line() {
+        assert_eq!(
+            normalize_webvtt(b"WEBVTTFOO\n00:00:01.000 --> 00:00:02.000\nHi\n"),
+            "WEBVTT\n\nWEBVTTFOO\n00:00:01.000 --> 00:00:02.000\nHi\n"
+        );
+        assert_eq!(
+            normalize_webvtt(b"WEBVTT\n00:00:01.000 --> 00:00:02.000\nHi\n"),
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n"
+        );
+        assert_eq!(
+            normalize_webvtt(b"WEBVTT - Title\n00:00:01.000 --> 00:00:02.000\nHi"),
+            "WEBVTT - Title\n\n00:00:01.000 --> 00:00:02.000\nHi\n"
+        );
+        assert_eq!(
+            normalize_webvtt(b"WEBVTT\tTitle\n\n00:00:01.000 --> 00:00:02.000\nHi\n"),
+            "WEBVTT\tTitle\n\n00:00:01.000 --> 00:00:02.000\nHi\n"
+        );
+        assert_eq!(normalize_webvtt(b"WEBVTT"), "WEBVTT\n\n");
     }
 }

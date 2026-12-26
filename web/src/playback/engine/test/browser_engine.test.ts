@@ -46,13 +46,19 @@ function create_fake_video(can_play_hls: '' | 'maybe' | 'probably' = '') {
     textTracks: [],
     error: null,
     canPlayType: (type: string) => (type === 'application/vnd.apple.mpegurl' ? can_play_hls : ''),
-    addEventListener(name: string, fn: () => void) {
+    addEventListener(name: string, fn: () => void, options?: AddEventListenerOptions) {
       let set = listeners.get(name);
       if (!set) {
         set = new Set();
         listeners.set(name, set);
       }
       set.add(fn);
+      options?.signal?.addEventListener('abort', () => { set.delete(fn); }, { once: true });
+    },
+    listener_count() {
+      let total = 0;
+      for (const set of listeners.values()) total += set.size;
+      return total;
     },
     removeAttribute(name: string) {
       if (name === 'src') element.src = '';
@@ -62,13 +68,14 @@ function create_fake_video(can_play_hls: '' | 'maybe' | 'probably' = '') {
     play: () => Promise.resolve(),
     pause: () => undefined,
   };
-  return element as unknown as HTMLVideoElement;
+  return element as unknown as HTMLVideoElement & { listener_count: () => number };
 }
 
 afterEach(() => {
   hls_spy.sources.length = 0;
   hls_spy.attached = 0;
   hls_spy.destroyed = 0;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -88,4 +95,67 @@ it('defers loading hls.js until an hls session is loaded', async () => {
   } finally {
     engine.destroy();
   }
+});
+
+it('removes all video listeners on destroy and reuses cached AudioContext per video element', () => {
+  const created_sources = new Set<HTMLVideoElement>();
+  let contexts_created = 0;
+  let resume_calls = 0;
+  let close_calls = 0;
+  let last_gain = 1;
+
+  class FakeAudioContext {
+    state: AudioContextState = 'suspended';
+    destination = {};
+    constructor() {
+      contexts_created += 1;
+    }
+    createMediaElementSource(el: HTMLVideoElement) {
+      if (created_sources.has(el)) throw new DOMException('Already connected', 'InvalidStateError');
+      created_sources.add(el);
+      return { connect: () => undefined };
+    }
+    createGain() {
+      return {
+        gain: {
+          get value() { return last_gain; },
+          set value(next: number) { last_gain = next; },
+        },
+        connect: () => undefined,
+      };
+    }
+    resume() {
+      resume_calls += 1;
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    close() {
+      close_calls += 1;
+      this.state = 'closed';
+      return Promise.resolve();
+    }
+  }
+
+  vi.stubGlobal('window', { AudioContext: FakeAudioContext });
+
+  const video = create_fake_video('');
+  const first = create_browser_engine(video);
+  expect(video.listener_count()).toBeGreaterThan(0);
+
+  first.set_volume(180);
+  expect(contexts_created).toBe(1);
+  expect(resume_calls).toBe(1);
+  expect(last_gain).toBe(1.8);
+
+  first.destroy();
+  expect(video.listener_count()).toBe(0);
+  expect(close_calls).toBe(0);
+  expect(last_gain).toBe(1);
+
+  const second = create_browser_engine(video);
+  second.set_volume(200);
+  expect(contexts_created).toBe(1);
+  expect(last_gain).toBe(2);
+  second.destroy();
+  expect(video.listener_count()).toBe(0);
 });

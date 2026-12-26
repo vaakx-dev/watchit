@@ -30,12 +30,14 @@ function sleep_badge_text(mode: SleepMode, remaining_secs: number | null): strin
 function use_sleep_timer(ended: boolean, on_expire: () => void) {
   const [mode, set_mode_state] = useState<SleepMode>('off');
   const [remaining_secs, set_remaining_secs] = useState<number | null>(null);
+  const [reset_count, set_reset_count] = useState(0);
   const expire_ref = useRef(on_expire);
   expire_ref.current = on_expire;
 
   const set_mode = useCallback((next: SleepMode) => {
     set_mode_state(next);
     set_remaining_secs(typeof next === 'number' ? next * 60 : null);
+    set_reset_count(count => count + 1);
   }, []);
 
   useEffect(() => {
@@ -52,7 +54,7 @@ function use_sleep_timer(ended: boolean, on_expire: () => void) {
       }
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [mode]);
+  }, [mode, reset_count]);
 
   useEffect(() => {
     if (mode !== 'episode' || !ended) return;

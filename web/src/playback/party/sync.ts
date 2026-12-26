@@ -18,7 +18,7 @@ export interface ClockEstimate {
 }
 
 export type SyncDecision =
-  | { kind: 'pause' }
+  | { kind: 'pause'; seek_pos?: number }
   | { kind: 'seek'; pos: number; drift: number }
   | { kind: 'rate'; rate: number; drift: number };
 
@@ -60,11 +60,16 @@ export function expected_room_position(state: RoomState, now_unix_ms: number, cl
 
 export function decide_sync_action(input: SyncInput): SyncDecision {
   const { state, local_pos, now_unix_ms, clock_offset_ms, last_hard_seek_ms } = input;
-  if (!state.playing || state.waiting_peers.length > 0) return { kind: 'pause' };
-
   const target = expected_room_position(state, now_unix_ms, clock_offset_ms);
   const drift = target - local_pos;
   const abs_drift = Math.abs(drift);
+
+  if (!state.playing || state.waiting_peers.length > 0) {
+    if (abs_drift > DEADBAND_SECS && now_unix_ms - last_hard_seek_ms >= HARD_SEEK_COOLDOWN_MS) {
+      return { kind: 'pause', seek_pos: target };
+    }
+    return { kind: 'pause' };
+  }
 
   if (abs_drift > HARD_SEEK_SECS) {
     if (now_unix_ms - last_hard_seek_ms >= HARD_SEEK_COOLDOWN_MS) {

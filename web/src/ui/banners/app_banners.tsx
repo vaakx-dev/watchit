@@ -7,9 +7,24 @@ import './app_banners.css';
 
 const RECOVERY_DISMISS_MS = 8000;
 
+interface RecoveryBannerState {
+  crash_loop: boolean;
+}
+
+let recovery_dismissed = false;
+
+function read_crash_loop(state: object): boolean {
+  return 'crash_loop' in state && state.crash_loop === true;
+}
+
 function AppBanners() {
   const [offline, set_offline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
-  const [recovered, set_recovered] = useState(false);
+  const [recovery, set_recovery] = useState<RecoveryBannerState | null>(null);
+
+  function dismiss_recovery() {
+    recovery_dismissed = true;
+    set_recovery(null);
+  }
 
   useEffect(() => {
     const on_online = () => set_offline(false);
@@ -25,12 +40,19 @@ function AppBanners() {
   }, []);
 
   useEffect(() => {
+    if (recovery_dismissed) return;
     let active = true;
     let timer = 0;
     void get_recovery_state().then(state => {
-      if (!active || !state?.recovered) return;
-      set_recovered(true);
-      timer = window.setTimeout(() => set_recovered(false), RECOVERY_DISMISS_MS);
+      if (!active || recovery_dismissed || !state?.recovered) return;
+      const crash_loop = read_crash_loop(state);
+      set_recovery({ crash_loop });
+      if (!crash_loop) {
+        timer = window.setTimeout(() => {
+          recovery_dismissed = true;
+          set_recovery(null);
+        }, RECOVERY_DISMISS_MS);
+      }
     });
     return () => {
       active = false;
@@ -39,14 +61,14 @@ function AppBanners() {
   }, []);
 
   useEffect(() => {
-    if (!recovered) return;
+    if (!recovery) return;
     return register_back_handler(() => {
-      set_recovered(false);
+      dismiss_recovery();
       return true;
     }, 'banner');
-  }, [recovered]);
+  }, [recovery]);
 
-  if (!offline && !recovered) return null;
+  if (!offline && !recovery) return null;
 
   return <div className="app-banners">
     {offline && <div className="app-banner" role="status">
@@ -56,16 +78,20 @@ function AppBanners() {
         <RefreshCw />Retry
       </button>
     </div>}
-    {recovered && <div className="app-banner" role="status">
-      <span className="app-banner-text">Watchit restored your previous session after an unexpected close.</span>
+    {recovery && <div className="app-banner" role="status">
+      <span className="app-banner-text">
+        {recovery.crash_loop
+          ? 'Watchit detected repeated unexpected closes. Start fresh to reset saved session state.'
+          : 'Watchit restored your previous session after an unexpected close.'}
+      </span>
       <div className="app-banner-actions">
         <button type="button" className="button secondary small" onClick={() => {
-          set_recovered(false);
+          dismiss_recovery();
           void archive_recovered_session().then(() => { window.location.hash = '#/'; });
         }}>
           Start fresh
         </button>
-        <button type="button" className="icon-button small ghost" aria-label="Dismiss" onClick={() => set_recovered(false)}>
+        <button type="button" className="icon-button small ghost" aria-label="Dismiss" onClick={dismiss_recovery}>
           <X />
         </button>
       </div>

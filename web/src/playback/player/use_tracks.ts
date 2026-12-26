@@ -34,11 +34,13 @@ export function use_tracks(engine: Engine | null, state: EngineState, { session,
     else engine?.select_subtitle(id);
   }
 
+  const selected_audio = tracks.audio_track ?? audio_tracks.find(track => track.default)?.index ?? audio_tracks[0]?.index ?? null;
+
   return {
     audio: {
       options: audio_tracks.map((track, index) => track_option(track.index, track, index)),
-      selected: tracks.audio_track ?? audio_tracks.find(track => track.default)?.index ?? audio_tracks[0]?.index ?? null,
-      select: (id: number | null) => { if (id !== null && id !== tracks.audio_track) restart({ audio_track: id }); },
+      selected: selected_audio,
+      select: (id: number | null) => { if (id !== null && id !== selected_audio) restart({ audio_track: id }); },
     },
     subtitles: {
       options: subtitle_tracks.map((track, index) => track_option(track.index, { ...track, channels: null }, index)),

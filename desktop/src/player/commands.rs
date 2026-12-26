@@ -18,6 +18,9 @@ pub fn mpv_set_aspect_ratio(player: State<Player>, ratio: String) -> Result<(), 
 
 #[tauri::command]
 pub fn mpv_set_zoom_panscan(player: State<Player>, zoom: f64, panscan: f64) -> Result<(), String> {
+    if !zoom.is_finite() || !panscan.is_finite() {
+        return Err("zoom and panscan must be finite numbers".into());
+    }
     player.set_double_property("video-zoom", zoom.clamp(-2.0, 2.0))?;
     player.set_double_property("panscan", panscan.clamp(0.0, 1.0))
 }

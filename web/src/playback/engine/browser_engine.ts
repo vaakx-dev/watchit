@@ -14,6 +14,29 @@ function subtitle_track(file: SubtitleFile): EngineTrack {
 
 const MAX_BROWSER_VOLUME = 200;
 
+interface AudioBoostPipeline {
+  ctx: AudioContext;
+  source: MediaElementAudioSourceNode;
+  gain: GainNode;
+}
+
+const audio_pipelines = new WeakMap<HTMLVideoElement, AudioBoostPipeline>();
+
+function ensure_audio_pipeline(video: HTMLVideoElement): AudioBoostPipeline | null {
+  const existing = audio_pipelines.get(video);
+  if (existing && existing.ctx.state !== 'closed') return existing;
+  const AudioCtor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtor) return null;
+  const ctx = new AudioCtor();
+  const source = ctx.createMediaElementSource(video);
+  const gain = ctx.createGain();
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  const pipeline = { ctx, source, gain };
+  audio_pipelines.set(video, pipeline);
+  return pipeline;
+}
+
 let hls_loader: Promise<typeof import('hls.js')> | null = null;
 
 function load_hls() {
@@ -27,10 +50,10 @@ function load_hls() {
 export function create_browser_engine(video: HTMLVideoElement): Engine {
   const store = create_state_store();
   const baselines = new WeakMap<object, CueBaseline>();
+  const engine_abort = new AbortController();
+  const listener_options = { signal: engine_abort.signal };
   let hls: Hls | null = null;
   let load_abort: AbortController | null = null;
-  let audio_ctx: AudioContext | null = null;
-  let gain_node: GainNode | null = null;
   let loading = 0;
   let pending_seek: number | null = null;
   let current_speed = 1;
@@ -38,26 +61,35 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
   let current_volume = saved_volume();
   video.volume = Math.min(current_volume, 100) / 100;
 
+  function resume_audio_context() {
+    const pipeline = audio_pipelines.get(video);
+    if (pipeline && pipeline.ctx.state === 'suspended') {
+      void pipeline.ctx.resume().catch(() => undefined);
+    }
+  }
+
   function apply_gain(volume: number) {
     if (volume <= 100) {
-      if (gain_node) gain_node.gain.value = 1;
+      const pipeline = audio_pipelines.get(video);
+      if (pipeline) {
+        pipeline.gain.gain.value = 1;
+        if (pipeline.ctx.state === 'suspended') void pipeline.ctx.resume().catch(() => undefined);
+      }
       return;
     }
     try {
-      if (!audio_ctx) {
-        const AudioCtor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtor) return;
-        audio_ctx = new AudioCtor();
-        const source = audio_ctx.createMediaElementSource(video);
-        gain_node = audio_ctx.createGain();
-        source.connect(gain_node);
-        gain_node.connect(audio_ctx.destination);
-      }
-      if (audio_ctx.state === 'suspended') void audio_ctx.resume().catch(() => undefined);
-      if (gain_node) gain_node.gain.value = volume / 100;
+      const pipeline = ensure_audio_pipeline(video);
+      if (!pipeline) return;
+      if (pipeline.ctx.state === 'suspended') void pipeline.ctx.resume().catch(() => undefined);
+      pipeline.gain.gain.value = volume / 100;
     } catch {
       undefined;
     }
+  }
+
+  function ensure_audio_ready() {
+    if (current_volume > 100) apply_gain(current_volume);
+    else resume_audio_context();
   }
 
   const sync = () => store.update({
@@ -70,8 +102,8 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     ended: video.ended,
   });
   const events = ['play', 'pause', 'timeupdate', 'durationchange', 'progress', 'volumechange', 'ended', 'seeked', 'loadedmetadata'];
-  for (const name of events) video.addEventListener(name, sync);
-  video.addEventListener('waiting', () => store.update({ waiting: true }));
+  for (const name of events) video.addEventListener(name, sync, listener_options);
+  video.addEventListener('waiting', () => store.update({ waiting: true }), listener_options);
   function resume_native_stream() {
     if (pending_seek === null || !video.readyState) return;
     const ranges = video.seekable;
@@ -84,17 +116,18 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     }
   }
   function ready() {
+    ensure_audio_ready();
     resume_native_stream();
     if (pending_seek === null && !video.seeking) {
       sync();
       store.update({ waiting: false });
     }
   }
-  for (const name of ['loadedmetadata', 'durationchange', 'progress', 'timeupdate']) video.addEventListener(name, resume_native_stream);
-  video.addEventListener('playing', ready);
-  video.addEventListener('canplay', ready);
-  video.addEventListener('seeking', () => store.update({ waiting: true, time: video.currentTime }));
-  video.addEventListener('error', () => store.update({ error: video.error?.message || 'This video could not be played.', waiting: false }));
+  for (const name of ['loadedmetadata', 'durationchange', 'progress', 'timeupdate']) video.addEventListener(name, resume_native_stream, listener_options);
+  video.addEventListener('playing', ready, listener_options);
+  video.addEventListener('canplay', ready, listener_options);
+  video.addEventListener('seeking', () => store.update({ waiting: true, time: video.currentTime }), listener_options);
+  video.addEventListener('error', () => store.update({ error: video.error?.message || 'This video could not be played.', waiting: false }), listener_options);
 
   function sync_subtitle_cues() {
     for (const track of Array.from(video.textTracks)) {
@@ -157,7 +190,6 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
       load_abort = new AbortController();
       store.reset('volume', 'muted', 'speed', 'subtitle_offset');
       store.update({ volume: current_volume, muted: video.muted, speed: current_speed, subtitle_offset: current_offset });
-      if (current_volume > 100) apply_gain(current_volume);
       video.addEventListener('loadedmetadata', () => {
         if (attempt !== loading) return;
         video.playbackRate = current_speed;
@@ -165,10 +197,16 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
         attach_subtitles(media.subtitles, media.subtitle);
       }, { once: true, signal: load_abort.signal });
       void attach(media, attempt).then(() => {
-        if (attempt === loading) void video.play().catch(() => sync());
+        if (attempt !== loading) return;
+        void video.play().then(() => {
+          if (attempt === loading) ensure_audio_ready();
+        }).catch(() => sync());
       });
     },
-    play: () => { void video.play().catch(() => sync()); },
+    play: () => {
+      ensure_audio_ready();
+      void video.play().catch(() => sync());
+    },
     pause: () => video.pause(),
     seek: seconds => {
       pending_seek = null;
@@ -213,12 +251,10 @@ export function create_browser_engine(video: HTMLVideoElement): Engine {
     },
     destroy: () => {
       loading++;
+      engine_abort.abort();
       release();
-      if (audio_ctx) {
-        void audio_ctx.close().catch(() => undefined);
-        audio_ctx = null;
-        gain_node = null;
-      }
+      const pipeline = audio_pipelines.get(video);
+      if (pipeline) pipeline.gain.gain.value = 1;
     },
     subscribe: store.subscribe,
     state: store.state,

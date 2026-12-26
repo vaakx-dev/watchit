@@ -75,7 +75,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
   const maximize_button = useRef<HTMLButtonElement>(null);
 
   const { style: subtitle_style, update: update_subtitle_style } = use_subtitle_style();
-  const { file, transfer, error: source_error, retry: retry_source } = use_file_source(title.id, source);
+  const { file, transfer, error: source_error, error_transient: source_error_transient, retry: retry_source } = use_file_source(title.id, source);
   const playback = use_session(title.id, source.kind === 'pc' ? null : file, start);
   const pc_id = source.kind === 'pc' ? source.item.id : null;
   const stream_url = source.kind === 'pc' ? source.item.stream_url : null;
@@ -146,7 +146,10 @@ export function MediaStage({ title, source, start, position, next, library, pane
     seek(0);
   }, [pause_action, seek]);
 
-  const { segments, skip, undo_skip, undo_auto_skip } = use_segments(title.id, session?.id ?? null, state.time, seek);
+  const party_follower = party.state !== null && !party.can_control;
+  const { segments, skip, undo_skip, undo_auto_skip } = use_segments(title.id, session?.id ?? null, state.time, seek, {
+    auto_skip_disabled: party_follower || dragging,
+  });
   const ending = !loop && should_show_ending({ dismissed, ended: state.ended, time: state.time, duration, segments, fallback_seconds: ENDING_SECONDS });
   const loading_hud = stage_locks_hud({
     has_file,
@@ -302,7 +305,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
   }), [chrome.locked, chrome.reveal_unlock_hint, editor.close, editor.editing, menu, on_panel, panel, shortcuts_open, title]);
 
   const stalled_source = on_stall !== null && !session ? JSON.stringify([title.id, active_source_key]) : null;
-  use_stall_fallback(stalled_source, transfer, () => on_stall?.(), source_error);
+  use_stall_fallback(stalled_source, transfer, () => on_stall?.(), source_error, source_error_transient);
 
   const stage_title = title.series ? `${title.series.title} · ${episode_code(title)}` : title.title;
   const stage_subtitle = title.series ? title.title : (title.year ? String(title.year) : undefined);
@@ -409,7 +412,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     toggle_fullscreen: fullscreen.toggle,
     toggle_pip: pip.supported ? pip.toggle : undefined,
     step_speed: direction => show_prefs.set_speed(next_speed_step(show_prefs.speed, direction)),
-    nudge_subtitle: delta => show_prefs.set_subtitle_offset(show_prefs.subtitle_offset + delta),
+    nudge_subtitle: show_prefs.nudge_subtitle_offset,
     toggle_stats: () => set_stats_open(open => !open),
     toggle_shortcuts: () => { set_menu(null); set_shortcuts_open(open => !open); },
     toggle_editor: () => {
@@ -421,7 +424,8 @@ export function MediaStage({ title, source, start, position, next, library, pane
     toggle_subtitles: track_menus.toggle_subtitles,
     next: next ? go_next : null,
     escape: () => {
-      if (editor.editing) editor.close();
+      if (chrome.locked) chrome.reveal_unlock_hint();
+      else if (editor.editing) editor.close();
       else if (shortcuts_open) set_shortcuts_open(false);
       else if (menu) set_menu(null);
       else if (panel) on_panel(null);
@@ -429,7 +433,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
       else window.location.hash = back_href(title);
     },
     activity: idle.wake,
-  }, { disabled: editor.editing });
+  }, { disabled: editor.editing || chrome.locked });
 
   const stage_vars = useMemo(() => subtitle_css_vars(subtitle_style) as CSSProperties, [subtitle_style]);
 
@@ -486,7 +490,7 @@ export function MediaStage({ title, source, start, position, next, library, pane
     onPointerMove={idle.move} onPointerLeave={leave_stage}
     onContextMenu={handle_stage_context_menu}
     onWheel={event => {
-      if (editor.editing) return;
+      if (editor.editing || chrome.locked) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('.settings-menu, .stats-overlay, .panel-drawer, .shortcuts-backdrop, .sheet, .le-layer, [role="dialog"]')) return;
       adjust_volume(event.deltaY < 0 ? 5 : -5);

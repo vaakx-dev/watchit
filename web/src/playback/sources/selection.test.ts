@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { PROVIDERS } from '../providers';
-import { local_sources, select_source, torrent_sources, type EmbedSource } from './selection';
+import { local_sources, MAX_AUTO_SKIPS, select_source, torrent_sources, type EmbedSource } from './selection';
 import { preference, source_key } from './types';
 
 const TORRENT_PREFERENCE = 'torrent';
@@ -173,6 +173,23 @@ describe('select_source', () => {
       search_loading: false,
     });
     expect(selected).toBe(torrents[0]);
+    expect(automatic_pick).toBe(false);
+  });
+
+  it('stops automatic_pick once MAX_AUTO_SKIPS has been reached', () => {
+    const torrents = torrent_sources(Array.from({ length: MAX_AUTO_SKIPS + 2 }, (_, index) => torrent_result(`t${index}`)));
+    const stalled = torrents.slice(0, MAX_AUTO_SKIPS).map(source_key);
+    const { selected, automatic_pick } = select_source({
+      local: [],
+      torrents,
+      embeds: embeds_list(),
+      stalled,
+      remembered: null,
+      chosen: null,
+      files_loading: false,
+      search_loading: false,
+    });
+    expect(selected).toBe(torrents[MAX_AUTO_SKIPS]);
     expect(automatic_pick).toBe(false);
   });
 

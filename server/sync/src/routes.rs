@@ -29,7 +29,8 @@ struct UnpairResponse {
     paired: bool,
 }
 
-async fn pairing_info(State(sync): State<SyncService>) -> AppResult<Json<PairingInfo>> {
+async fn pairing_info(State(sync): State<SyncService>, viewer: Viewer) -> AppResult<Json<PairingInfo>> {
+    viewer.require_admin()?;
     Ok(Json(sync.pairing_info().await?))
 }
 
@@ -41,8 +42,10 @@ async fn pairing_devices(State(sync): State<SyncService>) -> AppResult<Json<Devi
 
 async fn revoke_device(
     State(sync): State<SyncService>,
+    viewer: Viewer,
     Path(id): Path<String>,
 ) -> AppResult<Json<RevokeResponse>> {
+    viewer.require_admin()?;
     let revoked = sync.revoke_paired_device(id).await?;
     Ok(Json(RevokeResponse { revoked }))
 }
@@ -53,10 +56,12 @@ async fn ping(State(sync): State<SyncService>) -> AppResult<Json<PingResponse>> 
 
 async fn enroll(
     State(sync): State<SyncService>,
+    connect: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     JsonBody(device): JsonBody<Enrollment>,
 ) -> AppResult<Json<Credential>> {
-    Ok(Json(sync.enroll(&headers, device).await?))
+    let client = connect.map(|Extension(info)| info.0.ip().to_string());
+    Ok(Json(sync.enroll(&headers, device, client).await?))
 }
 
 async fn exchange(
@@ -69,12 +74,15 @@ async fn exchange(
 
 async fn pair(
     State(sync): State<SyncService>,
+    viewer: Viewer,
     JsonBody(request): JsonBody<PairRequest>,
 ) -> AppResult<Json<SyncStatus>> {
+    viewer.require_admin()?;
     Ok(Json(sync.pair(request).await?))
 }
 
-async fn unpair(State(sync): State<SyncService>) -> AppResult<Json<UnpairResponse>> {
+async fn unpair(State(sync): State<SyncService>, viewer: Viewer) -> AppResult<Json<UnpairResponse>> {
+    viewer.require_admin()?;
     sync.unpair().await?;
     Ok(Json(UnpairResponse { paired: false }))
 }
@@ -85,8 +93,10 @@ async fn status(State(sync): State<SyncService>) -> AppResult<Json<SyncStatus>> 
 
 async fn update_config(
     State(sync): State<SyncService>,
+    viewer: Viewer,
     JsonBody(patch): JsonBody<SyncConfigPatch>,
 ) -> AppResult<Json<SyncStatus>> {
+    viewer.require_admin()?;
     Ok(Json(sync.update_config(patch).await?))
 }
 

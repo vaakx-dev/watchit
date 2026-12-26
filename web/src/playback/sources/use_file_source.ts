@@ -6,10 +6,11 @@ import { upsert_transfer, use_transfer_selector } from '../../torrents/transfer_
 import type { Transfer } from '../../torrents/types';
 import type { FileSource } from '../session/types';
 import { source_key, type PlaySource } from './types';
+import { is_transient_server_error } from './use_stall_fallback';
 
 const RENEW_INTERVAL_MS = 60_000;
 
-type Started = { key: string; transfer_id: string | null; error: string | null };
+type Started = { key: string; transfer_id: string | null; error: string | null; error_transient: boolean };
 
 function title_file(transfer: Transfer, title_id: string) {
   const files = transfer.files.filter(file => file.title_id === title_id);
@@ -53,9 +54,16 @@ export function use_file_source(title_id: string, source: PlaySource) {
         if (!current) return release(transfer.info_hash);
         acquired = transfer.info_hash;
         upsert_transfer(transfer);
-        set_started({ key, transfer_id: transfer.id, error: null });
+        set_started({ key, transfer_id: transfer.id, error: null, error_transient: false });
       }, (cause: unknown) => {
-        if (current) set_started({ key, transfer_id: null, error: error_message(cause) });
+        if (current) {
+          set_started({
+            key,
+            transfer_id: null,
+            error: error_message(cause),
+            error_transient: is_transient_server_error(cause),
+          });
+        }
       });
     } else {
       void renew();
@@ -91,5 +99,11 @@ export function use_file_source(title_id: string, source: PlaySource) {
     if (index !== null) file = { info_hash: result.info_hash, file_index: index };
   }
 
-  return { file, transfer, error: ready?.error ?? null, retry: () => set_attempt(value => value + 1) };
+  return {
+    file,
+    transfer,
+    error: ready?.error ?? null,
+    error_transient: ready?.error_transient ?? false,
+    retry: () => set_attempt(value => value + 1),
+  };
 }

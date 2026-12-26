@@ -1,6 +1,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tauri::{AppHandle, Manager, RunEvent};
 use watchit_server::{Config, Server};
@@ -13,9 +14,13 @@ use crate::tools;
 use crate::window_state::StateSaver;
 
 const DEFAULT_PORT: u16 = 7171;
+const SHUTDOWN_IDLE: u8 = 0;
+const SHUTDOWN_RUNNING: u8 = 1;
+const SHUTDOWN_DONE: u8 = 2;
 
 pub struct EmbeddedServer {
     server: Mutex<Option<Server>>,
+    shutting_down: AtomicU8,
 }
 
 impl EmbeddedServer {
@@ -50,6 +55,7 @@ pub fn start(app: &AppHandle) -> anyhow::Result<u16> {
     let port = server.addr().port();
     app.manage(EmbeddedServer {
         server: Mutex::new(Some(server)),
+        shutting_down: AtomicU8::new(SHUTDOWN_IDLE),
     });
     Ok(port)
 }
@@ -67,7 +73,9 @@ pub async fn shutdown_services(app: &AppHandle) {
     if let Some(player) = app.try_state::<Player>() {
         player.shutdown();
     }
-    app.state::<EmbeddedServer>().stop().await;
+    if let Some(server) = app.try_state::<EmbeddedServer>() {
+        server.stop().await;
+    }
     recovery::mark_clean_exit(app);
 }
 
@@ -75,14 +83,27 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
     let RunEvent::ExitRequested { api, .. } = event else {
         return;
     };
-    let state = app.state::<EmbeddedServer>();
-    if state.server.lock().unwrap().is_none() {
+    let Some(state) = app.try_state::<EmbeddedServer>() else {
         return;
+    };
+    match state
+        .shutting_down
+        .compare_exchange(SHUTDOWN_IDLE, SHUTDOWN_RUNNING, Ordering::AcqRel, Ordering::Acquire)
+    {
+        Ok(_) => {
+            api.prevent_exit();
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                shutdown_services(&app).await;
+                if let Some(server) = app.try_state::<EmbeddedServer>() {
+                    server.shutting_down.store(SHUTDOWN_DONE, Ordering::Release);
+                }
+                app.exit(0);
+            });
+        }
+        Err(SHUTDOWN_RUNNING) => {
+            api.prevent_exit();
+        }
+        Err(_) => {}
     }
-    api.prevent_exit();
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        shutdown_services(&app).await;
-        app.exit(0);
-    });
 }

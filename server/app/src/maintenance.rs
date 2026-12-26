@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -15,6 +15,7 @@ use watchit_torrents::{Settings, Torrents};
 const BACKUP_APP: &str = "watchit";
 const BACKUP_FORMAT: u32 = 1;
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+const MAX_BACKUP_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BackupEnvelope {
@@ -38,7 +39,10 @@ struct ImportResponse {
 pub fn router(torrents: Torrents) -> Router {
     Router::new()
         .route("/api/backup/export", get(export_backup))
-        .route("/api/backup/import", post(import_backup))
+        .route(
+            "/api/backup/import",
+            post(import_backup).layer(DefaultBodyLimit::max(MAX_BACKUP_IMPORT_BYTES)),
+        )
         .route("/api/settings/reset", post(reset_settings))
         .with_state(torrents)
 }
@@ -64,6 +68,9 @@ async fn export_backup(State(torrents): State<Torrents>, viewer: Viewer) -> AppR
 
 async fn import_backup(State(torrents): State<Torrents>, viewer: Viewer, body: Bytes) -> AppResult<Json<ImportResponse>> {
     let BackupEnvelope { settings, library, .. } = parse_backup_bytes(&body)?;
+    if !settings.is_empty() {
+        viewer.require_admin()?;
+    }
     let response = ImportResponse {
         ok: true,
         restored_entries: library.entries.len(),
@@ -92,7 +99,8 @@ async fn import_backup(State(torrents): State<Torrents>, viewer: Viewer, body: B
     Ok(Json(response))
 }
 
-async fn reset_settings(State(torrents): State<Torrents>) -> AppResult<Json<Settings>> {
+async fn reset_settings(State(torrents): State<Torrents>, viewer: Viewer) -> AppResult<Json<Settings>> {
+    viewer.require_admin()?;
     torrents
         .transfers()
         .await?

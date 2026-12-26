@@ -369,3 +369,101 @@ async fn embedded_server_serves_ping_and_qol_endpoints() {
     server.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn maintenance_requires_admin_for_global_settings_and_accepts_large_backups() {
+    let dir = temp_dir("maintenance-admin");
+    let server = maintenance_server(&dir).await;
+    let admin_session = create_session(server.addr).await;
+
+    let (status, created_guest) = http_request(
+        server.addr,
+        "POST",
+        "/api/profiles",
+        Some("application/json"),
+        Some(&admin_session),
+        br#"{"name":"Guest"}"#,
+    )
+    .await;
+    assert_eq!(status, 201, "create guest failed: {created_guest}");
+
+    let (status, guest_login) = http_request(
+        server.addr,
+        "POST",
+        "/api/profiles/2/session",
+        Some("application/json"),
+        None,
+        br#"{}"#,
+    )
+    .await;
+    assert!(status == 200 || status == 201, "guest login failed: {guest_login}");
+    let guest_session = guest_login
+        .split("\"token\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("missing guest session token")
+        .to_owned();
+
+    let (status, body) = http_request(
+        server.addr,
+        "POST",
+        "/api/settings/reset",
+        None,
+        Some(&guest_session),
+        &[],
+    )
+    .await;
+    assert_eq!(status, 403, "guest should not reset settings: {body}");
+
+    let settings_backup = br#"{"app":"watchit","format":1,"exported_at":1,"settings":{"max_active":2},"library":{}}"#;
+    let (status, body) = http_request(
+        server.addr,
+        "POST",
+        "/api/backup/import",
+        Some("application/json"),
+        Some(&guest_session),
+        settings_backup,
+    )
+    .await;
+    assert_eq!(status, 403, "guest should not import global settings: {body}");
+
+    let library_only_backup = br#"{"app":"watchit","format":1,"exported_at":1,"settings":{},"library":{}}"#;
+    let (status, body) = http_request(
+        server.addr,
+        "POST",
+        "/api/backup/import",
+        Some("application/json"),
+        Some(&guest_session),
+        library_only_backup,
+    )
+    .await;
+    assert_eq!(status, 200, "guest should import own library: {body}");
+
+    let (status, body) = http_request(
+        server.addr,
+        "POST",
+        "/api/settings/reset",
+        None,
+        Some(&admin_session),
+        &[],
+    )
+    .await;
+    assert_eq!(status, 200, "admin should reset settings: {body}");
+
+    let mut large_backup = Vec::with_capacity(2_500_000);
+    large_backup.extend_from_slice(br#"{"app":"watchit","format":1,"exported_at":1,"settings":{},"library":{}}"#);
+    large_backup.resize(2_500_000, b' ');
+    let (status, body) = http_request(
+        server.addr,
+        "POST",
+        "/api/backup/import",
+        Some("application/json"),
+        Some(&admin_session),
+        &large_backup,
+    )
+    .await;
+    assert_eq!(status, 200, "admin should import >2 MB backup: {body}");
+
+    server.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

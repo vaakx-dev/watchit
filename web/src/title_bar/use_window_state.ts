@@ -7,13 +7,13 @@ export function use_window_state() {
 
   useEffect(() => {
     const window_handle = getCurrentWindow();
-    const read = () => { void window_handle.isMaximized().then(set_maximized); };
+    const read = () => { void window_handle.isMaximized().then(set_maximized).catch(() => undefined); };
     const resized = window_handle.onResized(read);
     const focus = window_handle.onFocusChanged(event => set_focused(event.payload));
     read();
     return () => {
-      void resized.then(stop => stop());
-      void focus.then(stop => stop());
+      void resized.then(stop => stop()).catch(() => undefined);
+      void focus.then(stop => stop()).catch(() => undefined);
     };
   }, []);
 

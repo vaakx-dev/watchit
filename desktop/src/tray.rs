@@ -36,11 +36,7 @@ pub struct TrayState {
 }
 
 pub fn create(app: &AppHandle) -> anyhow::Result<()> {
-    let prefs_path = app
-        .path()
-        .app_config_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(PREFS_FILE);
+    let prefs_path = storage::config_dir(app).join(PREFS_FILE);
     let prefs = load_prefs(&prefs_path);
 
     let open = MenuItem::with_id(app, OPEN, "Open Watchit", true, None::<&str>)?;

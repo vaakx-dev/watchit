@@ -55,15 +55,19 @@ describe('playback segments', () => {
     const prefs = { auto_skip_intros: true, auto_skip_recaps: true };
     const skipped_recap = session.evaluate('tt1:1:1', recap, 12, prefs);
     expect(skipped_recap).toEqual({ kind: 'recap', seek_to: 45, return_to: 12 });
+    expect(session.has_skipped('tt1:1:1', recap)).toBe(true);
+    expect(session.has_skipped('tt1:1:1', intro)).toBe(false);
 
     expect(session.undo()).toBe(12);
     expect(session.undo()).toBeNull();
+    expect(session.has_skipped('tt1:1:1', recap)).toBe(true);
     expect(session.evaluate('tt1:1:1', recap, 14, prefs)).toBeNull();
 
     const skipped_intro = session.evaluate('tt1:1:1', intro, 62, prefs);
     expect(skipped_intro).toEqual({ kind: 'intro', seek_to: 150, return_to: 62 });
 
     session.reset();
+    expect(session.has_skipped('tt1:1:1', recap)).toBe(false);
     expect(session.evaluate('tt1:1:1', recap, 11, prefs)).toEqual({ kind: 'recap', seek_to: 45, return_to: 11 });
   });
 });

@@ -84,38 +84,37 @@ fn run_taskbar(rx: std::sync::mpsc::Receiver<Command>) {
             logging::log("taskbar", format!("CoInitializeEx failed: {hr:?}"));
             return;
         }
-        let list: ITaskbarList3 = match CoCreateInstance(&TaskbarList, None, CLSCTX_ALL) {
-            Ok(list) => list,
-            Err(error) => {
-                logging::log("taskbar", format!("cannot create ITaskbarList3: {error:?}"));
-                CoUninitialize();
-                return;
-            }
-        };
-        if let Err(error) = list.HrInit() {
-            logging::log("taskbar", format!("HrInit failed: {error:?}"));
-            CoUninitialize();
-            return;
-        }
-        while let Ok(command) = rx.recv() {
-            match command {
-                Command::Update { wid, state, progress } => {
-                    let hwnd = HWND(wid as _);
-                    let flag = match state {
-                        TaskbarProgressState::None => TBPF_NOPROGRESS,
-                        TaskbarProgressState::Indeterminate => TBPF_INDETERMINATE,
-                        TaskbarProgressState::Normal => TBPF_NORMAL,
-                        TaskbarProgressState::Paused => TBPF_PAUSED,
-                        TaskbarProgressState::Error => TBPF_ERROR,
-                    };
-                    let _ = list.SetProgressState(hwnd, flag);
-                    if let Some(value) = progress {
-                        let clamped = (value.clamp(0.0, 1.0) * 1000.0).round() as u64;
-                        let _ = list.SetProgressValue(hwnd, clamped, 1000);
+        let result = (|| -> windows::core::Result<()> {
+            let list: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_ALL)?;
+            list.HrInit()?;
+            while let Ok(command) = rx.recv() {
+                match command {
+                    Command::Update { wid, state, progress } => {
+                        let hwnd = HWND(wid as _);
+                        let flag = match state {
+                            TaskbarProgressState::None => TBPF_NOPROGRESS,
+                            TaskbarProgressState::Indeterminate => TBPF_INDETERMINATE,
+                            TaskbarProgressState::Normal => TBPF_NORMAL,
+                            TaskbarProgressState::Paused => TBPF_PAUSED,
+                            TaskbarProgressState::Error => TBPF_ERROR,
+                        };
+                        let _ = list.SetProgressState(hwnd, flag);
+                        if matches!(
+                            state,
+                            TaskbarProgressState::Normal | TaskbarProgressState::Paused | TaskbarProgressState::Error
+                        ) && let Some(value) = progress.filter(|v| v.is_finite())
+                        {
+                            let clamped = (value.clamp(0.0, 1.0) * 1000.0).round() as u64;
+                            let _ = list.SetProgressValue(hwnd, clamped, 1000);
+                        }
                     }
+                    Command::Shutdown => break,
                 }
-                Command::Shutdown => break,
             }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            logging::log("taskbar", format!("taskbar failed: {error:?}"));
         }
         CoUninitialize();
     }

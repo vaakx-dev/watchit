@@ -312,6 +312,186 @@ async fn websocket_local_room_sync_roundtrip() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn validates_title_id_and_info_hash_on_create_and_media_update() {
+    let room = Room::new(CreateRoom {
+        room_id: "room-2".to_owned(),
+        mode: RoomMode::Local,
+        invite_code: "K9M-4XQ".to_owned(),
+        short_code: "K9M-4XQ".to_owned(),
+        host_id: "host".to_owned(),
+        host_name: "Alice".to_owned(),
+        title_id: Some("x".repeat(200)),
+        info_hash: Some("not-hex!".to_owned()),
+        duration: Some(120.0),
+        anyone_can_control: false,
+        now_ms: 1_000,
+    });
+    assert_eq!(room.state().title_id, None);
+    assert_eq!(room.state().info_hash, None);
+
+    let mut room = make_room();
+    assert!(
+        room.apply_media(
+            "host",
+            MediaUpdate {
+                title_id: "x".repeat(129),
+                info_hash: None,
+                duration: None,
+            },
+            2_000,
+        )
+        .is_err()
+    );
+    assert!(
+        room.apply_media(
+            "host",
+            MediaUpdate {
+                title_id: "movie:2".to_owned(),
+                info_hash: Some("zzzz".to_owned()),
+                duration: None,
+            },
+            2_000,
+        )
+        .is_err()
+    );
+    let updated = room
+        .apply_media(
+            "host",
+            MediaUpdate {
+                title_id: "movie:3".to_owned(),
+                info_hash: Some("ABCDEF0123456789".to_owned()),
+                duration: Some(90.0),
+            },
+            2_000,
+        )
+        .unwrap();
+    assert_eq!(updated.title_id.as_deref(), Some("movie:3"));
+    assert_eq!(updated.info_hash.as_deref(), Some("abcdef0123456789"));
+}
+
+#[tokio::test]
+async fn websocket_rejects_cross_origin_and_resyncs_after_lag() {
+    let dir = std::env::temp_dir().join(format!("watchit-party-hardening-{}", uuid::Uuid::new_v4()));
+    let context = Context::open(dir.clone()).unwrap();
+    let party = Party::open(&context);
+    let viewer = Viewer {
+        profile: 1,
+        admin: true,
+        region: None,
+    };
+    let app = watchit_party::router(party).layer(Extension(viewer));
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let cross_origin_req = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{addr}/api/party/ws"))
+        .header("Host", addr.to_string())
+        .header("Origin", "https://evil.example")
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(())
+        .unwrap();
+    let err = tokio_tungstenite::connect_async(cross_origin_req).await.unwrap_err();
+    match err {
+        tokio_tungstenite::tungstenite::Error::Http(response) => {
+            assert_eq!(response.status(), 403);
+        }
+        other => panic!("expected 403 HTTP error, got {other:?}"),
+    }
+
+    let cross_room_req = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{addr}/api/party/K9M-4XQ/ws?name=Bob"))
+        .header("Host", addr.to_string())
+        .header("Origin", "https://evil.example")
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(())
+        .unwrap();
+    let err = tokio_tungstenite::connect_async(cross_room_req).await.unwrap_err();
+    match err {
+        tokio_tungstenite::tungstenite::Error::Http(response) => {
+            assert_eq!(response.status(), 403);
+        }
+        other => panic!("expected 403 HTTP error, got {other:?}"),
+    }
+
+    let same_origin_req = tokio_tungstenite::tungstenite::http::Request::builder()
+        .uri(format!("ws://{addr}/api/party/ws"))
+        .header("Host", addr.to_string())
+        .header("Origin", format!("http://{addr}"))
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(())
+        .unwrap();
+    let (mut host_ws, _) = tokio_tungstenite::connect_async(same_origin_req).await.unwrap();
+    let (mut guest_ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/party/ws")).await.unwrap();
+
+    send_json(
+        &mut host_ws,
+        &ClientMessage::Create {
+            mode: RoomMode::Local,
+            name: "Alice".to_owned(),
+            title_id: Some("movie:42".to_owned()),
+            info_hash: None,
+            duration: Some(500.0),
+            anyone_can_control: false,
+        },
+    )
+    .await;
+    let ServerMessage::Joined { state, .. } = recv_json(&mut host_ws).await else {
+        panic!("expected joined");
+    };
+
+    send_json(
+        &mut guest_ws,
+        &ClientMessage::Join {
+            code: state.short_code,
+            name: "Bob".to_owned(),
+        },
+    )
+    .await;
+    let _ = recv_json(&mut guest_ws).await;
+    let _ = recv_json(&mut host_ws).await;
+
+    for i in 1..=80 {
+        send_json(
+            &mut host_ws,
+            &ClientMessage::Intent {
+                action: IntentAction::Seek,
+                pos: Some(f64::from(i)),
+            },
+        )
+        .await;
+    }
+
+    let mut last_pos = 0.0;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while last_pos < 80.0 && tokio::time::Instant::now() < deadline {
+        if let Ok(ServerMessage::State { state }) =
+            tokio::time::timeout(std::time::Duration::from_millis(500), recv_json(&mut guest_ws)).await
+        {
+            last_pos = state.anchor_pos;
+        }
+    }
+    assert_eq!(last_pos, 80.0);
+
+    let _ = host_ws.close(None).await;
+    let _ = guest_ws.close(None).await;
+    server.abort();
+    context.background.stop();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 async fn send_json<S>(ws: &mut S, message: &ClientMessage)
 where
     S: SinkExt<Message> + Unpin,

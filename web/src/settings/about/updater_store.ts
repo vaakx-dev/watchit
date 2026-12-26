@@ -240,23 +240,25 @@ function ensure_initialized() {
   if (initialized) return;
   initialized = true;
   if (IS_DESKTOP) {
-    void get_desktop_update_state().then(snapshot => {
-      if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, pending_error_stage));
-    });
+    void get_desktop_update_state()
+      .then(snapshot => {
+        if (snapshot) set_state(map_desktop_state(snapshot, state.checked_at, pending_error_stage));
+      })
+      .catch(() => undefined);
     void listen_desktop_update_state(snapshot => {
       const stage_hint = snapshot.status === 'error' ? pending_error_stage : null;
       if (snapshot.status !== 'checking' && snapshot.status !== 'downloading') {
         pending_error_stage = null;
       }
       set_state(map_desktop_state(snapshot, state.checked_at, stage_hint));
-    });
+    }).catch(() => undefined);
     return;
   }
   if (IS_ANDROID_TAURI) {
     void listen<DesktopUpdateProgress>(ANDROID_PROGRESS_EVENT, event => {
       if (state.status !== 'downloading') return;
       set_state({ ...state, progress: event.payload });
-    });
+    }).catch(() => undefined);
     if (state.auto_check) {
       void run_android_check(state.channel);
     }

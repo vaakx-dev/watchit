@@ -62,7 +62,7 @@ impl Recipe {
                 } else {
                     encoders.h264_nvenc
                 };
-                let encode = Encode::new(stream, target, nvenc, gop, decision.burn_in);
+                let encode = Encode::new(stream, target, nvenc, encoders.tonemap_cuda, gop, decision.burn_in);
                 (Some(Video::Encode(encode)), equal_segments(duration, f64::from(gop) / frame_rate), None)
             }
             _ => (None, equal_segments(duration, SEGMENT_SECONDS), None),

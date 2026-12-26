@@ -55,7 +55,7 @@ export function confirm(
     confirmed: snapshot,
     pending: state.pending.slice(1),
     revision: state.revision + 1,
-    error: state.error,
+    error: null,
   };
 }
 

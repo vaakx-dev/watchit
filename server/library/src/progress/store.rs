@@ -64,7 +64,8 @@ pub fn put(conn: &Connection, profile: i64, id: &str, position: f64, duration: f
          ON CONFLICT(profile_id, id) DO UPDATE SET position_seconds = excluded.position_seconds,
            duration_seconds = excluded.duration_seconds, updated_at = excluded.updated_at",
     )?
-    .execute(params![profile, id, position, duration, now_iso()])?;
+    .execute(params![profile, id, position, duration, now_iso()])
+    .map_err(crate::write_error)?;
     Ok(())
 }
 

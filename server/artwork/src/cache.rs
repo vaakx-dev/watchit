@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
+use tokio::io::AsyncReadExt;
 use tokio::sync::{Notify, broadcast};
 use watchit_core::{AppError, AppResult, Db};
 
@@ -70,12 +71,21 @@ pub(crate) struct Cache {
     pub fetched: broadcast::Sender<Fetched>,
 }
 
-async fn file_size(path: &PathBuf) -> Option<i64> {
-    tokio::fs::symlink_metadata(path)
-        .await
-        .ok()
-        .filter(|meta| meta.is_file())
-        .map(|meta| meta.len() as i64)
+async fn is_valid_cached_webp(path: &PathBuf, expected_bytes: i64) -> bool {
+    if expected_bytes < 12 {
+        return false;
+    }
+    let Ok(metadata) = tokio::fs::symlink_metadata(path).await else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() as i64 != expected_bytes {
+        return false;
+    }
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return false;
+    };
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).await.is_ok() && &header[..4] == b"RIFF" && &header[8..12] == b"WEBP"
 }
 
 fn is_active_temp(path: &std::path::Path, active_pid: u32) -> bool {
@@ -110,16 +120,33 @@ fn remove_images(folder: &std::path::Path) -> AppResult<u64> {
     check_folder(folder)?;
     let mut freed = 0;
     for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
         if entry.file_name().to_str().and_then(ImageKey::parse).is_none() {
             continue;
         }
-        let metadata = entry.metadata()?;
+        let path = entry.path();
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
         if !metadata.is_file() {
-            return Err(AppError::internal("An image cache entry is not a regular file."));
+            let _ = if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            continue;
         }
-        std::fs::remove_file(entry.path())?;
-        freed += metadata.len();
+        match std::fs::remove_file(&path) {
+            Ok(()) => freed += metadata.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(freed)
 }
@@ -200,7 +227,7 @@ impl Cache {
             .await?
             .ok_or_else(|| ImageFailure::not_found("Image not found."))?;
         let path = self.path(key);
-        let resident = record.fetched_at.is_some() && record.bytes > 0 && file_size(&path).await == Some(record.bytes);
+        let resident = record.fetched_at.is_some() && record.bytes > 0 && is_valid_cached_webp(&path, record.bytes).await;
         Ok((record, resident))
     }
 
@@ -446,14 +473,24 @@ impl Cache {
             if evicted.is_empty() {
                 break;
             }
-            for (candidate, _) in &evicted {
-                if let Err(error) = tokio::fs::remove_file(self.path(candidate)).await
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Err(ImageFailure::unavailable(format!("Image could not be removed: {error}")));
+            let mut removed = Vec::with_capacity(evicted.len());
+            let mut failure = None;
+            for (candidate, bytes) in evicted {
+                match tokio::fs::remove_file(self.path(&candidate)).await {
+                    Ok(()) => removed.push((candidate, bytes)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => removed.push((candidate, bytes)),
+                    Err(error) => {
+                        failure = Some(ImageFailure::unavailable(format!("Image could not be removed: {error}")));
+                        break;
+                    }
                 }
             }
-            self.forget(evicted).await?;
+            if !removed.is_empty() {
+                self.forget(removed).await?;
+            }
+            if let Some(error) = failure {
+                return Err(error);
+            }
         }
         Ok(())
     }

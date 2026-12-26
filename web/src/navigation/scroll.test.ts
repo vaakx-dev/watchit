@@ -68,6 +68,21 @@ describe('scroll history', () => {
     expect(history.read_view_state(back_to_first.id, 'mine:downloaded_only', unset)).toBe(false);
 
     const forward_to_second = history.enter(second.id);
+    expect(forward_to_second.kind).toBe('traverse');
     expect(history.read_view_state(forward_to_second.id, 'search:filters', unset)).toEqual({ kind: 'series' });
+  });
+
+  it('classifies re-entering the active history entry as a fresh replacement instead of traverse', () => {
+    const history = create_scroll_history('rep');
+    const initial = history.enter(null);
+    history.save_scroll(initial.id, { top: 640, anchor: { href: '#/title/tt0133093', offset_top: 24 } });
+    history.save_view_state(initial.id, 'discover:pages', 3);
+
+    const replaced = history.enter(initial.id);
+    expect(replaced.kind).toBe('fresh');
+    expect(replaced.id).not.toBe(initial.id);
+    expect(history.load_scroll(replaced.id)).toBeNull();
+    expect(history.load_scroll(initial.id)).toBeNull();
+    expect(history.load_view_state<number>(replaced.id, 'discover:pages')).toBeUndefined();
   });
 });

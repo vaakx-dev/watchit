@@ -12,7 +12,7 @@ use windows::Media::{
 };
 use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::core::{HSTRING, Result as WinResult, factory};
 
@@ -93,48 +93,48 @@ pub fn set_media_metadata(app: AppHandle, controls: State<MediaControls>, metada
 
 fn run_smtc(app: AppHandle, wid: isize, rx: std::sync::mpsc::Receiver<Command>) {
     unsafe {
-        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
         if hr.is_err() {
             logging::log("smtc", format!("CoInitializeEx failed: {hr:?}"));
             return;
         }
-        let controls = match create_controls(app, HWND(wid as _)) {
-            Ok(controls) => controls,
-            Err(error) => {
-                logging::log("smtc", format!("cannot initialize SMTC: {error:?}"));
-                CoUninitialize();
-                return;
-            }
-        };
-        while let Ok(command) = rx.recv() {
-            match command {
-                Command::Metadata(metadata) => {
-                    if let Err(error) = apply_metadata(&controls, &metadata) {
-                        logging::log("smtc", format!("cannot update metadata: {error:?}"));
+        let result = (|| -> WinResult<()> {
+            let (controls, token) = create_controls(app, HWND(wid as _))?;
+            while let Ok(command) = rx.recv() {
+                match command {
+                    Command::Metadata(metadata) => {
+                        if let Err(error) = apply_metadata(&controls, &metadata) {
+                            logging::log("smtc", format!("cannot update metadata: {error:?}"));
+                        }
                     }
-                }
-                Command::ClearMetadata => {
-                    if let Err(error) = clear_display(&controls) {
-                        logging::log("smtc", format!("cannot clear metadata: {error:?}"));
+                    Command::ClearMetadata => {
+                        if let Err(error) = clear_display(&controls) {
+                            logging::log("smtc", format!("cannot clear metadata: {error:?}"));
+                        }
                     }
+                    Command::Status(status) => {
+                        let win_status = match status {
+                            PlaybackStatus::Playing => MediaPlaybackStatus::Playing,
+                            PlaybackStatus::Paused => MediaPlaybackStatus::Paused,
+                            PlaybackStatus::Stopped => MediaPlaybackStatus::Stopped,
+                        };
+                        let _ = controls.SetPlaybackStatus(win_status);
+                    }
+                    Command::Shutdown => break,
                 }
-                Command::Status(status) => {
-                    let win_status = match status {
-                        PlaybackStatus::Playing => MediaPlaybackStatus::Playing,
-                        PlaybackStatus::Paused => MediaPlaybackStatus::Paused,
-                        PlaybackStatus::Stopped => MediaPlaybackStatus::Stopped,
-                    };
-                    let _ = controls.SetPlaybackStatus(win_status);
-                }
-                Command::Shutdown => break,
             }
+            let _ = controls.RemoveButtonPressed(token);
+            let _ = controls.SetIsEnabled(false);
+            Ok(())
+        })();
+        if let Err(error) = result {
+            logging::log("smtc", format!("cannot initialize SMTC: {error:?}"));
         }
-        let _ = controls.SetIsEnabled(false);
         CoUninitialize();
     }
 }
 
-fn create_controls(app: AppHandle, hwnd: HWND) -> WinResult<SystemMediaTransportControls> {
+fn create_controls(app: AppHandle, hwnd: HWND) -> WinResult<(SystemMediaTransportControls, i64)> {
     let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
     let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
     controls.SetIsEnabled(true)?;
@@ -154,8 +154,8 @@ fn create_controls(app: AppHandle, hwnd: HWND) -> WinResult<SystemMediaTransport
             Ok(())
         },
     );
-    controls.ButtonPressed(&handler)?;
-    Ok(controls)
+    let token = controls.ButtonPressed(&handler)?;
+    Ok((controls, token))
 }
 
 fn handle_button(app: &AppHandle, button: SystemMediaTransportControlsButton) {

@@ -86,7 +86,9 @@ pub fn classify_cli_args(args: &[String]) -> LaunchTargets {
 }
 
 fn is_magnet(value: &str) -> bool {
-    value.len() >= 7 && value[..7].eq_ignore_ascii_case("magnet:")
+    value
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("magnet:"))
 }
 
 #[cfg(test)]
@@ -139,5 +141,17 @@ mod tests {
                 PathBuf::from("C:\\Subtitles\\en.vtt"),
             ]
         );
+    }
+
+    #[test]
+    fn handles_multibyte_unicode_paths_without_panicking() {
+        let args = vec![
+            "watchit.exe".to_string(),
+            "D:\\アニメ\\ep1.mkv".to_string(),
+            "アニメ".to_string(),
+        ];
+        let targets = classify_cli_args(&args);
+        assert!(targets.urls.is_empty());
+        assert_eq!(targets.files, vec![PathBuf::from("D:\\アニメ\\ep1.mkv")]);
     }
 }

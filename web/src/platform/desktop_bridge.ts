@@ -40,26 +40,27 @@ function set_always_on_top(enabled: boolean): Promise<void> {
 
 function set_media_metadata(metadata: DesktopMediaMetadata): Promise<void> {
   if (!IS_DESKTOP) return Promise.resolve();
-  return invoke<void>('set_media_metadata', { ...metadata }).catch(() => undefined);
+  return invoke<void>('set_media_metadata', { metadata }).catch(() => undefined);
 }
 
 function set_taskbar_progress(progress: number | null, paused = false): Promise<void> {
   if (!IS_DESKTOP) return Promise.resolve();
-  return invoke<void>('set_taskbar_progress', { progress, paused }).catch(() => undefined);
+  const state = progress === null ? 'none' : paused ? 'paused' : 'normal';
+  return invoke<void>('set_taskbar_progress', { payload: { state, progress } }).catch(() => undefined);
 }
 
 function listen_desktop_media_key(handler: (key: DesktopMediaKey) => void): () => void {
   if (!IS_DESKTOP) return () => undefined;
-  const unlisten = listen<DesktopMediaKey>('desktop-media-key', event => {
-    if (typeof event.payload === 'string') handler(event.payload);
+  const unlisten = listen<{ action?: DesktopMediaKey }>('desktop-media-key', event => {
+    if (typeof event.payload?.action === 'string') handler(event.payload.action);
   });
   return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
 }
 
 function listen_desktop_open_url(handler: (url: string) => void): () => void {
   if (!IS_DESKTOP) return () => undefined;
-  const unlisten = listen<string>('desktop-open-url', event => {
-    if (typeof event.payload === 'string' && event.payload) handler(event.payload);
+  const unlisten = listen<{ url?: string }>('desktop-open-url', event => {
+    if (typeof event.payload?.url === 'string' && event.payload.url) handler(event.payload.url);
   });
   return () => { void unlisten.then(stop => stop()).catch(() => undefined); };
 }

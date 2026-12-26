@@ -43,35 +43,44 @@ export function SourcePicker({ heading, url, season, start, on_close, exclude_ha
   const [filters_open, set_filters_open] = useState(false);
   const [checking, set_checking] = useState(false);
   const [check_error, set_check_error] = useState<string | null>(null);
+  const busy_ref = useRef(false);
   const { pending, error, run } = use_add_download(start);
   const busy = pending || checking;
   const shown_error = check_error ?? error;
   const best = season ? null : (results[0] ?? null);
   const recommended_hash = results[0]?.info_hash ?? null;
+  const can_download_recommended = resource.status === 'ready' && results.length > 0;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   use_dialog_back(dialog);
 
   async function download(result: TorrentResult | null) {
+    if (busy_ref.current) return;
+    if (result === null && !can_download_recommended) return;
+    busy_ref.current = true;
     set_check_error(null);
-    const chosen = result ?? (season ? results.find(item => item.season_pack && (item.seeders === null || item.seeders > 0)) ?? null : null);
-    if (chosen && chosen.size_bytes !== null) {
-      set_checking(true);
-      try {
-        const proceed = await confirm_download_budget({
-          label: heading,
-          size_bytes: chosen.size_bytes,
-          info_hash: chosen.info_hash,
-        });
-        if (!proceed) return;
-      } catch (cause) {
-        set_check_error(error_message(cause));
-        return;
-      } finally {
-        set_checking(false);
+    try {
+      const chosen = result ?? (season ? results.find(item => item.season_pack && (item.seeders === null || item.seeders > 0)) ?? null : null);
+      if (chosen && chosen.size_bytes !== null) {
+        set_checking(true);
+        try {
+          const proceed = await confirm_download_budget({
+            label: heading,
+            size_bytes: chosen.size_bytes,
+            info_hash: chosen.info_hash,
+          });
+          if (!proceed) return;
+        } catch (cause) {
+          set_check_error(error_message(cause));
+          return;
+        } finally {
+          set_checking(false);
+        }
       }
+      if (await run(result, notify_wanted())) dialog.current?.close();
+    } finally {
+      busy_ref.current = false;
     }
-    if (await run(result, notify_wanted())) dialog.current?.close();
   }
 
   return <dialog ref={dialog} className="picker-dialog" aria-labelledby="picker-title" onClose={on_close}>
@@ -98,7 +107,7 @@ export function SourcePicker({ heading, url, season, start, on_close, exclude_ha
       {resource.status === 'ready' && !results.length && <p className="picker-note">No torrents were found for this title.</p>}
       {resource.status === 'ready' && results.length > 0 && !filters.shown.length && <p className="picker-note">No sources match your filters.</p>}
       {filters.shown.length > 0 && <ul className="picker-rows">
-        {filters.shown.map(result => <PickerRow key={`${result.info_hash}/${result.file_index ?? ''}`} result={result} season={season}
+        {filters.shown.map((result, index) => <PickerRow key={`${result.info_hash}/${result.file_index ?? ''}/${index}`} result={result} season={season}
           recommended={result.info_hash === recommended_hash && result.file_index === results[0]?.file_index}
           disabled={busy} on_download={() => void download(result)} />)}
       </ul>}
@@ -108,7 +117,7 @@ export function SourcePicker({ heading, url, season, start, on_close, exclude_ha
       <NotifySwitch />
       <div className="picker-actions">
         <button type="button" className="button secondary" onClick={() => dialog.current?.close()}>Cancel</button>
-        {(season || best) && <button type="button" className="button primary" disabled={busy || resource.status === 'loading'}
+        {(season || best) && <button type="button" className="button primary" disabled={busy || !can_download_recommended}
           onClick={() => void download(best)}>
           <Sparkles />Download recommended
         </button>}

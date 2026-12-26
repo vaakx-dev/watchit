@@ -44,6 +44,7 @@ export function create_mpv_engine(): Engine {
   const flags = { cache: false, seeking: false, starting: true };
   const waiting = () => !store.state().error && (flags.starting || flags.cache || flags.seeking);
   let attempt = 0;
+  let active_attempt = 0;
   let destroyed = false;
   let pending: SubtitleFile[] = [];
 
@@ -82,18 +83,24 @@ export function create_mpv_engine(): Engine {
   function add_subtitles() {
     const files = pending;
     pending = [];
-    for (const file of files) send(['mpv-command', ['sub-add', file.url, 'auto', file.title ?? '', file.language ?? '']]);
+    for (const file of files) {
+      send(['mpv-command', ['sub-add', new URL(file.url, window.location.href).href, 'auto', file.title ?? '', file.language ?? '']]);
+    }
   }
 
   const listener = mpv_listen(([kind, payload]) => {
     if (destroyed) return;
     if (kind === 'mpv-prop-change') change(payload.name, payload.data);
-    if (kind === 'mpv-event-ended') store.update(payload.reason === 'error' ? { error: 'mpv could not play this file.', waiting: false } : { ended: payload.reason === 'eof' });
+    if (kind === 'mpv-event-ended') {
+      if (active_attempt !== attempt || active_attempt === 0) return;
+      store.update(payload.reason === 'error' ? { error: 'mpv could not play this file.', waiting: false } : { ended: payload.reason === 'eof' });
+    }
   });
   const ready = listener.then(async () => {
     if (destroyed) return;
     await Promise.all(OBSERVED.map(name => mpv_send(['mpv-observe-prop', name])));
   });
+  void ready.catch(() => undefined);
   set('volume', saved_volume());
 
   async function open(media: Media, current: number) {
@@ -106,6 +113,7 @@ export function create_mpv_engine(): Engine {
       if (destroyed || current !== attempt) return;
       pending = media.subtitles;
       await mpv_send(['mpv-command', ['loadfile', new URL(media.url, window.location.href).href]]);
+      if (!destroyed && current === attempt) active_attempt = current;
     } catch (cause) {
       if (destroyed || current !== attempt) return;
       console.error('mpv', cause);
@@ -117,6 +125,7 @@ export function create_mpv_engine(): Engine {
     kind: 'mpv',
     max_volume: MAX_MPV_VOLUME,
     load(media) {
+      active_attempt = 0;
       store.reset('volume', 'muted', 'paused', 'speed', 'subtitle_offset', 'audio_devices', 'audio_device');
       flags.starting = true;
       void open(media, ++attempt);
@@ -171,7 +180,7 @@ export function create_mpv_engine(): Engine {
     destroy: () => {
       destroyed = true;
       send(['mpv-command', ['stop']]);
-      void listener.then(stop => stop(), () => undefined);
+      void listener.then(stop => stop()).catch(() => undefined);
     },
     subscribe: store.subscribe,
     state: store.state,

@@ -7,11 +7,11 @@ use serde_json::json;
 use tauri::{Emitter, Webview};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
-    eConsole, eRender,
+    DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDeviceEnumerator, IMMEndpoint, IMMNotificationClient,
+    IMMNotificationClient_Impl, MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
-use windows::core::{PCWSTR, Result as WinResult, implement};
+use windows::core::{Interface, PCWSTR, Result as WinResult, implement};
 
 use crate::logging;
 
@@ -36,21 +36,45 @@ impl EndpointListener {
     }
 }
 
+fn is_render_endpoint(device_id: &PCWSTR) -> bool {
+    if device_id.is_null() {
+        return false;
+    }
+    unsafe {
+        let Ok(enumerator): WinResult<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return false;
+        };
+        let Ok(device) = enumerator.GetDevice(*device_id) else {
+            return false;
+        };
+        let Ok(endpoint) = device.cast::<IMMEndpoint>() else {
+            return false;
+        };
+        endpoint.GetDataFlow().is_ok_and(|flow| flow == eRender)
+    }
+}
+
 impl IMMNotificationClient_Impl for EndpointListener_Impl {
-    fn OnDeviceStateChanged(&self, _device_id: &PCWSTR, new_state: DEVICE_STATE) -> WinResult<()> {
-        if new_state != DEVICE_STATE_ACTIVE {
+    fn OnDeviceStateChanged(&self, device_id: &PCWSTR, new_state: DEVICE_STATE) -> WinResult<()> {
+        if new_state != DEVICE_STATE_ACTIVE && is_render_endpoint(device_id) {
             self.on_output_lost("device-disconnected");
         }
         Ok(())
     }
 
-    fn OnDeviceAdded(&self, _device_id: &PCWSTR) -> WinResult<()> {
-        self.webview.emit("desktop-audio-device-changed", json!({ "reason": "device-added" })).ok();
+    fn OnDeviceAdded(&self, device_id: &PCWSTR) -> WinResult<()> {
+        if is_render_endpoint(device_id) {
+            self.webview
+                .emit("desktop-audio-device-changed", json!({ "reason": "device-added" }))
+                .ok();
+        }
         Ok(())
     }
 
-    fn OnDeviceRemoved(&self, _device_id: &PCWSTR) -> WinResult<()> {
-        self.on_output_lost("device-removed");
+    fn OnDeviceRemoved(&self, device_id: &PCWSTR) -> WinResult<()> {
+        if is_render_endpoint(device_id) {
+            self.on_output_lost("device-removed");
+        }
         Ok(())
     }
 

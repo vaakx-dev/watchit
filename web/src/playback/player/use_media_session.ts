@@ -135,12 +135,15 @@ export function use_media_session(input: MediaSessionInput) {
       subtitle,
       artwork_url,
       playing: input.playing,
-      position_secs: Number.isFinite(input.time) ? input.time : undefined,
       duration_secs: input.duration ?? undefined,
     });
+  }, [input.title, input.playing, input.duration]);
+
+  useEffect(() => {
+    if (!IS_DESKTOP) return;
     const ratio = input.duration && input.duration > 0 ? Math.min(Math.max(input.time / input.duration, 0), 1) : null;
     void set_taskbar_progress(input.ended ? null : ratio, !input.playing);
-  }, [input.title, input.playing, input.ended, input.time, input.duration]);
+  }, [input.playing, input.ended, input.time, input.duration]);
 
   useEffect(() => {
     if (!IS_DESKTOP) return;

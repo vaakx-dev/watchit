@@ -40,6 +40,7 @@ struct State {
     last_request: usize,
     last_access: Instant,
     waiting: usize,
+    terminal_failure: bool,
 }
 
 enum SegmentAction {
@@ -83,6 +84,7 @@ impl Job {
             last_request: first,
             last_access: Instant::now(),
             waiting: 0,
+            terminal_failure: false,
         };
         let inner = Arc::new(Inner {
             segments,
@@ -233,6 +235,9 @@ fn next_action(
     if let Some(path) = state.ready.get(&index) {
         return SegmentAction::Ready(path.clone());
     }
+    if state.terminal_failure {
+        return SegmentAction::Failed;
+    }
     if let Some(run) = &state.run
         && run.covers(index)
     {
@@ -247,11 +252,14 @@ fn next_action(
     if starts >= MAX_STARTS_PER_REQUEST {
         return SegmentAction::Failed;
     }
-    let hardware_failed = state
+    let failed_without_output = state
         .run
         .as_ref()
         .is_some_and(|run| matches!(run.exit, Some(RunExit::Failed(_))) && run.latest.is_none());
-    let can_fallback = hardware_failed
+    if failed_without_output && state.recipe.software_fallback().is_none() {
+        return SegmentAction::Failed;
+    }
+    let can_fallback = failed_without_output
         && state.recipe.software_fallback().is_some()
         && (!init_locked || !state.recipe.changes_codec_on_fallback());
     SegmentAction::Start { fallback: can_fallback }
@@ -280,9 +288,18 @@ fn on_event(inner: &Weak<Inner>, id: u64, run_dir: &Path, event: RunEvent) {
                 discard_distant(&mut state);
             }
             RunEvent::Exit(exit) => {
-                if let Some(run) = current {
+                if let RunExit::Failed(ref stderr) = exit {
+                    tracing::warn!(run_id = id, stderr = %stderr.trim(), "hls transcode run failed");
+                }
+                let software_only = state.recipe.software_fallback().is_none();
+                let mut latched = false;
+                if let Some(run) = state.run.as_mut().filter(|run| run.id == id) {
+                    latched = software_only && run.latest.is_none() && matches!(exit, RunExit::Failed(_));
                     run.exit = Some(exit);
                     run.stop = None;
+                }
+                if latched {
+                    state.terminal_failure = true;
                 }
                 ready_snapshot = Some(state.ready.values().cloned().collect::<HashSet<_>>());
             }
@@ -323,9 +340,10 @@ fn cleanup_run_dir(directory: &Path, ready: &HashSet<PathBuf>) {
 }
 
 fn failure(state: &State, index: usize) -> AppError {
-    match state.run.as_ref().and_then(|run| run.exit.as_ref()) {
-        Some(RunExit::Failed(error)) => AppError::internal(error),
-        _ => AppError::internal(format!("Segment {index} was not produced.")),
+    if state.terminal_failure || matches!(state.run.as_ref().and_then(|run| run.exit.as_ref()), Some(RunExit::Failed(_))) {
+        AppError::internal("Playback transcoding failed.")
+    } else {
+        AppError::internal(format!("Segment {index} was not produced."))
     }
 }
 
@@ -388,6 +406,7 @@ mod tests {
         let encoders = Encoders {
             h264_nvenc: nvenc,
             hevc_nvenc: nvenc,
+            tonemap_cuda: nvenc,
         };
         Recipe::new(SourceInput::File(PathBuf::from("movie.mkv")), &media, &decision, None, encoders).unwrap()
     }
@@ -455,6 +474,7 @@ mod tests {
             last_request: 200,
             last_access: Instant::now(),
             waiting: 0,
+            terminal_failure: false,
         };
         discard_distant(&mut state);
 
@@ -482,6 +502,7 @@ mod tests {
             last_request: 100,
             last_access: Instant::now(),
             waiting: 1,
+            terminal_failure: false,
         };
         assert!(matches!(next_action(&state, 10, Some(1), 1, false), SegmentAction::Superseded));
         assert!(matches!(next_action(&state, 102, Some(2), 1, false), SegmentAction::Wait(2)));
@@ -506,6 +527,7 @@ mod tests {
             last_request: 0,
             last_access: Instant::now(),
             waiting: 1,
+            terminal_failure: false,
         };
         assert!(matches!(next_action(&state_hdr, 0, Some(1), 1, false), SegmentAction::Start { fallback: true }));
         assert!(matches!(next_action(&state_hdr, 0, Some(1), 1, true), SegmentAction::Start { fallback: false }));
@@ -515,5 +537,48 @@ mod tests {
             ..state_hdr
         };
         assert!(matches!(next_action(&state_sdr, 0, Some(1), 1, true), SegmentAction::Start { fallback: true }));
+    }
+
+    #[test]
+    fn software_failure_without_segments_latches_terminal_error_and_hides_stderr() {
+        let dir = TempDir::new("terminal-failure");
+        let run_dir = dir.0.join("run-1");
+        let state = State {
+            recipe: sample_recipe(None, false),
+            ready: BTreeMap::new(),
+            run: Some(Run {
+                id: 1,
+                first: 0,
+                end: 150,
+                latest: None,
+                exit: None,
+                stop: None,
+            }),
+            runs: 1,
+            last_request: 0,
+            last_access: Instant::now(),
+            waiting: 0,
+            terminal_failure: false,
+        };
+        let inner = Arc::new(Inner {
+            segments: state.recipe.segments.clone(),
+            tools: Tools::in_dir(&dir.0),
+            background: Background::default(),
+            directory: dir.0.clone(),
+            state: Mutex::new(state),
+            changed: Notify::new(),
+        });
+        let raw_stderr = "[mov,mp4 @ 0x000001a2b3c4] moov atom not found\nInvalid data found when processing input";
+        on_event(&Arc::downgrade(&inner), 1, &run_dir, RunEvent::Exit(RunExit::Failed(raw_stderr.to_owned())));
+
+        let locked = inner.lock();
+        assert!(locked.terminal_failure);
+        assert!(matches!(next_action(&locked, 0, None, 0, false), SegmentAction::Failed));
+        assert!(matches!(next_action(&locked, 5, None, 0, false), SegmentAction::Failed));
+
+        let error = failure(&locked, 0);
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!error.message.contains("0x000001a2b3c4"));
+        assert!(!error.message.contains("moov atom"));
     }
 }

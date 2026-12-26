@@ -19,12 +19,7 @@ pub async fn create(
 ) -> AppResult<(StatusCode, Json<Profile>)> {
     let profile = profiles
         .db
-        .run(move |conn| {
-            if !store::list(conn)?.is_empty() {
-                viewer.ok_or_else(AppError::signed_out)?.require_admin()?;
-            }
-            store::create(conn, &body.name)
-        })
+        .run(move |conn| store::create_with_auth(conn, viewer, &body.name))
         .await?;
     Ok((StatusCode::CREATED, Json(profile)))
 }

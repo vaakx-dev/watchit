@@ -14,11 +14,14 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
+import { responses } from '../../cache/responses';
 import { catalog_url } from '../../catalog/api';
-import { read, send } from '../../catalog/client';
+import { clear_all_caches, read, send } from '../../catalog/client';
 import type { CatalogEntry, CatalogPage } from '../../catalog/types';
 import { register_back_handler } from '../../navigation/back_handler';
 import { check_for_app_updates } from '../../settings/about/updater_store';
+import { trap_tab_key } from '../focus_trap';
+import { close_open_sheets } from '../sheet/sheet';
 import { show_toast } from '../toast/toast_store';
 import './command_palette.css';
 
@@ -42,14 +45,26 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
   const [query, set_query] = useState('');
   const [selected, set_selected] = useState(0);
   const [results, set_results] = useState<CatalogEntry[]>([]);
+  const frame_ref = useRef<HTMLDivElement>(null);
   const input_ref = useRef<HTMLInputElement>(null);
+  const list_ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    close_open_sheets();
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     set_query('');
     set_selected(0);
     set_results([]);
-    requestAnimationFrame(() => input_ref.current?.focus({ preventScroll: true }));
+    const frame = requestAnimationFrame(() => input_ref.current?.focus({ preventScroll: true }));
+    return () => {
+      cancelAnimationFrame(frame);
+      previous?.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     return register_back_handler(() => {
       on_close();
       return true;
@@ -58,15 +73,15 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
 
   useEffect(() => {
     if (!open) return;
+    set_results([]);
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      set_results([]);
-      return;
-    }
+    if (trimmed.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void read<CatalogPage>(catalog_url({ query: trimmed, sort: 'relevance', page: 1 }), controller.signal)
-        .then(data => set_results(data.items.slice(0, 6)))
+        .then(data => {
+          if (!controller.signal.aborted) set_results(data.items.slice(0, 6));
+        })
         .catch(() => {
           if (!controller.signal.aborted) set_results([]);
         });
@@ -122,8 +137,12 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
         run: () => {
           on_close();
           void send<unknown>('/api/cache/clear', 'POST')
-            .then(() => show_toast({ message: 'Cache cleared.' }))
-            .catch(() => show_toast({ message: 'Could not clear cache.' }));
+            .then(() => {
+              responses.clear();
+              clear_all_caches();
+              show_toast({ message: 'Cache cleared.' });
+            })
+            .catch(() => show_toast({ message: 'Could not clear cache.', tone: 'error' }));
         },
       },
     ];
@@ -151,12 +170,37 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
 
   const active_index = Math.min(selected, Math.max(0, items.length - 1));
 
+  useEffect(() => {
+    if (!open) return;
+    const active = list_ref.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    active?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, active_index, items.length]);
+
   if (!open) return null;
 
   return <div className="palette-backdrop" role="presentation" onPointerDown={event => {
     if (event.target === event.currentTarget) on_close();
   }}>
-    <div className="palette-frame" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div
+      ref={frame_ref}
+      className="palette-frame"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+      tabIndex={-1}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          on_close();
+          return;
+        }
+        if (event.key === 'Tab' && frame_ref.current) {
+          trap_tab_key(frame_ref.current, event);
+        }
+      }}
+    >
       <div className="palette-input-row">
         <Search className="palette-search-icon" aria-hidden="true" />
         <input
@@ -165,7 +209,7 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
           value={query}
           placeholder="Jump to a title, screen, or command…"
           aria-label="Command palette search"
-          onChange={event => { set_query(event.target.value); set_selected(0); }}
+          onChange={event => { set_query(event.target.value); set_selected(0); set_results([]); }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
             if (event.key === 'ArrowDown') {
@@ -177,16 +221,12 @@ function CommandPalette({ open, on_close, on_open_shortcuts }: CommandPalettePro
             } else if (event.key === 'Enter' && items[active_index]) {
               event.preventDefault();
               items[active_index].run();
-            } else if (event.key === 'Escape') {
-              event.preventDefault();
-              event.stopPropagation();
-              on_close();
             }
           }}
         />
         <kbd className="keycap">Esc</kbd>
       </div>
-      <div className="palette-list" role="listbox">
+      <div ref={list_ref} className="palette-list" role="listbox">
         {items.length === 0 ? (
           <p className="palette-empty">No matching commands or titles.</p>
         ) : items.map((item, index) => {

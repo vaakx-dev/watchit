@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use watchit_core::{AppError, AppResult};
+use watchit_core::{AppError, AppResult, Region};
 
 use super::SyncRecord;
 use crate::store::table_exists;
@@ -74,7 +74,10 @@ struct DuelResultPayload {
     profile: String,
     first: String,
     second: String,
-    score: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scores: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    score: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -129,7 +132,186 @@ fn decode_payload<T: DeserializeOwned>(record: &SyncRecord) -> AppResult<Option<
     let Some(raw) = &record.payload_json else {
         return Ok(None);
     };
-    serde_json::from_str(raw).map(Some).map_err(AppError::internal)
+    serde_json::from_str(raw)
+        .map(Some)
+        .map_err(|error| AppError::bad_request(format!("Invalid sync payload: {error}")))
+}
+
+fn is_valid_rating(rating: f64) -> bool {
+    let halves = rating * 2.0;
+    rating.is_finite() && halves.fract() == 0.0 && (1.0..=10.0).contains(&halves)
+}
+
+fn is_valid_status(status: &str) -> bool {
+    matches!(status, "want" | "watching" | "paused" | "watched" | "dropped")
+}
+
+fn is_valid_ranking_system(system: &str) -> bool {
+    matches!(system, "stars" | "duels")
+}
+
+fn is_valid_duel_score(score: f64) -> bool {
+    score == 0.5 || score == 1.0
+}
+
+fn duel_scores(payload: &DuelResultPayload) -> AppResult<Vec<f64>> {
+    let scores = if !payload.scores.is_empty() {
+        payload.scores.clone()
+    } else if let Some(score) = payload.score {
+        vec![score]
+    } else {
+        return Err(AppError::bad_request("Duel result payload is missing scores."));
+    };
+    if !scores.iter().all(|&score| is_valid_duel_score(score)) {
+        return Err(AppError::bad_request("Duel score must be 0.5 or 1.0."));
+    }
+    Ok(scores)
+}
+
+pub(super) fn validate_record(record: &SyncRecord) -> AppResult<()> {
+    let known = matches!(
+        record.entity_type.as_str(),
+        ENTITY_PROFILE
+            | ENTITY_LIBRARY_ENTRY
+            | ENTITY_WATCH_PROGRESS
+            | ENTITY_SEASON_RATING
+            | ENTITY_RANKING_SYSTEM
+            | ENTITY_DUEL_RESULT
+            | ENTITY_DUEL_SKIP
+            | ENTITY_SHOW_PREFS
+            | ENTITY_FOLLOWED_SHOW
+            | ENTITY_TORRENT_QUALITY
+            | ENTITY_TORRENT_SETTINGS
+    );
+    if !known {
+        return Err(AppError::bad_request(format!(
+            "Unknown sync entity type: {}",
+            record.entity_type
+        )));
+    }
+    if record.deleted_at.is_some() {
+        return Ok(());
+    }
+    if record.payload_json.is_none() {
+        return Err(AppError::bad_request("Sync record is missing payload_json."));
+    }
+    match record.entity_type.as_str() {
+        ENTITY_PROFILE => {
+            let payload = decode_payload::<ProfilePayload>(record)?.unwrap();
+            let trimmed = payload.name.trim();
+            let len = trimmed.chars().count();
+            if !(1..=24).contains(&len) || trimmed.chars().any(char::is_control) {
+                return Err(AppError::bad_request("Invalid profile name in sync payload."));
+            }
+            if let Some(region) = &payload.region
+                && Region::parse(region).is_none()
+            {
+                return Err(AppError::bad_request("Invalid profile region in sync payload."));
+            }
+        }
+        ENTITY_LIBRARY_ENTRY => {
+            let payload = decode_payload::<LibraryEntryPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty() || payload.id.trim().is_empty() {
+                return Err(AppError::bad_request("Library entry requires profile and id."));
+            }
+            if let Some(rating) = payload.rating
+                && !is_valid_rating(rating)
+            {
+                return Err(AppError::bad_request("Library rating must be 0.5 to 5 in half-star steps."));
+            }
+            if let Some(status) = &payload.status
+                && !is_valid_status(status)
+            {
+                return Err(AppError::bad_request("Invalid library status in sync payload."));
+            }
+        }
+        ENTITY_WATCH_PROGRESS => {
+            let payload = decode_payload::<WatchProgressPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty() || payload.id.trim().is_empty() {
+                return Err(AppError::bad_request("Watch progress requires profile and id."));
+            }
+            if !payload.position_seconds.is_finite() || payload.position_seconds < 0.0 {
+                return Err(AppError::bad_request("Watch progress position_seconds must be non-negative."));
+            }
+            if !payload.duration_seconds.is_finite() || payload.duration_seconds <= 0.0 {
+                return Err(AppError::bad_request("Watch progress duration_seconds must be positive."));
+            }
+        }
+        ENTITY_SEASON_RATING => {
+            let payload = decode_payload::<SeasonRatingPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty() || payload.series_id.trim().is_empty() {
+                return Err(AppError::bad_request("Season rating requires profile and series_id."));
+            }
+            if !(0..=99_999).contains(&payload.season) {
+                return Err(AppError::bad_request("Season number out of range in sync payload."));
+            }
+            if !is_valid_rating(payload.rating) {
+                return Err(AppError::bad_request("Season rating must be 0.5 to 5 in half-star steps."));
+            }
+        }
+        ENTITY_RANKING_SYSTEM => {
+            let payload = decode_payload::<RankingSystemPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty() {
+                return Err(AppError::bad_request("Ranking system requires profile."));
+            }
+            if !is_valid_ranking_system(&payload.system) {
+                return Err(AppError::bad_request("Ranking system must be stars or duels."));
+            }
+        }
+        ENTITY_DUEL_RESULT => {
+            let payload = decode_payload::<DuelResultPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty()
+                || payload.first.trim().is_empty()
+                || payload.second.trim().is_empty()
+                || payload.first == payload.second
+            {
+                return Err(AppError::bad_request("Invalid duel contenders in sync payload."));
+            }
+            let _ = duel_scores(&payload)?;
+        }
+        ENTITY_DUEL_SKIP => {
+            let payload = decode_payload::<DuelSkipPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty()
+                || payload.first.trim().is_empty()
+                || payload.second.trim().is_empty()
+                || payload.first == payload.second
+            {
+                return Err(AppError::bad_request("Invalid duel skip in sync payload."));
+            }
+        }
+        ENTITY_SHOW_PREFS => {
+            let payload = decode_payload::<ShowPrefsPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty() || payload.series_id.trim().is_empty() {
+                return Err(AppError::bad_request("Show preferences require profile and series_id."));
+            }
+            if !payload.playback_rate.is_finite() || !(0.5..=2.5).contains(&payload.playback_rate) {
+                return Err(AppError::bad_request("Show preferences playback_rate must be between 0.5 and 2.5."));
+            }
+            if !(-10_000..=10_000).contains(&payload.subtitle_offset_ms) {
+                return Err(AppError::bad_request("Show preferences subtitle_offset_ms must be between -10000 and 10000."));
+            }
+        }
+        ENTITY_FOLLOWED_SHOW => {
+            let payload = decode_payload::<FollowedShowPayload>(record)?.unwrap();
+            if payload.series_id.trim().is_empty() || payload.ahead_count < 0 {
+                return Err(AppError::bad_request("Invalid followed show in sync payload."));
+            }
+        }
+        ENTITY_TORRENT_QUALITY => {
+            let payload = decode_payload::<TorrentQualityPayload>(record)?.unwrap();
+            if payload.profile.trim().is_empty() || payload.value.trim().is_empty() {
+                return Err(AppError::bad_request("Invalid torrent quality in sync payload."));
+            }
+        }
+        ENTITY_TORRENT_SETTINGS => {
+            let payload = decode_payload::<TorrentSettingsPayload>(record)?.unwrap();
+            if !payload.value.is_object() {
+                return Err(AppError::bad_request("Torrent settings payload must be a JSON object."));
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
 }
 
 fn split_key_3(key: &str) -> Option<(&str, &str, &str)> {
@@ -342,17 +524,27 @@ fn collect_duel_results(conn: &Connection, profiles: &HashMap<i64, String>, live
             row.get::<_, f64>(3)?,
         ))
     })?;
+    let mut grouped: BTreeMap<(String, String, String), (String, Vec<f64>)> = BTreeMap::new();
     for row in rows {
         let (profile_id, first, second, score) = row?;
         let Some(profile_name) = profiles.get(&profile_id) else {
             continue;
         };
-        let key = format!("{}|{}|{}", profile_key(profile_name), first, second);
+        let key = (profile_key(profile_name), first, second);
+        grouped
+            .entry(key)
+            .or_insert_with(|| (profile_name.clone(), Vec::new()))
+            .1
+            .push(score);
+    }
+    for ((profile_k, first, second), (profile, scores)) in grouped {
+        let key = format!("{profile_k}|{first}|{second}");
         let payload = DuelResultPayload {
-            profile: profile_name.clone(),
+            profile,
             first,
             second,
-            score,
+            scores,
+            score: None,
         };
         insert_live(live, ENTITY_DUEL_RESULT, key, &payload)?;
     }
@@ -506,7 +698,41 @@ pub(super) fn collect_live_entities(conn: &Connection) -> AppResult<LiveEntities
     Ok(live)
 }
 
-fn apply_profile(conn: &Connection, record: &SyncRecord) -> AppResult<()> {
+fn is_last_admin(conn: &Connection, id: i64) -> AppResult<bool> {
+    let target_admin: Option<i64> = conn
+        .query_row("SELECT is_admin FROM profiles WHERE id = ?1", [id], |row| row.get(0))
+        .optional()?;
+    if target_admin != Some(1) {
+        return Ok(false);
+    }
+    let admin_count: i64 = conn.query_row("SELECT COUNT(*) FROM profiles WHERE is_admin = 1", [], |row| row.get(0))?;
+    Ok(admin_count <= 1)
+}
+
+fn find_renamed_profile_id(
+    conn: &Connection,
+    created_at: &str,
+    tombstoned_profiles: &HashSet<String>,
+) -> AppResult<Option<i64>> {
+    if tombstoned_profiles.is_empty() {
+        return Ok(None);
+    }
+    let mut statement = conn.prepare("SELECT id, name FROM profiles WHERE created_at = ?1")?;
+    let matches: Vec<i64> = statement
+        .query_map([created_at], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(_, name)| tombstoned_profiles.contains(&profile_key(name)))
+        .map(|(id, _)| id)
+        .collect();
+    Ok(if matches.len() == 1 { Some(matches[0]) } else { None })
+}
+
+fn apply_profile(
+    conn: &Connection,
+    record: &SyncRecord,
+    tombstoned_profiles: &HashSet<String>,
+) -> AppResult<()> {
     if !table_exists(conn, "profiles")? {
         return Ok(());
     }
@@ -533,18 +759,28 @@ fn apply_profile(conn: &Connection, record: &SyncRecord) -> AppResult<()> {
         return Ok(());
     };
     let has_region = has_profile_region_column(conn)?;
-    match resolve_profile_id(conn, &payload.name)? {
-        Some(id) if has_region => {
-            conn.execute(
-                "UPDATE profiles SET name = ?1, is_admin = ?2, avatar_seed = ?3, region = ?4 WHERE id = ?5",
-                params![payload.name, i64::from(payload.is_admin), payload.avatar_seed, payload.region, id],
-            )?;
-        }
+    let existing_id = match resolve_profile_id(conn, &payload.name)? {
+        Some(id) => Some(id),
+        None => find_renamed_profile_id(conn, &payload.created_at, tombstoned_profiles)?,
+    };
+    match existing_id {
         Some(id) => {
-            conn.execute(
-                "UPDATE profiles SET name = ?1, is_admin = ?2, avatar_seed = ?3 WHERE id = ?4",
-                params![payload.name, i64::from(payload.is_admin), payload.avatar_seed, id],
-            )?;
+            let effective_admin = if !payload.is_admin && is_last_admin(conn, id)? {
+                true
+            } else {
+                payload.is_admin
+            };
+            if has_region {
+                conn.execute(
+                    "UPDATE profiles SET name = ?1, is_admin = ?2, avatar_seed = ?3, region = ?4 WHERE id = ?5",
+                    params![payload.name, i64::from(effective_admin), payload.avatar_seed, payload.region, id],
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE profiles SET name = ?1, is_admin = ?2, avatar_seed = ?3 WHERE id = ?4",
+                    params![payload.name, i64::from(effective_admin), payload.avatar_seed, id],
+                )?;
+            }
         }
         None if has_region => {
             conn.execute(
@@ -721,6 +957,7 @@ fn apply_duel_result(conn: &Connection, record: &SyncRecord) -> AppResult<()> {
     let Some(payload) = decode_payload::<DuelResultPayload>(record)? else {
         return Ok(());
     };
+    let scores = duel_scores(&payload)?;
     let Some(profile_id) = resolve_profile_id(conn, &payload.profile)? else {
         return Ok(());
     };
@@ -728,10 +965,12 @@ fn apply_duel_result(conn: &Connection, record: &SyncRecord) -> AppResult<()> {
         "DELETE FROM duel_results WHERE profile_id = ?1 AND first = ?2 AND second = ?3",
         params![profile_id, payload.first, payload.second],
     )?;
-    conn.execute(
-        "INSERT INTO duel_results (profile_id, first, second, score) VALUES (?1, ?2, ?3, ?4)",
-        params![profile_id, payload.first, payload.second, payload.score],
-    )?;
+    for score in scores {
+        conn.execute(
+            "INSERT INTO duel_results (profile_id, first, second, score) VALUES (?1, ?2, ?3, ?4)",
+            params![profile_id, payload.first, payload.second, score],
+        )?;
+    }
     Ok(())
 }
 
@@ -888,9 +1127,13 @@ fn apply_torrent_settings(conn: &Connection, record: &SyncRecord) -> AppResult<(
     Ok(())
 }
 
-pub(super) fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> AppResult<()> {
+pub(super) fn apply_entity_mutation(
+    conn: &Connection,
+    record: &SyncRecord,
+    tombstoned_profiles: &HashSet<String>,
+) -> AppResult<()> {
     match record.entity_type.as_str() {
-        ENTITY_PROFILE => apply_profile(conn, record),
+        ENTITY_PROFILE => apply_profile(conn, record, tombstoned_profiles),
         ENTITY_LIBRARY_ENTRY => apply_library_entry(conn, record),
         ENTITY_WATCH_PROGRESS => apply_watch_progress(conn, record),
         ENTITY_SEASON_RATING => apply_season_rating(conn, record),
@@ -901,6 +1144,6 @@ pub(super) fn apply_entity_mutation(conn: &Connection, record: &SyncRecord) -> A
         ENTITY_FOLLOWED_SHOW => apply_followed_show(conn, record),
         ENTITY_TORRENT_QUALITY => apply_torrent_quality(conn, record),
         ENTITY_TORRENT_SETTINGS => apply_torrent_settings(conn, record),
-        _ => Ok(()),
+        other => Err(AppError::bad_request(format!("Unknown sync entity type: {other}"))),
     }
 }

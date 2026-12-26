@@ -7,7 +7,16 @@ import { bytes } from '../../torrents/format';
 import { refresh_transfers } from '../../torrents/transfer_store';
 import type { BudgetCheck } from '../../torrents/types';
 import { close_budget_dialog, type BudgetDialogState } from './budget_dialog_store';
-import { budget_can_raise, budget_heading, budget_input_spec, budget_summary, drive_label, parse_budget_input } from './budget_format';
+import {
+  budget_can_raise,
+  budget_heading,
+  budget_input_spec,
+  budget_summary,
+  drive_label,
+  MAX_BUDGET_INPUT,
+  MIN_BUDGET_INPUT,
+  validate_budget_input,
+} from './budget_format';
 import './budget.css';
 
 function BudgetStats({ check, mode }: { check: BudgetCheck; mode: 'enqueue' | 'blocked' }) {
@@ -68,14 +77,12 @@ export function BudgetDialog({ state }: { state: BudgetDialogState }) {
   use_dialog_back(dialog);
 
   const can_raise = check !== null && budget_can_raise(check.status);
-  const parsed_bytes = can_raise ? parse_budget_input(raw_budget, spec.scale) : null;
-  const below_required = can_raise && check !== null && (parsed_bytes === null || parsed_bytes < check.projected_bytes);
-  const validation_error = can_raise && check !== null && below_required
-    ? `Enter at least ${bytes(check.projected_bytes)}.`
-    : null;
+  const validation = can_raise && check !== null ? validate_budget_input(raw_budget, spec, check.projected_bytes) : null;
+  const parsed_bytes = validation && 'bytes' in validation ? validation.bytes : null;
+  const validation_error = validation && 'error' in validation ? validation.error : null;
 
   async function raise_and_continue() {
-    if (!check || !can_raise || parsed_bytes === null || parsed_bytes < check.projected_bytes) return;
+    if (!check || !can_raise || parsed_bytes === null) return;
     set_saving(true);
     set_save_error(null);
     try {
@@ -120,7 +127,7 @@ export function BudgetDialog({ state }: { state: BudgetDialogState }) {
         <label className="budget-field" htmlFor="budget-raise-input">
           <span>New storage budget</span>
           <span className="budget-input-wrap">
-            <input id="budget-raise-input" type="number" inputMode="decimal" min={0} step={spec.step}
+            <input id="budget-raise-input" type="number" inputMode="decimal" min={MIN_BUDGET_INPUT} max={MAX_BUDGET_INPUT} step={spec.step}
               value={raw_budget} disabled={saving}
               onChange={event => set_raw_budget(event.target.value)} />
             <span className="budget-unit">{spec.unit}</span>
@@ -136,7 +143,7 @@ export function BudgetDialog({ state }: { state: BudgetDialogState }) {
       {can_raise && <button type="button" className="button ghost budget-manage-link" disabled={saving} onClick={manage_storage}>Manage storage</button>}
       <div className="budget-dialog-primary-actions">
         <button type="button" className="button secondary" disabled={saving} onClick={() => close_budget_dialog(false)}>{cancel_label}</button>
-        {can_raise && <button type="button" className="button primary" disabled={saving || below_required} onClick={() => void raise_and_continue()}>
+        {can_raise && <button type="button" className="button primary" disabled={saving || parsed_bytes === null} onClick={() => void raise_and_continue()}>
           {saving ? 'Updating…' : confirm_label}
         </button>}
         {disk_issue && <button type="button" className="button primary" disabled={saving} onClick={manage_storage}>Manage storage</button>}

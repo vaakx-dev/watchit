@@ -5,26 +5,53 @@ import { delete_transfer } from '../../torrents/api';
 import { finish_deletion, hide_for_deletion, refresh_transfers, remove_transfer } from '../../torrents/transfer_store';
 import type { Transfer } from '../../torrents/types';
 import { show_toast } from '../../ui/toast/toast_store';
+import { create_deletion_queue } from './delete_queue';
 
 export type Deletion = { heading: string; body: string; transfers: Transfer[] };
 
 const UNDO_WINDOW_MS = 5000;
 
+async function commit_deletions(ids: string[], keepalive: boolean) {
+  if (keepalive) {
+    for (const id of ids) {
+      void delete_transfer(id, true, { keepalive: true }).catch(() => undefined);
+    }
+    finish_deletion(ids);
+    return;
+  }
+  const results = await Promise.allSettled(ids.map(async id => {
+    await delete_transfer(id, true);
+    remove_transfer(id);
+  }));
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) {
+    show_toast({ tone: 'error', message: 'Could not delete: ' + error_message(failed.reason) });
+    await refresh_transfers();
+  }
+  finish_deletion(ids);
+}
+
+const deletion_queue = create_deletion_queue({
+  delay_ms: UNDO_WINDOW_MS,
+  on_commit: (ids, keepalive) => { void commit_deletions(ids, keepalive); },
+  on_undo: ids => finish_deletion(ids),
+});
+
+let unload_registered = false;
+
+function ensure_unload_flush() {
+  if (unload_registered || typeof window === 'undefined') return;
+  unload_registered = true;
+  const flush = () => deletion_queue.flush_all(true);
+  window.addEventListener('pagehide', flush);
+  window.addEventListener('beforeunload', flush);
+}
+
 export async function delete_downloads(transfers: readonly Transfer[]) {
   const ids = hide_for_deletion(transfers);
   if (!ids.length) return;
-  const timer = window.setTimeout(async () => {
-    const results = await Promise.allSettled(ids.map(async id => {
-      await delete_transfer(id, true);
-      remove_transfer(id);
-    }));
-    const failed = results.find(result => result.status === 'rejected');
-    if (failed) {
-      show_toast({ tone: 'error', message: 'Could not delete: ' + error_message(failed.reason) });
-      await refresh_transfers();
-    }
-    finish_deletion(ids);
-  }, UNDO_WINDOW_MS);
+  ensure_unload_flush();
+  const handle = deletion_queue.enqueue(ids);
 
   const label = ids.length === 1 ? `Deleting "${transfers[0]?.name ?? 'item'}"` : `Deleting ${ids.length} items`;
   show_toast({
@@ -32,10 +59,7 @@ export async function delete_downloads(transfers: readonly Transfer[]) {
     duration_ms: UNDO_WINDOW_MS,
     action: {
       label: 'Undo',
-      on_click: () => {
-        window.clearTimeout(timer);
-        finish_deletion(ids);
-      },
+      on_click: () => handle.undo(),
     },
   });
 }

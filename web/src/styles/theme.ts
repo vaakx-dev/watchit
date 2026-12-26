@@ -82,9 +82,26 @@ function apply_accent(hex: string): string {
 }
 
 let current = load_stored_accent();
+let storage_listening = false;
 
 function notify() {
   for (const listener of listeners) listener();
+}
+
+function sync_from_storage(raw: string | null) {
+  const next = apply_accent(raw ? (normalize_hex(raw) ?? DEFAULT_ACCENT) : DEFAULT_ACCENT);
+  if (next === current) return;
+  current = next;
+  notify();
+}
+
+function ensure_storage_listener() {
+  if (storage_listening || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  storage_listening = true;
+  window.addEventListener('storage', event => {
+    if (event.key !== null && event.key !== ACCENT_STORAGE_KEY) return;
+    sync_from_storage(event.key === null ? load_stored_accent() : event.newValue);
+  });
 }
 
 function accent_color(): string {
@@ -105,11 +122,13 @@ function reset_accent_color(): string {
 }
 
 function init_accent_theme(): string {
+  ensure_storage_listener();
   current = apply_accent(load_stored_accent());
   return current;
 }
 
 function subscribe(listener: () => void) {
+  ensure_storage_listener();
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }

@@ -45,11 +45,15 @@ fn main() {
             let args: Vec<String> = std::env::args().collect();
             let hidden = args.iter().any(|arg| arg == HIDDEN_ARG);
             window::create(handle, port, hidden)?;
-            if !isolated {
-                autostart::enable_on_first_run(handle)?;
+            if !isolated
+                && let Err(error) = autostart::enable_on_first_run(handle)
+            {
+                logging::log("autostart", format!("cannot enable on first run: {error}"));
             }
             tray::create(handle)?;
-            notifications::open_window_on_click(handle)?;
+            if let Err(error) = notifications::open_window_on_click(handle) {
+                logging::log("notifications", format!("cannot register click handler: {error}"));
+            }
             updates::init(handle);
             updates::spawn_checks(handle);
             window::forward_launch_args(handle, &args);

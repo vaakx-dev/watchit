@@ -272,6 +272,7 @@ mod tests {
             watched: false,
             last_used_at: 100,
             downloaded_bytes,
+            remaining_bytes: 0,
             drive: PathBuf::from("D:\\"),
         }
     }

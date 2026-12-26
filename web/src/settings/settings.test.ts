@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { build_diagnostics, extra_revision, redact_diagnostics } from './about/diagnostics';
+import { parse_number_input, type NumberSpec } from './controls/number_input';
 import { matches_settings_query } from './search';
+import { toggle_schedule_day } from './speed/schedule_setting';
 import { parse_backup_file } from './storage/storage_section';
 
 describe('settings search matching', () => {
@@ -63,5 +65,41 @@ describe('backup file validation', () => {
     const newer = parse_backup_file(JSON.stringify({ app: 'watchit', format: 99 }));
     expect(newer.ok).toBe(false);
     if (!newer.ok) expect(newer.error).toContain('newer version');
+  });
+});
+
+describe('numeric setting validation', () => {
+  const gb = 1024 ** 3;
+  const mb = 1024 ** 2;
+  const budget_spec: NumberSpec = { id: 'disk_budget', label: 'Space', hint: '', unit: 'GB', scale: gb, min: 1, max: 100000, empty: 'No limit' };
+  const rate_spec: NumberSpec = { id: 'max_download', label: 'Download', hint: '', unit: 'MB/s', scale: mb, min: 0.1, max: 4000, empty: 'No limit' };
+  const minutes_spec: NumberSpec = { id: 'seed_minutes', label: 'Stop after', hint: '', unit: 'min', integer: true, min: 0, max: 525600, empty: 'Never' };
+
+  it('rejects 0 on positive optional limits and suggests leaving empty', () => {
+    const budget_zero = parse_number_input('0', budget_spec);
+    expect('error' in budget_zero && budget_zero.error).toContain('leave empty for no limit');
+    expect(parse_number_input('', budget_spec)).toEqual({ value: null });
+
+    const rate_zero = parse_number_input('0', rate_spec);
+    expect('error' in rate_zero && rate_zero.error).toContain('leave empty for no limit');
+    expect(parse_number_input('', rate_spec)).toEqual({ value: null });
+  });
+
+  it('enforces upper bounds and integer rules', () => {
+    expect('error' in parse_number_input('100001', budget_spec)).toBe(true);
+    expect(parse_number_input('50', budget_spec)).toEqual({ value: 50 * gb });
+    expect('error' in parse_number_input('4001', rate_spec)).toBe(true);
+    expect(parse_number_input('25.5', rate_spec)).toEqual({ value: Math.round(25.5 * mb) });
+    expect('error' in parse_number_input('525601', minutes_spec)).toBe(true);
+    expect('error' in parse_number_input('12.5', minutes_spec)).toBe(true);
+    expect(parse_number_input('0', minutes_spec)).toEqual({ value: 0 });
+  });
+});
+
+describe('schedule day toggling', () => {
+  it('allows unchecking the last day and re-adding days in sorted order', () => {
+    expect(toggle_schedule_day([2], 2)).toEqual([]);
+    expect(toggle_schedule_day([], 5)).toEqual([5]);
+    expect(toggle_schedule_day([5, 1], 3)).toEqual([1, 3, 5]);
   });
 });

@@ -62,6 +62,11 @@ pub(crate) fn canonical_filter_id(id: &str) -> &str {
     }
 }
 
+pub(crate) fn canonical_filter_ids(id: &str) -> Vec<&str> {
+    let ids = canonical_ids(id);
+    if ids.is_empty() { vec![id] } else { ids }
+}
+
 fn canonical_label(id: &str) -> Option<&'static str> {
     CANONICAL_LABELS.iter().find_map(|(canonical, label)| (*canonical == id).then_some(*label))
 }

@@ -8,13 +8,13 @@ import { use_torrent_settings } from '../torrents/use_torrent_settings';
 import { ScheduleSetting } from './schedule_setting';
 
 const MB = 1024 ** 2;
-const limit = (id: string, label: string, hint: string): NumberSpec => ({ id, label, hint, unit: 'MB/s', scale: MB, empty: 'No limit' });
+const limit = (id: string, label: string, hint: string): NumberSpec => ({ id, label, hint, unit: 'MB/s', scale: MB, min: 0.1, max: 4000, empty: 'No limit' });
 
 const DOWNLOAD = limit('max_download', 'Download limit', 'Leave empty for full speed.');
 const UPLOAD = limit('max_upload', 'Upload limit', 'Leave empty for full speed.');
 const ALT_DOWNLOAD = limit('alt_download', 'Download limit', 'Used while alternative speed is on.');
 const ALT_UPLOAD = limit('alt_upload', 'Upload limit', 'Used while alternative speed is on.');
-const BACKGROUND: NumberSpec = { id: 'while_watching_speed', label: 'Background speed', hint: 'Shared by the other downloads.', unit: 'MB/s', scale: MB, min: 0.1 };
+const BACKGROUND: NumberSpec = { id: 'while_watching_speed', label: 'Background speed', hint: 'Shared by the other downloads.', unit: 'MB/s', scale: MB, min: 0.1, max: 4000 };
 
 const WATCHING: { value: WhileWatching; label: string }[] = [
   { value: 'pause', label: 'Pause' },

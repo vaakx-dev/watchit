@@ -29,10 +29,26 @@ pub struct JoinedRoom {
     pub updates: broadcast::Receiver<RoomState>,
 }
 
+struct StallTimer {
+    deadline_ms: i64,
+    handle: tokio::task::JoinHandle<()>,
+}
+
 struct RoomEntry {
     secret: String,
     room: Mutex<Room>,
     tx: broadcast::Sender<RoomState>,
+    stall_timer: Mutex<Option<StallTimer>>,
+}
+
+impl Drop for RoomEntry {
+    fn drop(&mut self) {
+        if let Ok(mut timer) = self.stall_timer.lock()
+            && let Some(existing) = timer.take()
+        {
+            existing.handle.abort();
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -74,6 +90,7 @@ impl Hub {
             secret,
             room: Mutex::new(room),
             tx,
+            stall_timer: Mutex::new(None),
         });
         rooms.insert(short_code.clone(), entry);
         JoinedRoom {
@@ -108,7 +125,7 @@ impl Hub {
         let Some(entry) = self.entry(short_code) else {
             return;
         };
-        let empty = {
+        let (empty, deadline) = {
             let mut room = entry.room.lock().unwrap();
             if !room.leave(peer_id, now_unix_ms()) {
                 return;
@@ -117,8 +134,9 @@ impl Hub {
             if !empty {
                 let _ = entry.tx.send(room.state());
             }
-            empty
+            (empty, if empty { None } else { room.buffer_deadline_ms() })
         };
+        sync_stall_timer(&entry, deadline);
         if empty {
             let mut rooms = self.rooms.lock().unwrap();
             if let Some(current) = rooms.get(short_code)
@@ -143,8 +161,12 @@ impl Hub {
             }),
             ClientMessage::Intent { action, pos } => {
                 let entry = self.entry(short_code)?;
-                let mut room = entry.room.lock().unwrap();
-                let result = room.apply_intent(peer_id, action, pos, now_unix_ms());
+                let (result, deadline) = {
+                    let mut room = entry.room.lock().unwrap();
+                    let result = room.apply_intent(peer_id, action, pos, now_unix_ms());
+                    (result, room.buffer_deadline_ms())
+                };
+                sync_stall_timer(&entry, deadline);
                 broadcast_or_error(&entry, result)
             }
             ClientMessage::Buffer { waiting, pos } => {
@@ -156,9 +178,7 @@ impl Hub {
                     }
                     room.buffer_deadline_ms()
                 };
-                if let Some(deadline_ms) = deadline {
-                    schedule_stall_timeout(Arc::clone(&entry), deadline_ms);
-                }
+                sync_stall_timer(&entry, deadline);
                 None
             }
             ClientMessage::Media {
@@ -167,16 +187,20 @@ impl Hub {
                 duration,
             } => {
                 let entry = self.entry(short_code)?;
-                let mut room = entry.room.lock().unwrap();
-                let result = room.apply_media(
-                    peer_id,
-                    MediaUpdate {
-                        title_id,
-                        info_hash,
-                        duration,
-                    },
-                    now_unix_ms(),
-                );
+                let (result, deadline) = {
+                    let mut room = entry.room.lock().unwrap();
+                    let result = room.apply_media(
+                        peer_id,
+                        MediaUpdate {
+                            title_id,
+                            info_hash,
+                            duration,
+                        },
+                        now_unix_ms(),
+                    );
+                    (result, room.buffer_deadline_ms())
+                };
+                sync_stall_timer(&entry, deadline);
                 broadcast_or_error(&entry, result)
             }
             ClientMessage::Settings { anyone_can_control } => {
@@ -193,6 +217,12 @@ impl Hub {
 
     pub fn room_count(&self) -> usize {
         self.rooms.lock().unwrap().len()
+    }
+
+    pub fn state(&self, short_code: &str) -> Option<RoomState> {
+        let entry = self.entry(short_code)?;
+        let room = entry.room.lock().unwrap();
+        Some(room.state())
     }
 
     fn entry(&self, short_code: &str) -> Option<Arc<RoomEntry>> {
@@ -238,13 +268,34 @@ fn broadcast_or_error(
     }
 }
 
-fn schedule_stall_timeout(entry: Arc<RoomEntry>, deadline_ms: i64) {
+fn sync_stall_timer(entry: &Arc<RoomEntry>, deadline: Option<i64>) {
+    let mut slot = entry.stall_timer.lock().unwrap();
+    let Some(deadline_ms) = deadline else {
+        if let Some(existing) = slot.take() {
+            existing.handle.abort();
+        }
+        return;
+    };
+    if let Some(existing) = slot.as_ref()
+        && existing.deadline_ms == deadline_ms
+        && !existing.handle.is_finished()
+    {
+        return;
+    }
+    if let Some(existing) = slot.take() {
+        existing.handle.abort();
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
     let wait_ms = (deadline_ms - now_unix_ms()).max(0) as u64;
-    tokio::spawn(async move {
+    let target = Arc::clone(entry);
+    let handle = runtime.spawn(async move {
         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-        let mut room = entry.room.lock().unwrap();
+        let mut room = target.room.lock().unwrap();
         if let Some(state) = room.expire_buffer_stall(now_unix_ms()) {
-            let _ = entry.tx.send(state);
+            let _ = target.tx.send(state);
         }
     });
+    *slot = Some(StallTimer { deadline_ms, handle });
 }

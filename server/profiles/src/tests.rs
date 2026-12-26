@@ -145,6 +145,18 @@ fn pin_lockout_escalates_and_resets_across_profile_and_client_scopes() {
 
     pin::set(&conn, alice.id, None).unwrap();
     pin::check(&conn, alice.id, None, "10.0.0.2").unwrap();
+
+    let reset_pin = pin("1357");
+    pin::set(&conn, alice.id, Some(&right)).unwrap();
+    for _ in 0..5 {
+        let _ = pin::check(&conn, alice.id, Some(&wrong), "10.0.0.9");
+    }
+    assert_eq!(
+        pin::check(&conn, alice.id, Some(&right), "10.0.0.9").unwrap_err().status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    pin::set(&conn, alice.id, Some(&reset_pin)).unwrap();
+    pin::check(&conn, alice.id, Some(&reset_pin), "10.0.0.9").unwrap();
 }
 
 #[test]
@@ -832,5 +844,70 @@ fn cancelled_async_mutation_keeps_guard_active_until_db_commit() {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(cleared, "cancelled sign_out left stale session cached after commit");
+    });
+}
+
+#[test]
+fn concurrent_bootstrap_profile_creation_allows_only_one_unauthenticated_admin() {
+    use std::sync::Arc;
+
+    use axum::extract::State;
+    use tokio::sync::Barrier;
+    use watchit_core::{Context, JsonBody};
+
+    use crate::Profiles;
+    use crate::profile::{self as profile_mod, NewProfile};
+
+    let dir = TempDataDir::new("bootstrap-race");
+    let context = Context::open(dir.path()).unwrap();
+    let profiles = Profiles::open(&context).unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let count = 8;
+        let barrier = Arc::new(Barrier::new(count));
+        let mut tasks = Vec::with_capacity(count);
+        for index in 0..count {
+            let profiles = profiles.clone();
+            let barrier = Arc::clone(&barrier);
+            tasks.push(tokio::spawn(async move {
+                barrier.wait().await;
+                profile_mod::create(
+                    State(profiles),
+                    None,
+                    JsonBody(NewProfile {
+                        name: format!("User{index}"),
+                    }),
+                )
+                .await
+            }));
+        }
+
+        let mut created = 0usize;
+        let mut unauthorized = 0usize;
+        for task in tasks {
+            match task.await.unwrap() {
+                Ok((status, axum::Json(profile))) => {
+                    assert_eq!(status, StatusCode::CREATED);
+                    assert!(profile.is_admin);
+                    created += 1;
+                }
+                Err(error) => {
+                    assert_eq!(error.status, StatusCode::UNAUTHORIZED);
+                    unauthorized += 1;
+                }
+            }
+        }
+        assert_eq!(created, 1);
+        assert_eq!(unauthorized, count - 1);
+
+        let all = context.db.run(|conn| profile::list(conn)).await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(all[0].is_admin);
     });
 }

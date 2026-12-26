@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { register_back_handler } from '../navigation/back_handler';
+import { close_open_sheets } from './sheet/sheet';
 
 interface ConfirmDialogProps {
   title: string;
@@ -23,8 +24,15 @@ function ConfirmDialog({
   const cancel_ref = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    close_open_sheets();
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancel_ref.current?.focus({ preventScroll: true });
+    return () => {
+      previous?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useEffect(() => {
     const on_key = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) {
         event.preventDefault();
@@ -37,11 +45,10 @@ function ConfirmDialog({
       if (busy) return true;
       on_cancel();
       return true;
-    });
+    }, 'dialog');
     return () => {
       window.removeEventListener('keydown', on_key, true);
       unregister();
-      previous?.focus({ preventScroll: true });
     };
   }, [busy, on_cancel]);
 

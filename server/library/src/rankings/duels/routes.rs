@@ -41,7 +41,7 @@ pub async fn result(
     library
         .db
         .run(move |conn| {
-            store::record(conn, viewer.profile, &winner, &other, tie)?;
+            store::record(conn, viewer.profile, kind, &winner, &other, tie)?;
             board(conn, &catalog, viewer.profile, kind, None, region)
         })
         .await
@@ -62,7 +62,7 @@ pub async fn skip(
     library
         .db
         .run(move |conn| {
-            store::skip(conn, viewer.profile, &first, &second)?;
+            store::skip(conn, viewer.profile, kind, &first, &second)?;
             board(conn, &catalog, viewer.profile, kind, None, region)
         })
         .await
@@ -76,7 +76,7 @@ pub async fn undo(State(library): State<Library>, viewer: Viewer, headers: Heade
     library
         .db
         .run(move |conn| {
-            let replay = store::undo(conn, viewer.profile)?;
+            let replay = store::undo(conn, viewer.profile, kind)?;
             board(conn, &catalog, viewer.profile, kind, replay, region)
         })
         .await

@@ -101,10 +101,11 @@ function sync_navigation_entry(): NavigationEntry {
   if (typeof window === 'undefined') return history_store.current();
   const existing_id = read_history_entry_id();
   const current = history_store.current();
-  if (current.id && existing_id === current.id && window.location.hash === last_hash) {
+  const replaced = Boolean(current.id && existing_id === current.id && window.location.hash !== last_hash);
+  if (current.id && existing_id === current.id && !replaced) {
     return current;
   }
-  if (current.id) {
+  if (current.id && !replaced) {
     save_outgoing_scroll();
   }
   cancel_active_restore();

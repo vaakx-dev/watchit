@@ -32,12 +32,15 @@ function create_toast_store() {
     for (const listener of listeners) listener();
   }
 
-  function dismiss(id: number) {
+  function clear_timer(id: number) {
     const timer = timers.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timers.delete(id);
-    }
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timers.delete(id);
+  }
+
+  function dismiss(id: number) {
+    clear_timer(id);
     const next = items.filter(item => item.id !== id);
     if (next.length === items.length) return;
     items = next;
@@ -52,7 +55,11 @@ function create_toast_store() {
       tone: options.tone ?? 'default',
       action: options.action,
     };
-    const trimmed = items.length >= MAX_TOASTS ? items.slice(items.length - MAX_TOASTS + 1) : items;
+    const evict_count = Math.max(0, items.length - MAX_TOASTS + 1);
+    for (let index = 0; index < evict_count; index += 1) {
+      clear_timer(items[index]!.id);
+    }
+    const trimmed = evict_count > 0 ? items.slice(evict_count) : items;
     items = [...trimmed, item];
     const duration = options.duration_ms ?? DEFAULT_DURATION_MS;
     if (duration > 0) {

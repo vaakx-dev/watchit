@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Choices } from '../../ui/choices';
 import { NumberInput, type NumberSpec } from '../controls/number_input';
 import { SettingGroup } from '../controls/setting_group';
@@ -6,17 +6,30 @@ import { SettingRow } from '../controls/setting_row';
 import { save_quality, type QualityPreferences } from './api';
 import { apply_quality_preset, BYTES_PER_GB, LANGUAGES, QUALITY_PRESETS, quality_preset_of, RESOLUTIONS, STANCES } from './options';
 
-const SIZE: NumberSpec = { id: 'quality-size', label: 'Largest file', hint: 'Bigger releases are hidden.', unit: 'GB', scale: BYTES_PER_GB, min: 0.1, empty: 'No limit' };
+const SIZE: NumberSpec = { id: 'quality-size', label: 'Largest file', hint: 'Bigger releases are hidden.', unit: 'GB', scale: BYTES_PER_GB, min: 0.1, max: 100000, empty: 'No limit' };
 
 type Props = { initial: QualityPreferences; track: <T>(work: Promise<T>) => Promise<T> };
 
 export function QualityForm({ initial, track }: Props) {
   const [quality, set_quality] = useState(initial);
+  const committed = useRef(initial);
+  const committed_seq = useRef(0);
+  const sequence = useRef(0);
 
   function change(next: QualityPreferences) {
-    const previous = quality;
+    const request_id = ++sequence.current;
     set_quality(next);
-    track(save_quality(next)).then(set_quality).catch(() => set_quality(previous));
+    track(save_quality(next))
+      .then(saved => {
+        if (request_id > committed_seq.current) {
+          committed_seq.current = request_id;
+          committed.current = saved;
+        }
+        if (sequence.current === request_id) set_quality(saved);
+      })
+      .catch(() => {
+        if (sequence.current === request_id) set_quality(committed.current);
+      });
   }
 
   function toggle_language(code: string) {

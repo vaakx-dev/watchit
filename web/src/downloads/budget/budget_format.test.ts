@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BudgetCheck, Transfer } from '../../torrents/types';
 import { banner_groups } from './budget_banner';
-import { budget_can_raise, budget_input_spec, budget_summary, drive_label, parse_budget_input } from './budget_format';
+import { budget_can_raise, budget_input_spec, budget_summary, drive_label, parse_budget_input, validate_budget_input } from './budget_format';
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -112,5 +112,13 @@ describe('budget_format', () => {
     expect(banner_groups([first, second], [first, second])).toEqual({ budget: [first, second], disk: [] });
     expect(banner_groups([disk_only], [disk_only])).toEqual({ budget: [], disk: [] });
     expect(banner_groups([disk_only], [])).toEqual({ budget: [], disk: [disk_only] });
+  });
+
+  it('validates budget raise bounds against minimum required bytes and max cap', () => {
+    const spec = budget_input_spec(52 * GIB);
+    expect('error' in validate_budget_input('0', spec, 52 * GIB)).toBe(true);
+    expect('error' in validate_budget_input('50', spec, 52 * GIB)).toBe(true);
+    expect('error' in validate_budget_input('100001', spec, 52 * GIB)).toBe(true);
+    expect(validate_budget_input('60', spec, 52 * GIB)).toEqual({ bytes: 60 * GIB });
   });
 });

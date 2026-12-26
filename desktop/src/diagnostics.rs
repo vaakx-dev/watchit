@@ -125,9 +125,27 @@ fn redact_secret_prefix(line: &str, prefix: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut cursor = 0;
     while let Some(pos) = lower[cursor..].find(prefix) {
-        let value_start = cursor + pos + prefix.len();
-        let rest = &line[value_start..];
-        let trim_len = rest.find([' ', '&', '"', '\'', ';', ',']).unwrap_or(rest.len());
+        let after_prefix = cursor + pos + prefix.len();
+        let rest = &line[after_prefix..];
+        let leading_ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let value_start = after_prefix + leading_ws;
+        let value_rest = &line[value_start..];
+        let mut trim_len = value_rest
+            .find([' ', '\t', '&', '"', '\'', ';', ','])
+            .unwrap_or(value_rest.len());
+        if prefix == "authorization:" && trim_len < value_rest.len() {
+            let after_first = &value_rest[trim_len..];
+            let sep_len = after_first.len() - after_first.trim_start_matches([' ', '\t']).len();
+            if sep_len > 0 {
+                let second_rest = &after_first[sep_len..];
+                let second_len = second_rest
+                    .find([' ', '\t', '&', '"', '\'', ';', ','])
+                    .unwrap_or(second_rest.len());
+                if second_len > 0 && !second_rest[..second_len].contains('=') {
+                    trim_len += sep_len + second_len;
+                }
+            }
+        }
         out.push_str(&line[cursor..value_start]);
         out.push_str("<redacted>");
         cursor = value_start + trim_len;
@@ -275,6 +293,16 @@ mod tests {
         assert!(!cleaned.contains("key333"));
         assert!(!cleaned.contains("\\sam\\"));
         assert!(!cleaned.contains("\\pat\\"));
+    }
+
+    #[test]
+    fn redacts_authorization_basic_and_custom_schemes_with_leading_spaces() {
+        let sample = "Authorization: Basic dXNlcjpwYXNz\nauthorization:   Token mysecret999 next=ok";
+        let cleaned = redact(sample);
+        assert!(!cleaned.contains("dXNlcjpwYXNz"));
+        assert!(!cleaned.contains("Basic"));
+        assert!(!cleaned.contains("mysecret999"));
+        assert!(cleaned.contains("next=ok"));
     }
 
     #[test]

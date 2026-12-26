@@ -95,6 +95,7 @@ enum BeginDownload {
     Started {
         update: Update,
         channel: UpdateChannel,
+        generation: u64,
         snapshot: UpdateState,
     },
 }
@@ -109,6 +110,7 @@ struct Inner {
     pending: Option<Update>,
     ready: Option<ReadyInstaller>,
     download_abort: Option<AbortHandle>,
+    download_generation: u64,
 }
 
 impl Inner {
@@ -128,6 +130,7 @@ impl Inner {
             pending: None,
             ready: None,
             download_abort: None,
+            download_generation: 0,
         }
     }
 
@@ -182,8 +185,15 @@ impl Inner {
         (self.prefs.clone(), self.snapshot())
     }
 
-    fn cancel_download(&mut self) -> UpdateState {
-        self.abort_download();
+    fn cancel_download(&mut self, part_path: &Path) -> UpdateState {
+        let was_downloading = self.status == UpdateStatus::Downloading;
+        if was_downloading {
+            self.download_generation = self.download_generation.wrapping_add(1);
+            self.abort_download();
+            if self.ready.is_none() {
+                let _ = fs::remove_file(part_path);
+            }
+        }
         self.progress = None;
         self.error = None;
         self.status = if self.ready.is_some() {
@@ -207,7 +217,7 @@ impl Inner {
     }
 
     fn finish_check_available(&mut self, channel: UpdateChannel, update: Update) -> Option<UpdateState> {
-        if self.prefs.channel != channel {
+        if self.status != UpdateStatus::Checking || self.prefs.channel != channel {
             return None;
         }
         self.clear_ready();
@@ -224,7 +234,7 @@ impl Inner {
     }
 
     fn finish_check_up_to_date(&mut self, channel: UpdateChannel) -> Option<UpdateState> {
-        if self.prefs.channel != channel {
+        if self.status != UpdateStatus::Checking || self.prefs.channel != channel {
             return None;
         }
         self.pending = None;
@@ -237,7 +247,7 @@ impl Inner {
     }
 
     fn finish_error(&mut self, channel: UpdateChannel, message: String) -> Option<UpdateState> {
-        if self.prefs.channel != channel {
+        if self.status != UpdateStatus::Checking || self.prefs.channel != channel {
             return None;
         }
         self.status = UpdateStatus::Error;
@@ -247,6 +257,9 @@ impl Inner {
     }
 
     fn begin_download(&mut self) -> anyhow::Result<BeginDownload> {
+        if self.status == UpdateStatus::Downloading {
+            anyhow::bail!("Update download is already in progress.");
+        }
         if self.ready.is_some() {
             self.status = UpdateStatus::Ready;
             return Ok(BeginDownload::AlreadyReady(self.snapshot()));
@@ -256,6 +269,8 @@ impl Inner {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Check for updates first."))?;
         self.abort_download();
+        self.download_generation = self.download_generation.wrapping_add(1);
+        let generation = self.download_generation;
         self.status = UpdateStatus::Downloading;
         self.error = None;
         self.progress = Some(UpdateProgress {
@@ -266,24 +281,44 @@ impl Inner {
         Ok(BeginDownload::Started {
             update,
             channel: self.prefs.channel,
+            generation,
             snapshot: self.snapshot(),
         })
     }
 
-    fn update_progress(&mut self, progress: UpdateProgress) -> Option<UpdateState> {
-        if self.status != UpdateStatus::Downloading {
+    fn attach_download_abort(&mut self, generation: u64, abort: AbortHandle) -> bool {
+        if self.status == UpdateStatus::Downloading && self.download_generation == generation {
+            self.download_abort = Some(abort);
+            true
+        } else {
+            abort.abort();
+            false
+        }
+    }
+
+    fn update_progress(&mut self, generation: u64, progress: UpdateProgress) -> Option<UpdateState> {
+        if self.status != UpdateStatus::Downloading || self.download_generation != generation {
             return None;
         }
         self.progress = Some(progress);
         Some(self.snapshot())
     }
 
-    fn finish_download_ready(&mut self, channel: UpdateChannel, update: Update, part_path: PathBuf) -> Option<UpdateState> {
-        self.download_abort = None;
-        if self.prefs.channel != channel {
+    fn finish_download_ready(
+        &mut self,
+        channel: UpdateChannel,
+        generation: u64,
+        update: Update,
+        part_path: PathBuf,
+    ) -> Option<UpdateState> {
+        if self.status != UpdateStatus::Downloading
+            || self.prefs.channel != channel
+            || self.download_generation != generation
+        {
             let _ = fs::remove_file(&part_path);
             return None;
         }
+        self.download_abort = None;
         self.ready = Some(ReadyInstaller { update, part_path });
         self.status = UpdateStatus::Ready;
         self.progress = None;
@@ -291,9 +326,18 @@ impl Inner {
         Some(self.snapshot())
     }
 
-    fn finish_download_error(&mut self, channel: UpdateChannel, message: String) -> Option<UpdateState> {
+    fn finish_download_error(&mut self, channel: UpdateChannel, generation: u64, message: String) -> Option<UpdateState> {
+        if self.status != UpdateStatus::Downloading
+            || self.prefs.channel != channel
+            || self.download_generation != generation
+        {
+            return None;
+        }
         self.download_abort = None;
-        self.finish_error(channel, message)
+        self.status = UpdateStatus::Error;
+        self.progress = None;
+        self.error = Some(message);
+        Some(self.snapshot())
     }
 }
 
@@ -382,14 +426,8 @@ fn emit_state(app: &AppHandle, state: &UpdateState) {
 }
 
 pub fn init(app: &AppHandle) {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .unwrap_or_else(|_| PathBuf::from("."));
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| PathBuf::from("."));
+    let config_dir = storage::config_dir(app);
+    let data_dir = storage::data_dir(app);
     let prefs_path = config_dir.join(PREFS_FILE);
     let install_error_path = config_dir.join(INSTALL_ERROR_FILE);
     let part_path = data_dir.join("updates").join(PART_FILE_NAME);
@@ -461,8 +499,7 @@ pub async fn download_update(app: AppHandle) -> Result<UpdateState, String> {
 #[tauri::command]
 pub fn cancel_update_download(app: AppHandle) -> UpdateState {
     let updates = app.state::<Updates>();
-    let _ = fs::remove_file(&updates.part_path);
-    let state = updates.inner.lock().unwrap().cancel_download();
+    let state = updates.inner.lock().unwrap().cancel_download(&updates.part_path);
     emit_state(&app, &state);
     state
 }
@@ -529,13 +566,14 @@ async fn check(app: &AppHandle) -> anyhow::Result<UpdateState> {
 async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
     let updates = app.state::<Updates>();
     let part_path = updates.part_path.clone();
-    let (update, channel, downloading_state) = match updates.inner.lock().unwrap().begin_download()? {
+    let (update, channel, generation, downloading_state) = match updates.inner.lock().unwrap().begin_download()? {
         BeginDownload::AlreadyReady(state) => return Ok(state),
         BeginDownload::Started {
             update,
             channel,
+            generation,
             snapshot,
-        } => (update, channel, snapshot),
+        } => (update, channel, generation, snapshot),
     };
     emit_state(app, &downloading_state);
 
@@ -566,7 +604,7 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
                         .inner
                         .lock()
                         .unwrap()
-                        .update_progress(progress);
+                        .update_progress(generation, progress);
                     if let Some(snapshot) = snapshot {
                         emit_state(&task_app, &snapshot);
                     }
@@ -578,9 +616,13 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
         write_and_verify_part(&task_part, &bytes, expected_sha256.as_deref())
     });
 
-    {
-        let mut inner = updates.inner.lock().unwrap();
-        inner.download_abort = Some(handle.inner().abort_handle());
+    let attached = updates
+        .inner
+        .lock()
+        .unwrap()
+        .attach_download_abort(generation, handle.inner().abort_handle());
+    if !attached {
+        return Ok(updates.inner.lock().unwrap().snapshot());
     }
 
     match handle.await {
@@ -589,7 +631,7 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
                 .inner
                 .lock()
                 .unwrap()
-                .finish_download_ready(channel, update, part_path);
+                .finish_download_ready(channel, generation, update, part_path);
             match next {
                 Some(state) => {
                     emit_state(app, &state);
@@ -599,12 +641,14 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
             }
         }
         Ok(Err(error)) => {
-            let _ = fs::remove_file(&part_path);
-            let next = updates
-                .inner
-                .lock()
-                .unwrap()
-                .finish_download_error(channel, error.to_string());
+            let next = {
+                let mut inner = updates.inner.lock().unwrap();
+                let next = inner.finish_download_error(channel, generation, error.to_string());
+                if next.is_some() && inner.ready.is_none() {
+                    let _ = fs::remove_file(&part_path);
+                }
+                next
+            };
             match next {
                 Some(state) => {
                     emit_state(app, &state);
@@ -613,10 +657,7 @@ async fn download(app: &AppHandle) -> anyhow::Result<UpdateState> {
                 None => Ok(updates.inner.lock().unwrap().snapshot()),
             }
         }
-        Err(_) => {
-            let _ = fs::remove_file(&part_path);
-            Ok(updates.inner.lock().unwrap().snapshot())
-        }
+        Err(_) => Ok(updates.inner.lock().unwrap().snapshot()),
     }
 }
 
@@ -677,8 +718,9 @@ async fn install(app: &AppHandle) -> anyhow::Result<()> {
     server::shutdown_services(app).await;
     if let Err(error) = installer.update.install(bytes) {
         let message = format!("Update installation failed: {error}");
+        logging::log("updates", &message);
         persist_install_error(&install_error_path, &message);
-        return Err(error.into());
+        app.restart();
     }
     Ok(())
 }
@@ -796,9 +838,28 @@ mod tests {
 
         assert!(inner.finish_check_up_to_date(UpdateChannel::Stable).is_none());
         assert!(inner.finish_error(UpdateChannel::Stable, "stale".to_string()).is_none());
+        assert!(inner.finish_check_up_to_date(UpdateChannel::Nightly).is_none());
         assert_eq!(inner.snapshot().status, UpdateStatus::Idle);
 
+        let (nightly_channel, _) = inner.begin_check().unwrap();
+        assert_eq!(nightly_channel, UpdateChannel::Nightly);
         let up_to_date = inner.finish_check_up_to_date(UpdateChannel::Nightly).unwrap();
         assert_eq!(up_to_date.status, UpdateStatus::UpToDate);
+    }
+
+    #[test]
+    fn cancel_does_not_delete_part_file_when_not_downloading_and_rejects_overlapping_download() {
+        let dir = TempDir::new("updates-cancel");
+        let part = dir.0.join("watchit-update.part");
+        fs::write(&part, b"staged").unwrap();
+
+        let mut inner = Inner::new("0.5.12".to_string(), UpdatePrefs::default(), None);
+        inner.status = UpdateStatus::Ready;
+        let state = inner.cancel_download(&part);
+        assert!(part.exists());
+        assert_eq!(state.status, UpdateStatus::Idle);
+
+        inner.status = UpdateStatus::Downloading;
+        assert!(inner.begin_download().is_err());
     }
 }

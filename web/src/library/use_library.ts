@@ -9,6 +9,24 @@ import type { LibrarySnapshot, PersonalPatch, Rating } from './types';
 
 const IMPORT_RETRIES = 5;
 
+function is_record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function is_library_snapshot(value: unknown): value is LibrarySnapshot {
+  if (!is_record(value)) return false;
+  return is_record(value.entries)
+    && is_record(value.seasons)
+    && Array.isArray(value.saved)
+    && Array.isArray(value.recent)
+    && is_record(value.artwork_status);
+}
+
+function cached_snapshot(): LibrarySnapshot | undefined {
+  const value = cache.responses.get<unknown>('/api/library');
+  return is_library_snapshot(value) ? value : undefined;
+}
+
 function request_body(change: optimism.Change) {
   if (change.kind === 'entry') return change.patch;
   if (change.kind === 'season') return { rating: change.rating };
@@ -29,14 +47,14 @@ async function save(url: string, change: optimism.Change): Promise<LibrarySnapsh
 }
 
 export function use_library() {
-  const [state, set_state] = useState(() => optimism.create(cache.responses.get<LibrarySnapshot>('/api/library')));
+  const [state, set_state] = useState(() => optimism.create(cached_snapshot()));
   const model = useRef(state);
   const queue = useRef(create_queue());
   const sequence = useRef(0);
   const needs_read = useRef(false);
   const snapshot = useMemo(() => optimism.snapshot(state), [state]);
   const pending = state.pending.length > 0;
-  const [ready, set_ready] = useState(() => cache.responses.get('/api/library') !== undefined);
+  const [ready, set_ready] = useState(() => cached_snapshot() !== undefined);
   const [loading, set_loading] = useState(true);
   const [load_error, set_load_error] = useState<string | null>(null);
   const [revision, set_revision] = useState(0);
@@ -78,11 +96,11 @@ export function use_library() {
   }, [publish, revision, attempt]);
 
   useEffect(() => {
-    if (pending || ready || !needs_read.current) return;
+    if (pending || !needs_read.current) return;
     needs_read.current = false;
     set_loading(true);
     set_revision(value => value + 1);
-  }, [loading, pending, ready]);
+  }, [loading, pending]);
 
   useEffect(() => {
     if (!waiting || !visible) return;

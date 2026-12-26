@@ -46,7 +46,8 @@ pub fn put(conn: &Connection, profile: i64, id: &str, source: Option<&str>) -> A
                 "INSERT INTO playback_sources (profile_id, id, source) VALUES (?1, ?2, ?3)
                  ON CONFLICT(profile_id, id) DO UPDATE SET source = excluded.source",
             )?
-            .execute(params![profile, id, source])?;
+            .execute(params![profile, id, source])
+            .map_err(crate::write_error)?;
         }
         None => {
             conn.prepare_cached("DELETE FROM playback_sources WHERE profile_id = ?1 AND id = ?2")?

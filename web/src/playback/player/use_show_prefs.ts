@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { request, send } from '../../catalog/client';
 import type { ShowPreferences } from '../../generated/profiles/ShowPreferences';
 import type { ShowPreferencesPatch } from '../../generated/profiles/ShowPreferencesPatch';
@@ -68,6 +68,13 @@ export function use_show_prefs(scope_id: string, engine: Engine | null) {
     scope: scope_id,
     prefs: read_local_prefs(scope_id),
   }));
+  const dirty_ref = useRef<{ scope: string; keys: Set<keyof ShowPlaybackPrefs> }>({
+    scope: scope_id,
+    keys: new Set(),
+  });
+  if (dirty_ref.current.scope !== scope_id) {
+    dirty_ref.current = { scope: scope_id, keys: new Set() };
+  }
   const prefs = state.scope === scope_id ? state.prefs : read_local_prefs(scope_id);
 
   useEffect(() => {
@@ -76,8 +83,18 @@ export function use_show_prefs(scope_id: string, engine: Engine | null) {
       .then(server => {
         if (controller.signal.aborted) return;
         const loaded = from_server(server);
-        write_local_prefs(scope_id, loaded);
-        set_state({ scope: scope_id, prefs: loaded });
+        set_state(current => {
+          const dirty = dirty_ref.current.scope === scope_id ? dirty_ref.current.keys : new Set<keyof ShowPlaybackPrefs>();
+          const base = current.scope === scope_id ? current.prefs : read_local_prefs(scope_id);
+          const merged: ShowPlaybackPrefs = {
+            speed: dirty.has('speed') ? base.speed : loaded.speed,
+            subtitle_offset: dirty.has('subtitle_offset') ? base.subtitle_offset : loaded.subtitle_offset,
+            audio_lang: dirty.has('audio_lang') ? base.audio_lang : loaded.audio_lang,
+            subtitle_lang: dirty.has('subtitle_lang') ? base.subtitle_lang : loaded.subtitle_lang,
+          };
+          write_local_prefs(scope_id, merged);
+          return { scope: scope_id, prefs: merged };
+        });
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -90,6 +107,12 @@ export function use_show_prefs(scope_id: string, engine: Engine | null) {
   }, [engine, prefs.speed, prefs.subtitle_offset]);
 
   const update = useCallback((patch: Partial<ShowPlaybackPrefs>) => {
+    if (dirty_ref.current.scope !== scope_id) {
+      dirty_ref.current = { scope: scope_id, keys: new Set() };
+    }
+    for (const key of Object.keys(patch) as (keyof ShowPlaybackPrefs)[]) {
+      if (patch[key] !== undefined) dirty_ref.current.keys.add(key);
+    }
     set_state(current => {
       const base = current.scope === scope_id ? current.prefs : read_local_prefs(scope_id);
       const next: ShowPlaybackPrefs = {
@@ -106,8 +129,24 @@ export function use_show_prefs(scope_id: string, engine: Engine | null) {
 
   const set_speed = useCallback((speed: number) => update({ speed }), [update]);
   const nudge_subtitle_offset = useCallback((delta: number) => {
-    update({ subtitle_offset: prefs.subtitle_offset + delta });
-  }, [prefs.subtitle_offset, update]);
+    if (dirty_ref.current.scope !== scope_id) {
+      dirty_ref.current = { scope: scope_id, keys: new Set() };
+    }
+    dirty_ref.current.keys.add('subtitle_offset');
+    let next_offset = 0;
+    set_state(current => {
+      const base = current.scope === scope_id ? current.prefs : read_local_prefs(scope_id);
+      next_offset = clamp_subtitle_offset(base.subtitle_offset + delta);
+      const next: ShowPlaybackPrefs = { ...base, subtitle_offset: next_offset };
+      write_local_prefs(scope_id, next);
+      return { scope: scope_id, prefs: next };
+    });
+    void send<ShowPreferences>(
+      `/api/profiles/show-prefs/${encodeURIComponent(scope_id)}`,
+      'PATCH',
+      to_patch({ subtitle_offset: next_offset }),
+    ).catch(() => undefined);
+  }, [scope_id]);
   const reset_subtitle_offset = useCallback(() => update({ subtitle_offset: 0 }), [update]);
   const remember_audio_lang = useCallback((audio_lang: string | null) => update({ audio_lang }), [update]);
   const remember_subtitle_lang = useCallback((subtitle_lang: string | null) => update({ subtitle_lang }), [update]);
@@ -119,6 +158,7 @@ export function use_show_prefs(scope_id: string, engine: Engine | null) {
     subtitle_lang: prefs.subtitle_lang,
     set_speed,
     set_subtitle_offset: (offset: number) => update({ subtitle_offset: offset }),
+    nudge_subtitle_offset,
     nudge_earlier: () => nudge_subtitle_offset(-SUBTITLE_OFFSET_STEP),
     nudge_later: () => nudge_subtitle_offset(SUBTITLE_OFFSET_STEP),
     reset_subtitle_offset,

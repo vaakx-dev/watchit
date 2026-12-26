@@ -37,13 +37,16 @@ function create_scroll_history(session_prefix = 'nav') {
   }
 
   function enter(existing_id: string | null): NavigationEntry {
-    if (existing_id) {
+    if (existing_id && existing_id !== active.id) {
       const existing = entries.get(existing_id);
       if (existing) {
         touch(existing_id, existing);
         active = { id: existing_id, kind: 'traverse' };
         return active;
       }
+    }
+    if (existing_id && existing_id === active.id) {
+      entries.delete(existing_id);
     }
     sequence += 1;
     const id = `${session_prefix}-${sequence}`;

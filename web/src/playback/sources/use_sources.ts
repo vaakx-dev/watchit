@@ -9,7 +9,7 @@ import { use_pc_media } from '../../sync/use_pc_media';
 import { local_files_url, search_url } from '../../torrents/api';
 import type { LocalFile, TorrentResult } from '../../torrents/types';
 import { PROVIDERS } from '../providers';
-import { local_sources, pc_sources, select_source, torrent_sources, type EmbedSource } from './selection';
+import { local_sources, MAX_AUTO_SKIPS, pc_sources, select_source, torrent_sources, type EmbedSource } from './selection';
 import { preference, source_key, type PlaySource } from './types';
 
 const NO_RESULTS: TorrentResult[] = [];
@@ -68,11 +68,15 @@ export function use_sources(title: Title, remembered: string | null, initial_pc_
 
   function skip_stalled(source: PlaySource) {
     const key = source_key(source);
-    set_state(current => current.title_id !== title.id || current.chosen !== state.chosen ? current : ({
-      ...current,
-      stalled: current.stalled.includes(key) ? current.stalled : [...current.stalled, key],
-      switched_from: source,
-    }));
+    set_state(current => {
+      if (current.title_id !== title.id || current.chosen !== state.chosen) return current;
+      if (current.stalled.includes(key) || current.stalled.length >= MAX_AUTO_SKIPS) return current;
+      return {
+        ...current,
+        stalled: [...current.stalled, key],
+        switched_from: source,
+      };
+    });
   }
 
   function choose(source: PlaySource) {

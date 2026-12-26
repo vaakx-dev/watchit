@@ -14,6 +14,7 @@ use crate::clock::{DAY_MS, HOUR_MS, now_ms};
 use crate::ids::is_imdb_id;
 use crate::regional::resolve::{RegionalFact, alternate_search_titles, resolve_all};
 use crate::regional::wikidata::fetch_batch;
+use crate::store::browse::Facets;
 use crate::store::entry::EntryRow;
 use crate::store::search::build_search_text;
 
@@ -90,6 +91,7 @@ pub(crate) struct RegionalTitles {
 
 struct Inner {
     db: Db,
+    facets: Arc<Facets>,
     enabled: bool,
     queue: Mutex<Pending>,
     wake: Notify,
@@ -176,15 +178,16 @@ pub(crate) fn search_text_for_stored(conn: &Connection, id: &str, default_title:
     Ok(build_search_text(default_title, &alternates))
 }
 
-pub(crate) fn save_for_title(conn: &Connection, id: &str, facts: &[RegionalFact], failed: bool) -> AppResult<()> {
+pub(crate) fn save_for_title(conn: &Connection, id: &str, facts: &[RegionalFact], failed: bool) -> AppResult<bool> {
     let now = now_ms();
     let default_title: Option<String> = conn
         .prepare_cached("SELECT title FROM titles WHERE id = ?1 AND kind <> 'episode'")?
         .query_row([id], |row| row.get(0))
         .optional()?;
     let Some(default_title) = default_title else {
-        return Ok(());
+        return Ok(false);
     };
+    let mut search_changed = false;
     if !failed {
         let resolved = resolve_all(&default_title, facts);
         let alternates = alternate_search_titles(&default_title, &resolved, facts);
@@ -197,22 +200,25 @@ pub(crate) fn save_for_title(conn: &Connection, id: &str, facts: &[RegionalFact]
             insert.execute(params![id, region.as_str(), title])?;
         }
         let search = build_search_text(&default_title, &alternates);
-        conn.prepare_cached("UPDATE titles SET search = ?2 WHERE id = ?1 AND search <> ?2")?
-            .execute(params![id, search])?;
+        search_changed = conn
+            .prepare_cached("UPDATE titles SET search = ?2 WHERE id = ?1 AND search <> ?2")?
+            .execute(params![id, search])?
+            > 0;
     }
     conn.prepare_cached(
         "INSERT INTO regional_title_sync (title_id, failed, updated_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(title_id) DO UPDATE SET failed = excluded.failed, updated_at = excluded.updated_at",
     )?
     .execute(params![id, failed, now])?;
-    Ok(())
+    Ok(search_changed)
 }
 
 impl RegionalTitles {
-    pub fn new(db: Db, enabled: bool) -> Self {
+    pub fn new(db: Db, facets: Arc<Facets>, enabled: bool) -> Self {
         Self {
             inner: Arc::new(Inner {
                 db,
+                facets,
                 enabled,
                 queue: Mutex::new(Pending::default()),
                 wake: Notify::new(),
@@ -301,11 +307,14 @@ impl Inner {
                 .db
                 .run(move |conn| {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    let mut search_changed = false;
                     match fetched {
                         Ok(grouped) => {
                             for id in &ids {
                                 let facts = grouped.get(id).map(Vec::as_slice).unwrap_or(&[]);
-                                save_for_title(&tx, id, facts, false)?;
+                                if save_for_title(&tx, id, facts, false)? {
+                                    search_changed = true;
+                                }
                             }
                         }
                         Err(_) => {
@@ -315,11 +324,13 @@ impl Inner {
                         }
                     }
                     tx.commit()?;
-                    Ok(())
+                    Ok(search_changed)
                 })
                 .await;
-            if let Err(error) = saved {
-                tracing::warn!(%error, "regional titles not saved");
+            match saved {
+                Ok(true) => self.facets.clear(),
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "regional titles not saved"),
             }
             self.queue.lock().unwrap().finish_batch(&batch);
             tokio::select! {

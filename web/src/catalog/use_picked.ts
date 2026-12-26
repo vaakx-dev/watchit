@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { Library } from '../library/use_library';
+import { get_region_revision, subscribe_region_changed } from '../region/regions';
 import { use_catalog } from './api';
 import { read } from './client';
 import { rank_picked_entries, resolve_favorite_ids } from './home_recommendations';
@@ -26,7 +27,9 @@ export function use_picked(
     [favorite_ids, library],
   );
 
+  const region_revision = useSyncExternalStore(subscribe_region_changed, get_region_revision, get_region_revision);
   const seed_key = effective_favorite_ids.slice(0, MAX_FAVORITE_SEEDS).join(',');
+  const fetch_key = seed_key ? `${seed_key}:${region_revision}` : '';
   const trending = use_trending({});
   const top_rated = use_catalog(TOP_RATED_QUERY);
 
@@ -43,7 +46,7 @@ export function use_picked(
     }
     const ids = seed_key.split(',');
     const controller = new AbortController();
-    set_related_state({ key: seed_key, groups: [], loading: true });
+    set_related_state({ key: fetch_key, groups: [], loading: true });
 
     void Promise.allSettled(
       ids.map(id => read<RelatedTitles>(`/api/titles/${encodeURIComponent(id)}/related`, controller.signal)),
@@ -55,11 +58,11 @@ export function use_picked(
         const items = [...(result.value.franchise?.items ?? []), ...result.value.similar];
         if (items.length) groups.push(items);
       }
-      set_related_state({ key: seed_key, groups, loading: false });
+      set_related_state({ key: fetch_key, groups, loading: false });
     });
 
     return () => controller.abort();
-  }, [seed_key]);
+  }, [seed_key, fetch_key]);
 
   const candidates = useMemo(() => {
     const trending_items = trending.resource.status === 'ready' ? trending.resource.data.items : [];
@@ -83,14 +86,14 @@ export function use_picked(
   const exclude_ids = useMemo(() => {
     if (!library) return undefined;
     const excluded = new Set<string>();
-    for (const [id, entry] of Object.entries(library.entries)) {
+    for (const [id, entry] of Object.entries(library.entries ?? {})) {
       if (entry.status === 'watched' || entry.status === 'dropped') excluded.add(id);
     }
     return excluded;
   }, [library]);
 
-  const related_groups = seed_key && related_state.key === seed_key ? related_state.groups : [];
-  const related_loading = Boolean(seed_key) && (related_state.key !== seed_key || related_state.loading);
+  const related_groups = fetch_key && related_state.key === fetch_key ? related_state.groups : [];
+  const related_loading = Boolean(fetch_key) && (related_state.key !== fetch_key || related_state.loading);
 
   const items = useMemo(() => rank_picked_entries({
     favorite_ids: effective_favorite_ids,

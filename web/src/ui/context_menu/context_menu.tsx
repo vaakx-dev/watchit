@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
 import { register_back_handler } from '../../navigation/back_handler';
+import { close_open_sheets } from '../sheet/sheet';
 import { use_drag_dismiss } from '../sheet/use_drag_dismiss';
 import type { ContextMenuItem } from './use_context_menu';
 import './context_menu.css';
@@ -60,10 +61,11 @@ function ContextMenuHost() {
 
   useEffect(() => {
     if (!menu) return;
+    close_open_sheets();
     const unregister = register_back_handler(() => {
       close_context_menu();
       return true;
-    });
+    }, 'popover');
     function on_key(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -80,10 +82,20 @@ function ContextMenuHost() {
         : (index - 1 + buttons.length) % buttons.length;
       buttons[next]?.focus();
     }
+    function on_scroll(event: Event) {
+      if (panel.current && event.target instanceof Node && panel.current.contains(event.target)) return;
+      close_context_menu();
+    }
     window.addEventListener('keydown', on_key);
+    window.addEventListener('resize', close_context_menu);
+    window.addEventListener('scroll', on_scroll, true);
+    window.addEventListener('hashchange', close_context_menu);
     return () => {
       unregister();
       window.removeEventListener('keydown', on_key);
+      window.removeEventListener('resize', close_context_menu);
+      window.removeEventListener('scroll', on_scroll, true);
+      window.removeEventListener('hashchange', close_context_menu);
     };
   }, [menu]);
 
@@ -110,7 +122,15 @@ function ContextMenuHost() {
       ? { left: `${menu.x}px`, top: `${menu.y}px` }
       : undefined;
 
-  return <div className="ctx-backdrop" data-mode={menu.mode} onPointerDown={event => { if (event.target === event.currentTarget) close_context_menu(); }}>
+  return <div
+    className="ctx-backdrop"
+    data-mode={menu.mode}
+    onPointerDown={event => { if (event.target === event.currentTarget) close_context_menu(); }}
+    onContextMenu={event => {
+      event.preventDefault();
+      if (event.target === event.currentTarget) close_context_menu();
+    }}
+  >
     <div ref={panel} className="ctx-panel" role="menu" aria-label={menu.title ?? 'Actions'} data-mode={menu.mode} style={style}>
       {menu.mode === 'sheet' && <div className="ctx-grab" {...drag}><span className="ctx-handle" aria-hidden="true" /></div>}
       {(menu.title || menu.mode === 'sheet') && (

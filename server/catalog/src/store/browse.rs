@@ -6,7 +6,7 @@ use rusqlite::types::Value;
 use watchit_artwork::Artwork;
 use watchit_core::{AppResult, Region};
 
-use crate::genres::{GenreOption, canonical_filter_id, is_minor};
+use crate::genres::{GenreOption, canonical_filter_ids, is_minor};
 use crate::model::{CatalogKind, CatalogPage, CatalogSort};
 use crate::regional;
 use crate::store::entry::{ENTRY_COLUMNS, PAGE_SIZE, freshness, images, offset, page_rows};
@@ -26,6 +26,9 @@ const MAX_SEARCH_FACETS: usize = 64;
 const GENRE_INDEX_SCAN_FACTOR: i64 = 4;
 const GENRE_IN_CONDITION: &str = "titles.id IN (SELECT title_id FROM title_genres WHERE genre_id = ?)";
 const GENRE_EXISTS_CONDITION: &str = "EXISTS (SELECT 1 FROM title_genres WHERE title_genres.title_id = titles.id AND title_genres.genre_id = ?)";
+const GENRE_MANY_IN_CONDITION: &str = "titles.id IN (SELECT title_id FROM title_genres WHERE genre_id IN (SELECT value FROM json_each(?)))";
+const GENRE_MANY_EXISTS_CONDITION: &str =
+    "EXISTS (SELECT 1 FROM title_genres WHERE title_genres.title_id = titles.id AND title_genres.genre_id IN (SELECT value FROM json_each(?)))";
 
 pub(crate) fn excluded_condition(excluded: &[String], parameters: &mut Vec<Value>) -> &'static str {
     parameters.push(Value::Text(serde_json::to_string(excluded).unwrap_or_default()));
@@ -171,11 +174,18 @@ pub(crate) fn browse(
     let mut parameters = Vec::new();
     push_text_filter(&filter, &mut conditions, &mut parameters);
     let genres = genre_options(conn, facets, query, &filter, &conditions, &parameters)?;
-    let genre_condition_index = if !query.genre.is_empty() {
+    let genre_condition = if !query.genre.is_empty() {
         let index = conditions.len();
-        conditions.push(GENRE_IN_CONDITION);
-        parameters.push(Value::Text(canonical_filter_id(&query.genre).to_owned()));
-        Some(index)
+        let genre_ids = canonical_filter_ids(&query.genre);
+        let many = genre_ids.len() > 1;
+        if many {
+            conditions.push(GENRE_MANY_IN_CONDITION);
+            parameters.push(Value::Text(serde_json::to_string(&genre_ids).unwrap_or_default()));
+        } else {
+            conditions.push(GENRE_IN_CONDITION);
+            parameters.push(Value::Text(genre_ids[0].to_owned()));
+        }
+        Some((index, many))
     } else {
         None
     };
@@ -199,11 +209,11 @@ pub(crate) fn browse(
             artwork_status: images.status,
         });
     }
-    if let Some(index) = genre_condition_index
+    if let Some((index, many)) = genre_condition
         && matches!(filter, TextFilter::None)
         && i64::from(total) > (page_offset + PAGE_SIZE as i64) * GENRE_INDEX_SCAN_FACTOR
     {
-        conditions[index] = GENRE_EXISTS_CONDITION;
+        conditions[index] = if many { GENRE_MANY_EXISTS_CONDITION } else { GENRE_EXISTS_CONDITION };
     }
     let page_filters = conditions.join(" AND ");
     let order = order(query, &mut parameters);

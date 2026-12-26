@@ -1,11 +1,29 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tauri::{AppHandle, Manager};
 
 use crate::logging;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub fn data_dir(app: &AppHandle) -> PathBuf {
+    match std::env::var_os("WATCHIT_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    }
+}
+
+pub fn config_dir(app: &AppHandle) -> PathBuf {
+    match std::env::var_os("WATCHIT_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => app.path().app_config_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    }
+}
 
 pub fn backup_path(path: &Path) -> PathBuf {
     append_suffix(path, ".bak")
@@ -16,7 +34,9 @@ pub fn corrupt_path(path: &Path) -> PathBuf {
 }
 
 fn temp_path(path: &Path) -> PathBuf {
-    append_suffix(path, ".tmp")
+    let pid = std::process::id();
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    append_suffix(path, &format!(".{pid}.{seq}.tmp"))
 }
 
 fn append_suffix(path: &Path, suffix: &str) -> PathBuf {

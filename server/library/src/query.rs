@@ -24,6 +24,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Params {
 }
 
 impl Params {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
     pub fn choice<T>(&self, name: &str, fallback: &str, parse: impl Fn(&str) -> Option<T>, message: &str) -> AppResult<T> {
         parse(self.0.get(name).map_or(fallback, String::as_str)).ok_or_else(|| AppError::bad_request(message))
     }
@@ -51,5 +55,14 @@ pub fn kind_condition(kind: CatalogKind) -> &'static str {
         CatalogKind::Movie => "kind = 'movie'",
         CatalogKind::Series => "kind = 'series'",
         CatalogKind::Anime => "anime = 1",
+    }
+}
+
+pub fn kind_condition_for(alias: &str, kind: CatalogKind) -> String {
+    match kind {
+        CatalogKind::All => "1".to_owned(),
+        CatalogKind::Movie => format!("{alias}.kind = 'movie'"),
+        CatalogKind::Series => format!("{alias}.kind = 'series'"),
+        CatalogKind::Anime => format!("{alias}.anime = 1"),
     }
 }

@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::ptr;
+use std::thread;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
@@ -11,9 +12,15 @@ use windows::core::w;
 
 const CF_UNICODETEXT: u32 = 13;
 const AUTO_CLEAR_SECS: u64 = 30;
+const MAX_SENSITIVE_TEXT_BYTES: usize = 64 * 1024;
+const OPEN_CLIPBOARD_RETRIES: usize = 5;
+const OPEN_CLIPBOARD_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 #[tauri::command]
 pub fn copy_sensitive_text(text: String) -> Result<(), String> {
+    if text.len() > MAX_SENSITIVE_TEXT_BYTES {
+        return Err("clipboard text exceeds maximum allowed length".to_string());
+    }
     let seq = write_sensitive_clipboard(&text)?;
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(AUTO_CLEAR_SECS)).await;
@@ -22,9 +29,20 @@ pub fn copy_sensitive_text(text: String) -> Result<(), String> {
     Ok(())
 }
 
+unsafe fn open_clipboard_with_retry() -> Result<(), String> {
+    for attempt in 0..OPEN_CLIPBOARD_RETRIES {
+        match unsafe { OpenClipboard(None) } {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt + 1 == OPEN_CLIPBOARD_RETRIES => return Err(error.to_string()),
+            Err(_) => thread::sleep(OPEN_CLIPBOARD_RETRY_DELAY),
+        }
+    }
+    Err("cannot open clipboard".to_string())
+}
+
 fn write_sensitive_clipboard(text: &str) -> Result<u32, String> {
     unsafe {
-        OpenClipboard(None).map_err(|error| error.to_string())?;
+        open_clipboard_with_retry()?;
         let result = (|| -> Result<u32, String> {
             EmptyClipboard().map_err(|error| error.to_string())?;
             let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -72,7 +90,7 @@ fn clear_if_unchanged(expected_seq: u32) {
         if GetClipboardSequenceNumber() != expected_seq {
             return;
         }
-        if OpenClipboard(None).is_ok() {
+        if open_clipboard_with_retry().is_ok() {
             if GetClipboardSequenceNumber() == expected_seq {
                 let _ = EmptyClipboard();
             }

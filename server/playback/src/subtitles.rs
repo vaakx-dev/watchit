@@ -3,12 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use axum::http::StatusCode;
+use tokio::io::AsyncReadExt;
 use tokio::sync::OnceCell;
 use watchit_core::{AppError, AppResult};
 
 use crate::ffmpeg::Tools;
 use crate::source::{SourceInput, SourceRef};
-use crate::webvtt;
+use crate::webvtt::{self, MAX_SUBTITLE_BYTES};
 
 const MAX_FILES: usize = 200;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -117,20 +119,14 @@ impl Subtitles {
         }
         tokio::fs::create_dir_all(&self.directory).await.map_err(AppError::internal)?;
         let partial = path.with_extension("vtt.part");
-        let converted = if let Some(fast) = try_direct_convert(input, stream).await? {
+        let mut partial_guard = PartialFileGuard::new(partial.clone());
+        if let Some(fast) = try_direct_convert(input, stream).await? {
             tokio::fs::write(&partial, fast.as_bytes()).await.map_err(AppError::internal)?;
-            Ok(())
         } else {
-            self.extract_with_ffmpeg(input, stream, &partial).await
-        };
-        if let Err(error) = converted {
-            let _ = tokio::fs::remove_file(&partial).await;
-            return Err(error);
+            self.extract_with_ffmpeg(input, stream, &partial).await?;
         }
-        if let Err(error) = tokio::fs::rename(&partial, &path).await {
-            let _ = tokio::fs::remove_file(&partial).await;
-            return Err(AppError::internal(error));
-        }
+        tokio::fs::rename(&partial, &path).await.map_err(AppError::internal)?;
+        partial_guard.disarm();
         Ok(path)
     }
 
@@ -153,6 +149,23 @@ impl Subtitles {
     }
 }
 
+async fn read_bounded_subtitle(file_path: &Path) -> AppResult<Vec<u8>> {
+    let metadata = tokio::fs::metadata(file_path).await.map_err(AppError::internal)?;
+    if metadata.len() > MAX_SUBTITLE_BYTES as u64 {
+        return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
+    }
+    let file = tokio::fs::File::open(file_path).await.map_err(AppError::internal)?;
+    let mut raw = Vec::with_capacity((metadata.len() as usize).min(MAX_SUBTITLE_BYTES));
+    file.take(MAX_SUBTITLE_BYTES as u64 + 1)
+        .read_to_end(&mut raw)
+        .await
+        .map_err(AppError::internal)?;
+    if raw.len() > MAX_SUBTITLE_BYTES {
+        return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
+    }
+    Ok(raw)
+}
+
 async fn try_direct_convert(input: &SourceInput, stream: u32) -> AppResult<Option<String>> {
     let SourceInput::File(file_path) = input else {
         return Ok(None);
@@ -166,11 +179,11 @@ async fn try_direct_convert(input: &SourceInput, stream: u32) -> AppResult<Optio
         .map(str::to_ascii_lowercase);
     match extension.as_deref() {
         Some("srt") => {
-            let raw = tokio::fs::read(file_path).await.map_err(AppError::internal)?;
+            let raw = read_bounded_subtitle(file_path).await?;
             Ok(Some(webvtt::srt_to_webvtt(&raw)))
         }
         Some("vtt") => {
-            let raw = tokio::fs::read(file_path).await.map_err(AppError::internal)?;
+            let raw = read_bounded_subtitle(file_path).await?;
             Ok(Some(webvtt::normalize_webvtt(&raw)))
         }
         _ => Ok(None),
@@ -218,6 +231,29 @@ async fn run_ffmpeg_subtitle(
 fn is_encoding_error(stderr: &str) -> bool {
     let lower = stderr.to_ascii_lowercase();
     lower.contains("invalid utf-8") || lower.contains("sub_charenc")
+}
+
+struct PartialFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl PartialFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for PartialFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 struct InFlightGuard<'a> {
@@ -467,5 +503,36 @@ mod tests {
         subtitles.cleanup_startup();
         assert!(!orphan_part.exists());
         assert!(active_part.exists());
+    }
+
+    #[tokio::test]
+    async fn direct_convert_rejects_oversized_subtitle_files() {
+        let dir = TempDir::new("oversized");
+        let srt_path = dir.0.join("huge.srt");
+        let file = std::fs::File::create(&srt_path).unwrap();
+        file.set_len(MAX_SUBTITLE_BYTES as u64 + 1).unwrap();
+        drop(file);
+
+        let error = try_direct_convert(&SourceInput::File(srt_path), 0).await.unwrap_err();
+        assert_eq!(error.status, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn partial_file_guard_removes_partial_on_drop_unless_disarmed() {
+        let dir = TempDir::new("partial-guard");
+        let dropped_part = dir.0.join("cancelled.vtt.part");
+        std::fs::write(&dropped_part, b"partial").unwrap();
+        {
+            let _guard = PartialFileGuard::new(dropped_part.clone());
+        }
+        assert!(!dropped_part.exists());
+
+        let kept_part = dir.0.join("finished.vtt.part");
+        std::fs::write(&kept_part, b"finished").unwrap();
+        {
+            let mut guard = PartialFileGuard::new(kept_part.clone());
+            guard.disarm();
+        }
+        assert!(kept_part.exists());
     }
 }

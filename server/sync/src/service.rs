@@ -236,10 +236,20 @@ impl SyncService {
         self.db.run(move |conn| store::revoke_paired_device(conn, &id)).await
     }
 
-    pub async fn enroll(&self, headers: &HeaderMap, device: pairing::Enrollment) -> AppResult<pairing::Credential> {
+    pub async fn enroll(
+        &self,
+        headers: &HeaderMap,
+        device: pairing::Enrollment,
+        client: Option<String>,
+    ) -> AppResult<pairing::Credential> {
         let code = pairing::extract_bearer(headers)
-            .ok_or_else(|| AppError::unauthorized("Missing pairing code."))?.to_owned();
-        let token = self.db.run(move |conn| store::enroll_device(conn, &code, &device.id, &device.name)).await?;
+            .ok_or_else(|| AppError::unauthorized("Missing pairing code."))?
+            .to_owned();
+        let scope = client.unwrap_or_else(|| "global".to_owned());
+        let token = self
+            .db
+            .run(move |conn| store::enroll_device_for_client(conn, &code, &device.id, &device.name, &scope))
+            .await?;
         Ok(pairing::Credential { token })
     }
 

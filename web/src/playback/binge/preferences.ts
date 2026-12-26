@@ -45,9 +45,23 @@ export function set_binge_preferences(patch: Partial<BingePreferences>) {
   for (const listener of listeners) listener();
 }
 
+function handle_storage(event: StorageEvent) {
+  if (event.key !== null && event.key !== KEY) return;
+  current = load();
+  for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void) {
+  if (listeners.size === 0 && typeof window !== 'undefined') {
+    window.addEventListener('storage', handle_storage);
+  }
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener('storage', handle_storage);
+    }
+  };
 }
 
 export function use_binge_preferences(): BingePreferences {

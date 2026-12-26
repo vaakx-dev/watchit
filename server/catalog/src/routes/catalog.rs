@@ -126,6 +126,7 @@ pub(crate) async fn imports(State(catalog): State<Catalog>) -> Json<ImportStatus
 pub(crate) async fn clear_cache(State(catalog): State<Catalog>) -> AppResult<Json<Value>> {
     let freed_bytes = catalog.inner.artwork.clear_cache().await?;
     catalog.inner.db.run(crate::store::record::clear_details).await?;
+    catalog.inner.facets.clear();
     Ok(Json(serde_json::json!({ "ok": true, "freed_bytes": freed_bytes })))
 }
 

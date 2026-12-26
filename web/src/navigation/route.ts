@@ -51,6 +51,14 @@ export function legacy_target(hash: string): string | undefined {
   return LEGACY[split(hash).pathname];
 }
 
+function decode_route_segment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function parse_route(hash: string): Route {
   const target = legacy_target(hash);
   if (target) return parse_route(target);
@@ -68,7 +76,7 @@ export function parse_route(hash: string): Route {
   if (pathname === '/mine') return { view: 'mine', shelf: mine_shelf(params) };
   if (pathname === '/search') return { view: 'search', query: params.get('q') ?? '' };
   const match = /^\/(title|watch)\/([^/]+)$/.exec(pathname);
-  const id = match?.[2];
+  const id = match?.[2] ? decode_route_segment(match[2]) : null;
   if (id && TITLE_ID.exec(id)?.[0] === id) {
     if (match?.[1] === 'title') return { view: 'title', id };
     if (match?.[1] === 'watch') {

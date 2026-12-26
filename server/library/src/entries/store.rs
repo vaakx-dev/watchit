@@ -110,7 +110,8 @@ fn store(conn: &Connection, profile: i64, id: &str, series_id: Option<&str>, mar
         marks.recommended,
         marks.saved,
         marks.opened_at
-    ])?;
+    ])
+    .map_err(crate::write_error)?;
     Ok(())
 }
 
@@ -121,7 +122,8 @@ fn stamp_status(conn: &Connection, profile: i64, id: &str, status: Option<Status
                 "INSERT INTO library_status_times (profile_id, id, changed_at) VALUES (?1, ?2, ?3)
                  ON CONFLICT(profile_id, id) DO UPDATE SET changed_at = excluded.changed_at",
             )?
-            .execute(params![profile, id, now_iso()])?,
+            .execute(params![profile, id, now_iso()])
+            .map_err(crate::write_error)?,
         None => conn
             .prepare_cached("DELETE FROM library_status_times WHERE profile_id = ?1 AND id = ?2")?
             .execute(params![profile, id])?,
@@ -163,12 +165,11 @@ pub fn clear_active_status(conn: &Connection, profile: i64, id: &str) -> AppResu
     Ok(previous)
 }
 
-pub fn apply(conn: &mut Connection, profile: i64, id: &str, title: &TitleRef, patch: &PersonalPatch) -> AppResult<()> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let previous = load(&tx, profile, id)?.unwrap_or_default();
+pub fn apply_in(conn: &Connection, profile: i64, id: &str, title: &TitleRef, patch: &PersonalPatch) -> AppResult<()> {
+    let previous = load(conn, profile, id)?.unwrap_or_default();
     let next = previous.clone().patched(patch);
     if next.is_empty() {
-        tx.prepare_cached("DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2")?
+        conn.prepare_cached("DELETE FROM library_entries WHERE profile_id = ?1 AND id = ?2")?
             .execute(params![profile, id])?;
     } else {
         let series_id = if title.kind == MediaKind::Episode {
@@ -176,17 +177,23 @@ pub fn apply(conn: &mut Connection, profile: i64, id: &str, title: &TitleRef, pa
         } else {
             None
         };
-        store(&tx, profile, id, series_id, &next)?;
+        store(conn, profile, id, series_id, &next)?;
         if next.status != previous.status {
-            stamp_status(&tx, profile, id, next.status)?;
+            stamp_status(conn, profile, id, next.status)?;
         }
     }
     if title.kind != MediaKind::Episode && next.rating != previous.rating {
-        rankings::rating_changed(&tx, profile, id, previous.rating, next.rating)?;
+        rankings::rating_changed(conn, profile, id, title.kind, previous.rating, next.rating)?;
     }
     if patch.status.is_some_and(Status::clears_progress) {
-        progress::forget(&tx, profile, id)?;
+        progress::forget(conn, profile, id)?;
     }
+    Ok(())
+}
+
+pub fn apply(conn: &mut Connection, profile: i64, id: &str, title: &TitleRef, patch: &PersonalPatch) -> AppResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    apply_in(&tx, profile, id, title, patch)?;
     tx.commit()?;
     Ok(())
 }

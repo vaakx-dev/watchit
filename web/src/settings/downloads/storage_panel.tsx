@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { error_message } from '../../catalog/client';
 import { clean_storage, read_storage } from '../../torrents/api';
 import { bytes } from '../../torrents/format';
 import type { StorageCleanResult, StorageSummary } from '../../torrents/types';
+import { show_toast } from '../../ui/toast/toast_store';
 import { SettingGroup } from '../controls/setting_group';
 
 export interface StorageBreakdown {
@@ -32,7 +34,7 @@ export function clean_result_message(result: StorageCleanResult): string {
 export function StoragePanel() {
   const [summary, set_summary] = useState<StorageSummary | null>(null);
   const [cleaning, set_cleaning] = useState(false);
-  const [notice, set_notice] = useState<string | null>(null);
+  const [notice, set_notice] = useState<{ text: string; tone: 'status' | 'error' } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,7 +48,11 @@ export function StoragePanel() {
     try {
       const result = await clean_storage();
       set_summary(result.storage);
-      set_notice(clean_result_message(result));
+      set_notice({ text: clean_result_message(result), tone: 'status' });
+    } catch (cause: unknown) {
+      const message = error_message(cause, 'Could not clean storage.');
+      set_notice({ text: message, tone: 'error' });
+      show_toast({ tone: 'error', message });
     } finally {
       set_cleaning(false);
     }
@@ -80,7 +86,7 @@ export function StoragePanel() {
         </div>
       </dl>
       <div className="storage-actions">
-        {notice && <span className="storage-notice" role="status">{notice}</span>}
+        {notice && <span className="storage-notice" data-tone={notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</span>}
         <button type="button" className="button secondary small" disabled={cleaning} onClick={() => void run_clean()}>
           <Trash2 />{cleaning ? 'Cleaning…' : 'Clean now'}
         </button>

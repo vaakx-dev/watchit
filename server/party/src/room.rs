@@ -4,6 +4,8 @@ use crate::protocol::{IntentAction, Peer, RoomMode, RoomState};
 
 pub const BUFFER_STALL_TIMEOUT_MS: i64 = 15_000;
 const MAX_NAME_LEN: usize = 48;
+const MAX_TITLE_ID_LEN: usize = 128;
+const MAX_INFO_HASH_LEN: usize = 64;
 
 pub struct CreateRoom {
     pub room_id: String,
@@ -60,6 +62,22 @@ fn clean_duration(duration: Option<f64>) -> Option<f64> {
     duration.filter(|value| value.is_finite() && *value > 0.0)
 }
 
+fn clean_title_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > MAX_TITLE_ID_LEN || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn clean_info_hash(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_INFO_HASH_LEN || !trimmed.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
 impl Room {
     pub fn new(config: CreateRoom) -> Self {
         let host = Peer {
@@ -79,8 +97,8 @@ impl Room {
             playing: false,
             anchor_pos: 0.0,
             anchor_unix_ms: config.now_ms,
-            title_id: config.title_id,
-            info_hash: config.info_hash,
+            title_id: config.title_id.as_deref().and_then(clean_title_id),
+            info_hash: config.info_hash.as_deref().and_then(clean_info_hash),
             duration: clean_duration(config.duration),
             anyone_can_control: config.anyone_can_control,
         };
@@ -219,8 +237,13 @@ impl Room {
         if self.state.host_id != peer_id {
             return Err("Only the host can change media.");
         }
-        self.state.title_id = Some(update.title_id);
-        self.state.info_hash = update.info_hash;
+        let title_id = clean_title_id(&update.title_id).ok_or("Invalid title ID.")?;
+        let info_hash = match update.info_hash.as_deref() {
+            Some(raw) => Some(clean_info_hash(raw).ok_or("Invalid info hash.")?),
+            None => None,
+        };
+        self.state.title_id = Some(title_id);
+        self.state.info_hash = info_hash;
         self.state.duration = clean_duration(update.duration);
         self.state.playing = false;
         self.state.anchor_pos = 0.0;

@@ -72,4 +72,36 @@ describe('accent theme system', () => {
     expect(reset_accent_color()).toBe(DEFAULT_ACCENT);
     expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBeNull();
   });
+
+  it('syncs accent changes across tabs via storage events', () => {
+    const listeners = new Map<string, Array<(event: { key: string | null; newValue: string | null }) => void>>();
+    const original_window = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        addEventListener: (type: string, listener: (event: { key: string | null; newValue: string | null }) => void) => {
+          const list = listeners.get(type) ?? [];
+          list.push(listener);
+          listeners.set(type, list);
+        },
+      },
+      configurable: true,
+    });
+    try {
+      init_accent_theme();
+      const handlers = listeners.get('storage') ?? [];
+      expect(handlers.length).toBeGreaterThan(0);
+
+      for (const handler of handlers) handler({ key: ACCENT_STORAGE_KEY, newValue: '#f43f5e' });
+      expect(accent_color()).toBe('#f43f5e');
+
+      for (const handler of handlers) handler({ key: 'unrelated.key', newValue: '#000000' });
+      expect(accent_color()).toBe('#f43f5e');
+
+      for (const handler of handlers) handler({ key: ACCENT_STORAGE_KEY, newValue: null });
+      expect(accent_color()).toBe(DEFAULT_ACCENT);
+    } finally {
+      if (original_window) Object.defineProperty(globalThis, 'window', original_window);
+      else delete (globalThis as Record<string, unknown>).window;
+    }
+  });
 });

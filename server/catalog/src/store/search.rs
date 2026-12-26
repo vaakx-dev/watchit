@@ -95,10 +95,117 @@ pub(crate) fn fts_phrase(lower: &str) -> String {
     phrase
 }
 
+fn compose_pair(base: char, mark: char) -> Option<char> {
+    match (base, mark) {
+        ('a', '\u{0300}') => Some('à'),
+        ('a', '\u{0301}') => Some('á'),
+        ('a', '\u{0302}') => Some('â'),
+        ('a', '\u{0303}') => Some('ã'),
+        ('a', '\u{0304}') => Some('ā'),
+        ('a', '\u{0306}') => Some('ă'),
+        ('a', '\u{0308}') => Some('ä'),
+        ('a', '\u{030a}') => Some('å'),
+        ('a', '\u{0328}') => Some('ą'),
+        ('c', '\u{0301}') => Some('ć'),
+        ('c', '\u{0302}') => Some('ĉ'),
+        ('c', '\u{0307}') => Some('ċ'),
+        ('c', '\u{030c}') => Some('č'),
+        ('c', '\u{0327}') => Some('ç'),
+        ('d', '\u{030c}') => Some('ď'),
+        ('e', '\u{0300}') => Some('è'),
+        ('e', '\u{0301}') => Some('é'),
+        ('e', '\u{0302}') => Some('ê'),
+        ('e', '\u{0304}') => Some('ē'),
+        ('e', '\u{0306}') => Some('ĕ'),
+        ('e', '\u{0307}') => Some('ė'),
+        ('e', '\u{0308}') => Some('ë'),
+        ('e', '\u{030c}') => Some('ě'),
+        ('e', '\u{0328}') => Some('ę'),
+        ('g', '\u{0302}') => Some('ĝ'),
+        ('g', '\u{0306}') => Some('ğ'),
+        ('g', '\u{0307}') => Some('ġ'),
+        ('g', '\u{0327}') => Some('ģ'),
+        ('h', '\u{0302}') => Some('ĥ'),
+        ('i', '\u{0300}') => Some('ì'),
+        ('i', '\u{0301}') => Some('í'),
+        ('i', '\u{0302}') => Some('î'),
+        ('i', '\u{0303}') => Some('ĩ'),
+        ('i', '\u{0304}') => Some('ī'),
+        ('i', '\u{0306}') => Some('ĭ'),
+        ('i', '\u{0308}') => Some('ï'),
+        ('i', '\u{0328}') => Some('į'),
+        ('j', '\u{0302}') => Some('ĵ'),
+        ('k', '\u{0327}') => Some('ķ'),
+        ('l', '\u{0301}') => Some('ĺ'),
+        ('l', '\u{030c}') => Some('ľ'),
+        ('l', '\u{0327}') => Some('ļ'),
+        ('n', '\u{0301}') => Some('ń'),
+        ('n', '\u{0303}') => Some('ñ'),
+        ('n', '\u{030c}') => Some('ň'),
+        ('n', '\u{0327}') => Some('ņ'),
+        ('o', '\u{0300}') => Some('ò'),
+        ('o', '\u{0301}') => Some('ó'),
+        ('o', '\u{0302}') => Some('ô'),
+        ('o', '\u{0303}') => Some('õ'),
+        ('o', '\u{0304}') => Some('ō'),
+        ('o', '\u{0306}') => Some('ŏ'),
+        ('o', '\u{0308}') => Some('ö'),
+        ('o', '\u{030b}') => Some('ő'),
+        ('r', '\u{0301}') => Some('ŕ'),
+        ('r', '\u{030c}') => Some('ř'),
+        ('r', '\u{0327}') => Some('ŗ'),
+        ('s', '\u{0301}') => Some('ś'),
+        ('s', '\u{0302}') => Some('ŝ'),
+        ('s', '\u{030c}') => Some('š'),
+        ('s', '\u{0327}') => Some('ş'),
+        ('t', '\u{030c}') => Some('ť'),
+        ('t', '\u{0327}') => Some('ţ'),
+        ('u', '\u{0300}') => Some('ù'),
+        ('u', '\u{0301}') => Some('ú'),
+        ('u', '\u{0302}') => Some('û'),
+        ('u', '\u{0303}') => Some('ũ'),
+        ('u', '\u{0304}') => Some('ū'),
+        ('u', '\u{0306}') => Some('ŭ'),
+        ('u', '\u{0308}') => Some('ü'),
+        ('u', '\u{030a}') => Some('ů'),
+        ('u', '\u{030b}') => Some('ű'),
+        ('u', '\u{0328}') => Some('ų'),
+        ('w', '\u{0302}') => Some('ŵ'),
+        ('y', '\u{0301}') => Some('ý'),
+        ('y', '\u{0302}') => Some('ŷ'),
+        ('y', '\u{0308}') => Some('ÿ'),
+        ('z', '\u{0301}') => Some('ź'),
+        ('z', '\u{0307}') => Some('ż'),
+        ('z', '\u{030c}') => Some('ž'),
+        ('е', '\u{0308}') => Some('ё'),
+        ('и', '\u{0306}') => Some('й'),
+        _ => None,
+    }
+}
+
+fn compose_nfc(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(mut current) = chars.next() {
+        while let Some(&next) = chars.peek() {
+            if let Some(composed) = compose_pair(current, next) {
+                current = composed;
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        output.push(current);
+    }
+    output
+}
+
 pub(crate) fn normalize_search(text: &str) -> String {
-    text.trim()
+    let lowered = text
+        .trim()
         .to_lowercase()
-        .replace(['\u{2019}', '\u{2018}', '\u{02bc}'], "'")
+        .replace(['\u{2019}', '\u{2018}', '\u{02bc}'], "'");
+    compose_nfc(&lowered)
 }
 
 pub(crate) fn build_search_text(default_title: &str, alternates: &[String]) -> String {
@@ -642,5 +749,98 @@ mod tests {
 
         let canonical = env.run(|conn| crate::store::record::title_and_year(conn, "tt0241527").unwrap());
         assert_eq!(canonical, Some(("Harry Potter and the Sorcerer's Stone".into(), Some(2001))));
+
+        env.run(|conn| {
+            crate::store::record::clear_details(conn).unwrap();
+        });
+        facets.clear();
+        let after_clear = env.browse(
+            &facets,
+            &BrowseQuery {
+                page: 1,
+                query: "Philosopher's Stone".into(),
+                kind: CatalogKind::All,
+                genre: String::new(),
+                sort: CatalogSort::Relevance,
+            },
+        );
+        assert!(after_clear.items.is_empty());
+        let default_still_matches = env.browse(
+            &facets,
+            &BrowseQuery {
+                page: 1,
+                query: "Sorcerer's Stone".into(),
+                kind: CatalogKind::All,
+                genre: String::new(),
+                sort: CatalogSort::Relevance,
+            },
+        );
+        assert_eq!(ids(&default_still_matches), vec!["tt0241527"]);
+    }
+
+    #[tokio::test]
+    async fn multi_target_genre_aliases_match_component_canonical_genres() {
+        let env = TestEnv::open();
+        env.run(|conn| {
+            create(conn).unwrap();
+            save(
+                conn,
+                &[
+                    make_record("tt1", MediaKind::Movie, "Dune", 2021, &["Science Fiction"]),
+                    make_record("tt2", MediaKind::Movie, "Lord of the Rings", 2001, &["Fantasy"]),
+                    make_record("tt3", MediaKind::Movie, "Die Hard", 1988, &["Action"]),
+                    make_record("tt4", MediaKind::Movie, "Indiana Jones", 1981, &["Adventure"]),
+                    make_record("tt5", MediaKind::Movie, "The Godfather", 1972, &["Drama"]),
+                ],
+                Some(1_000),
+            )
+            .unwrap();
+        });
+
+        let facets = Facets::default();
+        let sci_fi_fantasy = env.browse(
+            &facets,
+            &BrowseQuery {
+                page: 1,
+                query: String::new(),
+                kind: CatalogKind::All,
+                genre: "sci-fi-fantasy".into(),
+                sort: CatalogSort::Title,
+            },
+        );
+        assert_eq!(ids(&sci_fi_fantasy), vec!["tt1", "tt2"]);
+
+        let action_adventure = env.browse(
+            &facets,
+            &BrowseQuery {
+                page: 1,
+                query: String::new(),
+                kind: CatalogKind::All,
+                genre: "action-adventure".into(),
+                sort: CatalogSort::Title,
+            },
+        );
+        assert_eq!(ids(&action_adventure), vec!["tt3", "tt4"]);
+    }
+
+    #[tokio::test]
+    async fn nfd_search_queries_match_nfc_titles() {
+        let env = TestEnv::open();
+        env.run(|conn| {
+            create(conn).unwrap();
+            save(
+                conn,
+                &[
+                    make_record("tt1", MediaKind::Movie, "Café Society", 2016, &["Drama"]),
+                    make_record("tt2", MediaKind::Movie, "Poke\u{0301}mon", 1998, &["Animation"]),
+                ],
+                Some(1_000),
+            )
+            .unwrap();
+        });
+
+        let facets = Facets::default();
+        assert_eq!(ids(&env.browse(&facets, &search_query("cafe\u{0301}"))), vec!["tt1"]);
+        assert_eq!(ids(&env.browse(&facets, &search_query("Pokémon"))), vec!["tt2"]);
     }
 }

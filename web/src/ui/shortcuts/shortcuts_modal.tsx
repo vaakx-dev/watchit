@@ -1,6 +1,8 @@
-import { Fragment, useEffect } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { register_back_handler } from '../../navigation/back_handler';
+import { trap_tab_key } from '../focus_trap';
+import { close_open_sheets } from '../sheet/sheet';
 import './shortcuts_modal.css';
 
 interface ShortcutRow {
@@ -37,6 +39,20 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
 ];
 
 function ShortcutsModal({ open, on_close }: { open: boolean; on_close: () => void }) {
+  const dialog_ref = useRef<HTMLDivElement>(null);
+  const close_ref = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    close_open_sheets();
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = requestAnimationFrame(() => (close_ref.current ?? dialog_ref.current)?.focus({ preventScroll: true }));
+    return () => {
+      cancelAnimationFrame(frame);
+      previous?.focus({ preventScroll: true });
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     return register_back_handler(() => {
@@ -50,10 +66,29 @@ function ShortcutsModal({ open, on_close }: { open: boolean; on_close: () => voi
   return <div className="shortcuts-backdrop" role="presentation" onPointerDown={event => {
     if (event.target === event.currentTarget) on_close();
   }}>
-    <div className="shortcuts-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcuts-dialog-title">
+    <div
+      ref={dialog_ref}
+      className="shortcuts-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shortcuts-dialog-title"
+      tabIndex={-1}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          on_close();
+          return;
+        }
+        if (event.key === 'Tab' && dialog_ref.current) {
+          trap_tab_key(dialog_ref.current, event);
+        }
+      }}
+    >
       <div className="shortcuts-head">
         <h2 id="shortcuts-dialog-title">Keyboard shortcuts</h2>
-        <button type="button" className="icon-button small ghost" aria-label="Close" onClick={on_close}>
+        <button ref={close_ref} type="button" className="icon-button small ghost" aria-label="Close" onClick={on_close}>
           <X />
         </button>
       </div>

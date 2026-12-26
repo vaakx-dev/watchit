@@ -183,3 +183,53 @@ async fn clear_does_not_report_a_prefetch_error() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn corrupted_same_size_cached_file_triggers_refetch() {
+    with_origin(async |cache, key, mut pending| {
+        let path = cache.path(&key);
+        let original = std::fs::read(&path).unwrap();
+        let now = now_ms();
+        let size = original.len() as i64;
+        cache
+            .db
+            .run({
+                let key = key.clone();
+                move |conn| records::stored(conn, &key, size, now, now)
+            })
+            .await
+            .unwrap();
+        std::fs::write(&path, vec![b'X'; original.len()]).unwrap();
+        let (_, resident) = cache.lookup(&key).await.unwrap();
+        assert!(!resident);
+
+        let visible = cache.image(&key);
+        tokio::pin!(visible);
+        tokio::select! {
+            result = &mut visible => panic!("served corrupted file without refetch: {result:?}"),
+            request = pending.recv() => request.unwrap().send((StatusCode::OK, poster(4))).unwrap(),
+        }
+        let fresh = visible.await.unwrap();
+        assert!(!fresh.stale);
+        assert_eq!(image::load_from_memory(&std::fs::read(&path).unwrap()).unwrap().width(), 4);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn clear_handles_stray_non_regular_entry_and_clears_records() {
+    with_origin(async |cache, key, _pending| {
+        let stray_key = ImageKey::for_source("https://images.metahub.space/poster/small/tt999/img").unwrap().0;
+        let stray_dir = cache.path(&stray_key);
+        std::fs::create_dir(&stray_dir).unwrap();
+
+        cache.clear().await.unwrap();
+
+        assert!(!stray_dir.exists());
+        assert!(!cache.path(&key).exists());
+        let (record, resident) = cache.lookup(&key).await.unwrap();
+        assert!(!resident);
+        assert_eq!((record.fetched_at, record.bytes), (None, 0));
+    })
+    .await;
+}

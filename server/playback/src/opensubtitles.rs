@@ -10,7 +10,7 @@ use watchit_core::{AppError, AppResult};
 
 use crate::cache::TtlCache;
 use crate::segments::{TitleKey, parse_title_id};
-use crate::webvtt;
+use crate::webvtt::{self, MAX_SUBTITLE_BYTES};
 
 const OPENSUBTITLES_BASE: &str = "https://opensubtitles-v3.strem.io/subtitles";
 const LIST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -20,7 +20,6 @@ const LIST_CACHE_CAPACITY: usize = 256;
 const VTT_CACHE_CAPACITY: usize = 64;
 const HIT_TTL: Duration = Duration::from_secs(30 * 60);
 const MISS_TTL: Duration = Duration::from_secs(5 * 60);
-const MAX_SUBTITLE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
 
 const ALLOWED_HOST_SUFFIXES: [&str; 3] = ["strem.io", "opensubtitles.org", "opensubtitles.com"];
@@ -140,13 +139,7 @@ impl OpenSubtitles {
         {
             return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|_| AppError::new(StatusCode::BAD_GATEWAY, "Could not read subtitle body."))?;
-        if bytes.len() > MAX_SUBTITLE_BYTES {
-            return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
-        }
+        let bytes = read_bounded_body(response, MAX_SUBTITLE_BYTES).await?;
         let vtt = convert_bytes(&bytes, url.path());
         self.vtt_cache.insert(&cache_key, vtt.clone(), HIT_TTL);
         Ok(vtt)
@@ -196,6 +189,25 @@ struct StremioSubtitle {
     lang: Option<String>,
 }
 
+async fn read_bounded_body(mut response: reqwest::Response, max_bytes: usize) -> AppResult<Vec<u8>> {
+    let capacity = response
+        .content_length()
+        .and_then(|len| usize::try_from(len).ok())
+        .map_or(0, |len| len.min(max_bytes));
+    let mut bytes = Vec::with_capacity(capacity);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| AppError::new(StatusCode::BAD_GATEWAY, "Could not read subtitle body."))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 async fn fetch_list(http: &reqwest::Client, endpoint: &str) -> Vec<RemoteSubtitle> {
     let Ok(response) = http.get(endpoint).timeout(LIST_TIMEOUT).send().await else {
         return Vec::new();
@@ -203,7 +215,7 @@ async fn fetch_list(http: &reqwest::Client, endpoint: &str) -> Vec<RemoteSubtitl
     if !response.status().is_success() {
         return Vec::new();
     }
-    let Ok(body) = response.bytes().await else {
+    let Ok(body) = read_bounded_body(response, MAX_SUBTITLE_BYTES).await else {
         return Vec::new();
     };
     parse_stremio_list(&body)
@@ -266,7 +278,7 @@ fn convert_bytes(bytes: &[u8], path: &str) -> String {
         return webvtt::normalize_webvtt(bytes);
     }
     let decoded = webvtt::decode_text(bytes);
-    if decoded.trim_start().starts_with("WEBVTT") {
+    if webvtt::has_webvtt_header(decoded.trim_start()) {
         return webvtt::normalize_webvtt(bytes);
     }
     webvtt::srt_to_webvtt(bytes)

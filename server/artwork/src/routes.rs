@@ -46,25 +46,29 @@ fn cache_control(artwork: &Artwork, key: &ImageKey, cached: &Cached, version: Op
 
 async fn image(State(artwork): State<Artwork>, Path(key): Path<String>, Query(query): Query<ImageQuery>, request: HeaderMap) -> AppResult<Response> {
     let key = ImageKey::parse(&key).ok_or_else(|| AppError::not_found("API route not found."))?;
-    let cached = artwork.image(&key).await?;
-    let etag = format!("\"{key}:{}:{}\"", cached.fetched_at, cached.bytes);
-    let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    let control = cache_control(&artwork, &key, &cached, query.v.as_deref());
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_str(&control).map_err(AppError::internal)?);
-    headers.insert(header::ETAG, HeaderValue::from_str(&etag).map_err(AppError::internal)?);
-    if cached.stale {
-        headers.insert("x-watchit-stale", HeaderValue::from_static("true"));
-    } else if query.v.is_none() {
-        let timing = format!("artwork;desc=\"{}\"", cached.fetched_at);
-        headers.insert("server-timing", HeaderValue::from_str(&timing).map_err(AppError::internal)?);
+    for attempt in 0..2 {
+        let cached = artwork.image(&key).await?;
+        let etag = format!("\"{key}:{}:{}\"", cached.fetched_at, cached.bytes);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
+        headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        let control = cache_control(&artwork, &key, &cached, query.v.as_deref());
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_str(&control).map_err(AppError::internal)?);
+        headers.insert(header::ETAG, HeaderValue::from_str(&etag).map_err(AppError::internal)?);
+        if cached.stale {
+            headers.insert("x-watchit-stale", HeaderValue::from_static("true"));
+        } else if query.v.is_none() {
+            let timing = format!("artwork;desc=\"{}\"", cached.fetched_at);
+            headers.insert("server-timing", HeaderValue::from_str(&timing).map_err(AppError::internal)?);
+        }
+        if etag_matches(&request, &etag) {
+            return Ok((StatusCode::NOT_MODIFIED, headers).into_response());
+        }
+        match tokio::fs::read(&cached.path).await {
+            Ok(body) => return Ok((headers, body).into_response()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempt == 0 => continue,
+            Err(_) => return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "Cached image is unavailable.")),
+        }
     }
-    if etag_matches(&request, &etag) {
-        return Ok((StatusCode::NOT_MODIFIED, headers).into_response());
-    }
-    let body = tokio::fs::read(&cached.path)
-        .await
-        .map_err(|_| AppError::new(StatusCode::SERVICE_UNAVAILABLE, "Cached image is unavailable."))?;
-    Ok((headers, body).into_response())
+    unreachable!()
 }

@@ -178,9 +178,34 @@ export function reset_home_preferences_cache() {
   cache.clear();
 }
 
+function handle_storage(event: StorageEvent) {
+  if (event.key === null) {
+    cache.clear();
+    for (const listener of listeners) listener();
+    return;
+  }
+  if (!event.key.startsWith(STORAGE_PREFIX)) return;
+  const profile_id = Number(event.key.slice(STORAGE_PREFIX.length));
+  if (!Number.isInteger(profile_id)) return;
+  cache.delete(profile_id);
+  for (const listener of listeners) listener();
+}
+
+let listening = false;
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  if (!listening && typeof window !== 'undefined') {
+    window.addEventListener('storage', handle_storage);
+    listening = true;
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listening && listeners.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener('storage', handle_storage);
+      listening = false;
+    }
+  };
 }
 
 export function use_home_preferences(profile_id: number): HomePreferences {

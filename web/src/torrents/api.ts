@@ -52,8 +52,8 @@ export function update_transfer(id: string, patch: TransferPatch) {
   return send<unknown>(`/api/transfers/${id_path(id)}`, 'PATCH', patch);
 }
 
-export function delete_transfer(id: string, delete_files: boolean) {
-  return send<unknown>(`/api/transfers/${id_path(id)}?delete_files=${delete_files}`, 'DELETE');
+export function delete_transfer(id: string, delete_files: boolean, options?: { keepalive?: boolean }) {
+  return send<unknown>(`/api/transfers/${id_path(id)}?delete_files=${delete_files}`, 'DELETE', undefined, options);
 }
 
 export function read_settings(signal?: AbortSignal) {

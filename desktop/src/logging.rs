@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+
+use crate::storage;
 
 const LOG_FILE_NAME: &str = "watchit-desktop.log";
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
@@ -69,10 +71,7 @@ fn timestamp_secs() -> u64 {
 }
 
 pub fn init(app: &AppHandle) {
-    let Ok(data_dir) = app.path().app_data_dir() else {
-        return;
-    };
-    let path = data_dir.join("logs").join(LOG_FILE_NAME);
+    let path = storage::data_dir(app).join("logs").join(LOG_FILE_NAME);
     let _ = LOGGER.set(Mutex::new(RotatingLog::new(path, MAX_LOG_BYTES)));
 }
 
@@ -80,18 +79,19 @@ pub fn read_recent_logs(max_bytes: usize) -> String {
     let Some(logger) = LOGGER.get() else {
         return String::new();
     };
-    let path = match logger.lock() {
-        Ok(guard) => guard.path().to_path_buf(),
-        Err(_) => return String::new(),
+    let Ok(guard) = logger.lock() else {
+        return String::new();
     };
+    let path = guard.path();
     let mut combined = String::new();
-    let backup = backup_path(&path);
+    let backup = backup_path(path);
     if let Ok(old) = fs::read_to_string(&backup) {
         combined.push_str(&old);
     }
-    if let Ok(current) = fs::read_to_string(&path) {
+    if let Ok(current) = fs::read_to_string(path) {
         combined.push_str(&current);
     }
+    drop(guard);
     if combined.len() <= max_bytes {
         return combined;
     }

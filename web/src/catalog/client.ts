@@ -32,7 +32,12 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
     throw new HttpError(response.status, body?.error || `Request failed (${response.status}).`, retry_after === null ? undefined : Number(retry_after));
   }
   const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new HttpError(response.status, 'The server returned an unreadable response.');
+  }
 }
 
 export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown, options?: RequestInit): Promise<T> {
@@ -41,15 +46,16 @@ export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 }
 
 async function refresh<T extends object>(url: string, signal: AbortSignal) {
+  const generation = responses.generation();
   const previous = responses.get<T>(url);
   try {
     const data = await request<T>(url, { signal });
-    if (signal.aborted || responses.get(url) !== previous) return data;
+    if (signal.aborted || responses.generation() !== generation || responses.get(url) !== previous) return data;
     if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(data)) return previous;
     remember(url, data);
     return data;
   } catch (error) {
-    if (!signal.aborted && error instanceof HttpError && error.status === 404 && responses.get(url) === previous) responses.delete(url);
+    if (!signal.aborted && responses.generation() === generation && error instanceof HttpError && error.status === 404 && responses.get(url) === previous) responses.delete(url);
     throw error;
   }
 }
@@ -57,16 +63,18 @@ async function refresh<T extends object>(url: string, signal: AbortSignal) {
 class Reads {
   private pending = new Map<string, Pending>();
   private handoffs = new Map<string, Handoff>();
+  private generation = 0;
 
   constructor(private load: (url: string, signal: AbortSignal) => Promise<unknown>) {}
 
   private start(url: string) {
     const existing = this.pending.get(url);
     if (existing) return existing;
+    const generation = this.generation;
     const controller = new AbortController();
     const entry: Pending = { controller, users: 0, preloaded: false, operation: this.load(url, controller.signal) };
     entry.operation = entry.operation.then(data => {
-      if (entry.preloaded && !entry.users) this.handoffs.set(url, { data, expires_at: Date.now() + FRESH_TTL_MS });
+      if (this.generation === generation && entry.preloaded && !entry.users) this.handoffs.set(url, { data, expires_at: Date.now() + FRESH_TTL_MS });
       return data;
     }).finally(() => {
       if (this.pending.get(url) === entry) this.pending.delete(url);
@@ -93,6 +101,7 @@ class Reads {
   }
 
   clear_all() {
+    this.generation += 1;
     this.handoffs.clear();
     for (const [url, entry] of this.pending) {
       this.pending.delete(url);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { remember, responses } from '../cache/responses';
-import { clear_fresh, prefetch_fresh, preload_page, read, read_fresh } from './client';
+import { clear_fresh, HttpError, prefetch_fresh, preload_page, read, read_fresh, request } from './client';
+import { notify_region_changed } from '../region/regions';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -136,5 +137,27 @@ describe('shared catalog reads', () => {
     leaving.abort();
     complete(new Response(JSON.stringify(data)));
     await expect(staying).resolves.toEqual(data);
+  });
+
+  it('does not cache an in-flight cold fetch after region changes', async () => {
+    let complete!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { complete = resolve; })));
+    const url = '/api/catalog?test=region-cold';
+    responses.clear();
+    const reading = read(url);
+    notify_region_changed();
+    complete(new Response(JSON.stringify({ items: [{ id: 'stale-region' }] })));
+    await reading;
+    expect(responses.get(url)).toBeUndefined();
+  });
+
+  it('wraps invalid JSON responses in a friendly HttpError', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>bad gateway</html>', { status: 200 })));
+    await expect(request('/api/catalog?test=bad-json')).rejects.toMatchObject({
+      name: 'Error',
+      status: 200,
+      message: 'The server returned an unreadable response.',
+    });
+    await expect(request('/api/catalog?test=bad-json')).rejects.toBeInstanceOf(HttpError);
   });
 });

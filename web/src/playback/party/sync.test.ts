@@ -67,6 +67,22 @@ describe('watch party sync math', () => {
       clock_offset_ms: 0,
       last_hard_seek_ms: 0,
     })).toEqual({ kind: 'pause' });
+
+    expect(decide_sync_action({
+      state: room({ playing: false, anchor_pos: 250 }),
+      local_pos: 100,
+      now_unix_ms: 12_000,
+      clock_offset_ms: 0,
+      last_hard_seek_ms: 0,
+    })).toEqual({ kind: 'pause', seek_pos: 250 });
+
+    expect(decide_sync_action({
+      state: room({ playing: false, anchor_pos: 250 }),
+      local_pos: 100,
+      now_unix_ms: 12_000,
+      clock_offset_ms: 0,
+      last_hard_seek_ms: 11_000,
+    })).toEqual({ kind: 'pause' });
   });
 
   it('keeps 1.0x inside 150ms deadband and nudges rate for 150ms–1500ms drift', () => {

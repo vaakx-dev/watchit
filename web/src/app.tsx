@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { install_back_handler } from './navigation/back_handler';
 import { parse_deep_link } from './navigation/deep_link';
 import { ensure_navigation_listeners, restore_navigation_scroll, use_navigation_entry } from './navigation/scroll';
 import { use_history_shortcuts } from './navigation/use_history_shortcuts';
 import { listen_deep_link, take_pending_deep_link } from './platform/android_player';
-import { listen_desktop_file_drop, listen_desktop_open_url, take_pending_launch_args } from './platform/desktop_bridge';
+import { listen_desktop_file_drop, listen_desktop_open_url, take_pending_launch_args, type DesktopFileDropPayload } from './platform/desktop_bridge';
 import { framed } from './title_bar/frame';
 import { TitleSkeleton } from './catalog/title/title_skeleton';
 import { DiscoverPage, discover_catalog } from './discover/discover_page';
@@ -49,6 +49,30 @@ const OnboardingFlow = lazy(() => import('./onboarding/onboarding_flow').then(mo
 const CommandPalette = lazy(() => import('./ui/command_palette/command_palette').then(module => ({ default: module.CommandPalette })));
 const ShortcutsModal = lazy(() => import('./ui/shortcuts/shortcuts_modal').then(module => ({ default: module.ShortcutsModal })));
 
+const SUBTITLE_EXTENSIONS = new Set(['srt', 'ass', 'ssa', 'vtt', 'sub', 'sup']);
+const VIDEO_EXTENSIONS = new Set(['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ts', 'm2ts']);
+
+function classify_file_paths(paths: string[]): DesktopFileDropPayload {
+  const subtitles: string[] = [];
+  const torrents: string[] = [];
+  const videos: string[] = [];
+  for (const path of paths) {
+    const ext = path.split('.').pop()?.toLowerCase() ?? '';
+    if (ext === 'torrent') torrents.push(path);
+    else if (SUBTITLE_EXTENSIONS.has(ext)) subtitles.push(path);
+    else if (VIDEO_EXTENSIONS.has(ext)) videos.push(path);
+  }
+  return { paths, subtitles, torrents, videos };
+}
+
+function handle_file_drop(payload: DesktopFileDropPayload) {
+  const first = payload.subtitles[0] ?? payload.paths[0];
+  if (!first) return;
+  const name = first.split(/[\\/]/).pop() ?? first;
+  const message = payload.subtitles.length > 0 ? `Loaded subtitle "${name}"` : `Dropped "${name}"`;
+  show_toast({ message });
+}
+
 type Props = { profile: Profile; profiles: Profile[]; on_profiles_changed: () => void };
 
 export function preload_route() {
@@ -89,6 +113,9 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   const [palette_open, set_palette_open] = useState(false);
   const [shortcuts_open, set_shortcuts_open] = useState(false);
   const [onboarding, set_onboarding] = useState(() => is_onboarding_pending(profile.id));
+  const close_palette = useCallback(() => set_palette_open(false), []);
+  const open_shortcuts = useCallback(() => set_shortcuts_open(true), []);
+  const close_shortcuts = useCallback(() => set_shortcuts_open(false), []);
 
   useEffect(() => {
     set_onboarding(is_onboarding_pending(profile.id));
@@ -170,7 +197,12 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
       if (url) handle_deep_link(url);
     });
     void take_pending_launch_args().then(args => {
-      for (const arg of args) handle_deep_link(arg);
+      const files: string[] = [];
+      for (const arg of args) {
+        if (parse_deep_link(arg)) handle_deep_link(arg);
+        else if (arg.trim()) files.push(arg);
+      }
+      if (files.length > 0) handle_file_drop(classify_file_paths(files));
     });
     return () => {
       unlisten_android();
@@ -179,6 +211,11 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
   }, []);
 
   useEffect(() => {
+    if (onboarding || watching) {
+      set_palette_open(false);
+      set_shortcuts_open(false);
+      return;
+    }
     const on_key = (event: KeyboardEvent) => {
       if (event.isComposing || event.defaultPrevented) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
@@ -196,15 +233,9 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     };
     window.addEventListener('keydown', on_key);
     return () => window.removeEventListener('keydown', on_key);
-  }, []);
+  }, [onboarding, watching]);
 
-  useEffect(() => listen_desktop_file_drop(payload => {
-    const first = payload.subtitles[0] ?? payload.paths[0];
-    if (!first) return;
-    const name = first.split(/[\\/]/).pop() ?? first;
-    const message = payload.subtitles.length > 0 ? `Loaded subtitle "${name}"` : `Dropped "${name}"`;
-    show_toast({ message });
-  }), []);
+  useEffect(() => listen_desktop_file_drop(handle_file_drop), []);
 
   useLayoutEffect(() => {
     if (watching) return;
@@ -264,8 +295,8 @@ export function App({ profile, profiles, on_profiles_changed }: Props) {
     <BudgetHost route={route} />
     <ContextMenuHost />
     {(palette_open || shortcuts_open) && <Suspense fallback={null}>
-      {palette_open && <CommandPalette open={palette_open} on_close={() => set_palette_open(false)} on_open_shortcuts={() => set_shortcuts_open(true)} />}
-      {shortcuts_open && <ShortcutsModal open={shortcuts_open} on_close={() => set_shortcuts_open(false)} />}
+      {palette_open && <CommandPalette open={palette_open} on_close={close_palette} on_open_shortcuts={open_shortcuts} />}
+      {shortcuts_open && <ShortcutsModal open={shortcuts_open} on_close={close_shortcuts} />}
     </Suspense>}
     <ToastHost />
   </>;

@@ -93,6 +93,10 @@ export function create_auto_skip_session() {
       active_undo = { kind: segment.kind, return_to };
       return { kind: segment.kind, seek_to: segment.end_secs, return_to };
     },
+    has_skipped(title_id: string, segment: PlaybackSegment | null): boolean {
+      if (!segment) return false;
+      return skipped.has(segment_key(title_id, segment));
+    },
     undo(): number | null {
       if (!active_undo) return null;
       const target = active_undo.return_to;

@@ -5,6 +5,13 @@ import { use_drag_dismiss } from './use_drag_dismiss';
 
 export const SHEET_QUERY = '(max-width: 640px), (pointer: coarse)';
 
+export function close_open_sheets() {
+  if (typeof document === 'undefined') return;
+  for (const element of document.querySelectorAll<HTMLElement>('.sheet[popover]')) {
+    if (element.matches(':popover-open')) element.hidePopover();
+  }
+}
+
 type Props = {
   id: string;
   title: string;
@@ -25,7 +32,7 @@ export function Sheet({ id, title, open, anchor, on_close, action, className = '
     return register_back_handler(() => {
       on_close();
       return true;
-    });
+    }, 'popover');
   }, [open, on_close]);
 
   useLayoutEffect(() => {
@@ -37,8 +44,10 @@ export function Sheet({ id, title, open, anchor, on_close, action, className = '
     }
     element.removeAttribute('style');
     element.dataset.layout = window.matchMedia(SHEET_QUERY).matches ? 'sheet' : 'popover';
-    element.showPopover();
-    element.querySelector<HTMLElement>('[aria-pressed="true"], [aria-checked="true"]')?.focus({ preventScroll: true });
+    if (!element.matches(':popover-open')) {
+      element.showPopover();
+      element.querySelector<HTMLElement>('[aria-pressed="true"], [aria-checked="true"]')?.focus({ preventScroll: true });
+    }
     if (element.dataset.layout === 'sheet') return;
 
     function place() {

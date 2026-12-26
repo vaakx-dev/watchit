@@ -47,6 +47,10 @@ pub fn create_tables(conn: &Connection) -> AppResult<()> {
         );
         CREATE TABLE IF NOT EXISTS pinned_hashes (
             info_hash TEXT PRIMARY KEY REFERENCES transfers (info_hash) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS pending_deletions (
+            path TEXT PRIMARY KEY,
+            stop_dir TEXT NOT NULL
         );",
     )?;
     if !conn.prepare("SELECT * FROM transfers")?.column_names().contains(&"isolated") {
@@ -207,5 +211,50 @@ pub fn set_pinned(conn: &Connection, info_hash: &str, pinned: bool) -> AppResult
     } else {
         conn.execute("DELETE FROM pinned_hashes WHERE info_hash = ?1", [info_hash])?;
     }
+    Ok(())
+}
+
+pub fn load_pending_deletions(conn: &Connection) -> AppResult<Vec<super::cleanup::PendingDeletion>> {
+    let mut statement = conn.prepare("SELECT path, stop_dir FROM pending_deletions")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(super::cleanup::PendingDeletion {
+                path: PathBuf::from(row.get::<_, String>("path")?),
+                stop_dir: PathBuf::from(row.get::<_, String>("stop_dir")?),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn add_pending_deletions(conn: &Connection, items: &[super::cleanup::PendingDeletion]) -> AppResult<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut statement = tx.prepare_cached(
+            "INSERT OR REPLACE INTO pending_deletions (path, stop_dir) VALUES (?1, ?2)",
+        )?;
+        for item in items {
+            statement.execute(params![item.path.to_string_lossy(), item.stop_dir.to_string_lossy()])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn remove_pending_deletions(conn: &Connection, items: &[super::cleanup::PendingDeletion]) -> AppResult<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut statement = tx.prepare_cached("DELETE FROM pending_deletions WHERE path = ?1")?;
+        for item in items {
+            statement.execute([item.path.to_string_lossy()])?;
+        }
+    }
+    tx.commit()?;
     Ok(())
 }

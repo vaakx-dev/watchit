@@ -18,7 +18,7 @@ struct Season {
 }
 
 fn season(conn: &Connection, profile: i64, kind: CatalogKind) -> AppResult<Season> {
-    let outcomes = store::outcomes(conn, profile)?;
+    let outcomes = store::outcomes(conn, profile, kind)?;
     let ratings = Ratings::fit(&outcomes, None);
     let pool = store::watched(conn, profile, kind)?
         .iter()

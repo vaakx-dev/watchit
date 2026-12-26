@@ -37,6 +37,7 @@ pub struct Candidate {
     pub watched: bool,
     pub last_used_at: i64,
     pub downloaded_bytes: u64,
+    pub remaining_bytes: u64,
     pub drive: PathBuf,
 }
 
@@ -162,6 +163,15 @@ pub fn candidates(
             } else {
                 entry_watched_state(entry, watched_ids)
             };
+            let remaining_bytes = if entry.record.kind == Kind::Download
+                && !entry.record.paused
+                && !entry.failed()
+                && !progress.finished()
+            {
+                progress.remaining()
+            } else {
+                0
+            };
             Candidate {
                 info_hash: entry.record.info_hash.clone(),
                 kind: entry.record.kind,
@@ -176,6 +186,7 @@ pub fn candidates(
                 watched,
                 last_used_at: entry.record.last_used_at,
                 downloaded_bytes: progress.downloaded_bytes,
+                remaining_bytes,
                 drive: root_of(&entry.record.download_dir),
             }
         })
@@ -214,10 +225,15 @@ fn evict_over_budget(
     }
 }
 
-fn excess_by_drive<'a>(items: impl Iterator<Item = &'a Candidate>, budget: u64) -> HashMap<PathBuf, u64> {
+fn excess_by_drive<'a>(
+    items: impl Iterator<Item = &'a Candidate>,
+    budget: u64,
+    bytes_of: impl Fn(&Candidate) -> u64,
+) -> HashMap<PathBuf, u64> {
     let mut used: HashMap<PathBuf, u64> = HashMap::new();
     for item in items {
-        *used.entry(item.drive.clone()).or_insert(0) += item.downloaded_bytes;
+        let entry = used.entry(item.drive.clone()).or_insert(0);
+        *entry = entry.saturating_add(bytes_of(item));
     }
     used.into_iter()
         .map(|(drive, bytes)| (drive, bytes.saturating_sub(budget)))
@@ -261,6 +277,7 @@ pub fn plan_evictions(candidates: &[Candidate], policy: &EvictPolicy) -> Vec<Str
             .iter()
             .filter(|candidate| candidate.kind == Kind::Stream && !evicted.contains(&candidate.info_hash)),
         policy.stream_cache_budget_bytes,
+        |candidate| candidate.downloaded_bytes,
     );
     evict_over_budget(candidates, &mut evicted, &mut order, stream_excess, STREAM_GRACE_SECS, policy.now);
 
@@ -268,6 +285,7 @@ pub fn plan_evictions(candidates: &[Candidate], policy: &EvictPolicy) -> Vec<Str
         let total_excess = excess_by_drive(
             candidates.iter().filter(|candidate| !evicted.contains(&candidate.info_hash)),
             budget,
+            |candidate| candidate.downloaded_bytes.saturating_add(candidate.remaining_bytes),
         );
         evict_over_budget(candidates, &mut evicted, &mut order, total_excess, 0, policy.now);
     }
@@ -311,6 +329,7 @@ mod tests {
             watched: false,
             last_used_at,
             downloaded_bytes,
+            remaining_bytes: 0,
             drive: PathBuf::from("D:\\"),
         }
     }
@@ -535,6 +554,7 @@ mod tests {
                     watched,
                     last_used_at: now - age,
                     downloaded_bytes: bytes,
+                    remaining_bytes: 0,
                     drive,
                 });
             }
@@ -596,5 +616,22 @@ mod tests {
         };
         let evicted = plan_evictions(&[pinned_download, pinned_stream, unpinned_download], &policy);
         assert_eq!(evicted, vec!["unpinned_download"]);
+    }
+
+    #[test]
+    fn queued_download_remaining_bytes_triggers_idle_stream_eviction() {
+        let now = 500_000;
+        let idle_stream = candidate("idle_stream", Kind::Stream, now, 40_000);
+        let mut queued_download = candidate("queued_download", Kind::Download, now, 0);
+        queued_download.remaining_bytes = 20_000;
+
+        let policy = EvictPolicy {
+            disk_budget_bytes: Some(50_000),
+            stream_cache_budget_bytes: 100_000,
+            auto_remove_watched: false,
+            now,
+        };
+        let evicted = plan_evictions(&[idle_stream, queued_download], &policy);
+        assert_eq!(evicted, vec!["idle_stream"]);
     }
 }

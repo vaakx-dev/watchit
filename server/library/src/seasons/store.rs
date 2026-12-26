@@ -40,7 +40,8 @@ pub fn rate(conn: &Connection, profile: i64, series_id: &str, season: i64, ratin
                 "INSERT INTO season_ratings (profile_id, series_id, season, rating) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(profile_id, series_id, season) DO UPDATE SET rating = excluded.rating",
             )?
-            .execute(params![profile, series_id, season, rating])?,
+            .execute(params![profile, series_id, season, rating])
+            .map_err(crate::write_error)?,
         None => conn
             .prepare_cached("DELETE FROM season_ratings WHERE profile_id = ?1 AND series_id = ?2 AND season = ?3")?
             .execute(params![profile, series_id, season])?,
@@ -57,7 +58,8 @@ pub fn mark_watched(conn: &mut Connection, catalog: &Catalog, profile: i64, seri
                 "INSERT INTO library_entries (profile_id, id, series_id, status) VALUES (?1, ?2, ?3, 'watched')
                  ON CONFLICT(profile_id, id) DO UPDATE SET status = 'watched', series_id = excluded.series_id",
             )?
-            .execute(params![profile, id, series_id])?;
+            .execute(params![profile, id, series_id])
+            .map_err(crate::write_error)?;
             progress::forget(&tx, profile, id)?;
         } else {
             tx.prepare_cached("UPDATE library_entries SET status = NULL WHERE profile_id = ?1 AND id = ?2 AND status = 'watched'")?
@@ -100,7 +102,8 @@ pub fn mark_watched_up_to(
             "INSERT INTO library_entries (profile_id, id, series_id, status) VALUES (?1, ?2, ?3, 'watched')
              ON CONFLICT(profile_id, id) DO UPDATE SET status = 'watched', series_id = excluded.series_id",
         )?
-        .execute(params![profile, id, series_id])?;
+        .execute(params![profile, id, series_id])
+        .map_err(crate::write_error)?;
         progress::forget(&tx, profile, id)?;
     }
     tx.commit()?;

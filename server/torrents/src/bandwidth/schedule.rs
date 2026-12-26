@@ -22,8 +22,11 @@ fn minute_of_day(time: &str) -> Option<i64> {
     if hours.len() != 2 || minutes.len() != 2 {
         return None;
     }
-    let (hours, minutes): (i64, i64) = (hours.parse().ok()?, minutes.parse().ok()?);
-    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+    if !hours.bytes().all(|byte| byte.is_ascii_digit()) || !minutes.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let (hours, minutes): (u8, u8) = (hours.parse().ok()?, minutes.parse().ok()?);
+    (hours < 24 && minutes < 60).then_some(i64::from(hours) * 60 + i64::from(minutes))
 }
 
 impl Schedule {
@@ -60,5 +63,25 @@ impl Schedule {
         self.days
             .iter()
             .any(|day| (now - i64::from(*day) * MINUTES_PER_DAY - begin).rem_euclid(MINUTES_PER_WEEK) < length)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+
+    use super::*;
+
+    #[test]
+    fn rejects_signed_and_out_of_range_schedule_times() {
+        for invalid in ["-1:00", "+1:00", "00:-5", "00:+5", "24:00", "12:60", "9:00"] {
+            let mut schedule = Schedule::defaults();
+            schedule.from = invalid.to_owned();
+            assert_eq!(schedule.validated().unwrap_err().status, StatusCode::BAD_REQUEST, "expected rejection for {invalid}");
+        }
+        let mut valid = Schedule::defaults();
+        valid.from = "00:00".to_owned();
+        valid.to = "23:59".to_owned();
+        assert!(valid.validated().is_ok());
     }
 }

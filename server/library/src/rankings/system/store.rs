@@ -23,6 +23,7 @@ pub fn save(conn: &Connection, profile: i64, system: RankingSystem) -> AppResult
         "INSERT INTO ranking_systems (profile_id, system) VALUES (?1, ?2)
          ON CONFLICT(profile_id) DO UPDATE SET system = excluded.system",
     )?
-    .execute(params![profile, system.as_str()])?;
+    .execute(params![profile, system.as_str()])
+    .map_err(crate::write_error)?;
     Ok(())
 }

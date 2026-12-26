@@ -13,17 +13,21 @@ import {
 describe('subtitle_offset', () => {
   it('clamps and formats subtitle timing offsets and speeds cleanly', () => {
     expect(clamp_subtitle_offset(-0)).toBe(0);
+    expect(clamp_subtitle_offset(0.25)).toBe(0.25);
+    expect(clamp_subtitle_offset(0.25 - 0.25)).toBe(0);
     expect(clamp_subtitle_offset(0.5 + 0.5 + 0.5)).toBe(1.5);
     expect(clamp_subtitle_offset(99)).toBe(SUBTITLE_OFFSET_MAX);
     expect(clamp_subtitle_offset(-99)).toBe(SUBTITLE_OFFSET_MIN);
 
     expect(format_subtitle_offset(0)).toBe('0s');
+    expect(format_subtitle_offset(0.25)).toBe('+0.25s');
+    expect(format_subtitle_offset(-0.25)).toBe('-0.25s');
     expect(format_subtitle_offset(0.5)).toBe('+0.5s');
     expect(format_subtitle_offset(-1)).toBe('-1.0s');
     expect(format_speed(1.25)).toBe('1.25x');
   });
 
-  it('shifts cue timings without cumulative drift and restores exact baselines on reset', () => {
+  it('shifts cue timings without cumulative drift, hides cues shifted past zero, and restores exact baselines on reset', () => {
     const baselines = new WeakMap<object, CueBaseline>();
     const cues: TimedCue[] = [
       { startTime: 0.4, endTime: 2.4 },
@@ -44,7 +48,7 @@ describe('subtitle_offset', () => {
 
     apply_cue_offset(cues, -5.0, baselines);
     expect(cues[0]!.startTime).toBe(0);
-    expect(cues[0]!.endTime).toBeGreaterThanOrEqual(cues[0]!.startTime);
+    expect(cues[0]!.endTime).toBe(0);
 
     apply_cue_offset(cues, 0, baselines);
     expect(cues).toEqual([

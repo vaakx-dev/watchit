@@ -54,6 +54,7 @@ impl Transfers {
             last = Instant::now();
             self.refresh_engine().await;
             self.finish_replacements().await;
+            self.sweep_pending_deletions().await;
             self.account(elapsed);
             let watched_ids = if last >= next_watched_check {
                 next_watched_check = last + WATCHED_INTERVAL;

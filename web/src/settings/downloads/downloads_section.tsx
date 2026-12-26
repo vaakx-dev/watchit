@@ -11,9 +11,9 @@ import { StoragePanel } from './storage_panel';
 const GB = 1024 ** 3;
 const MAX_ACTIVE = 20;
 
-const BUDGET: NumberSpec = { id: 'disk_budget', label: 'Space for downloads', hint: 'The most space downloads may use.', unit: 'GB', scale: GB, empty: 'No limit' };
-const RATIO: NumberSpec = { id: 'seed_ratio', label: 'Stop at ratio', hint: 'Uploaded divided by downloaded.', unit: '×', empty: 'Never' };
-const MINUTES: NumberSpec = { id: 'seed_minutes', label: 'Stop after', hint: 'Time spent seeding once finished.', unit: 'min', integer: true, empty: 'Never' };
+const BUDGET: NumberSpec = { id: 'disk_budget', label: 'Space for downloads', hint: 'The most space downloads may use. Leave empty for no limit.', unit: 'GB', scale: GB, min: 1, max: 100000, empty: 'No limit' };
+const RATIO: NumberSpec = { id: 'seed_ratio', label: 'Stop at ratio', hint: 'Uploaded divided by downloaded.', unit: '×', min: 0, max: 100, empty: 'Never' };
+const MINUTES: NumberSpec = { id: 'seed_minutes', label: 'Stop after', hint: 'Time spent seeding once finished.', unit: 'min', integer: true, min: 0, max: 525600, empty: 'Never' };
 
 export function DownloadsSection() {
   const { settings, error, retry, saving, save } = use_torrent_settings();

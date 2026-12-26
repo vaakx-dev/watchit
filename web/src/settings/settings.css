@@ -128,6 +128,7 @@ main:has(> .settings) { container-type: size; }
 .storage-stats dd { margin: 2px 0 0; font-size: var(--type-card); font-weight: 600; font-variant-numeric: tabular-nums; }
 .storage-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); }
 .storage-notice { margin-right: auto; color: var(--muted); font-size: var(--type-meta); font-weight: 500; }
+.storage-notice[data-tone="error"] { color: var(--dropped); }
 
 .android-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .android-channel-toggle { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 2px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); }

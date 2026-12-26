@@ -15,6 +15,7 @@ use crate::bandwidth::{Schedule, WhileWatching};
 const DEFAULT_DISK_BUDGET_BYTES: u64 = 50 * 1024 * 1024 * 1024;
 const DEFAULT_SEED_RATIO: f64 = 1.0;
 const DEFAULT_MAX_ACTIVE: u32 = 3;
+const MAX_ACTIVE_LIMIT: u32 = 50;
 const DEFAULT_ALT_DOWNLOAD_BPS: u32 = 1024 * 1024;
 const DEFAULT_ALT_UPLOAD_BPS: u32 = 256 * 1024;
 const DEFAULT_WHILE_WATCHING_BPS: u32 = 1024 * 1024;
@@ -93,8 +94,13 @@ impl Settings {
         if !self.download_dir.is_absolute() {
             return Err(AppError::bad_request("The download folder must be a full path, such as D:\\Media."));
         }
-        if self.max_active == 0 {
-            return Err(AppError::bad_request("At least one download must be allowed to run."));
+        if self.disk_budget_bytes == Some(0) {
+            return Err(AppError::bad_request("The disk budget must be above zero, or empty for no limit."));
+        }
+        if self.max_active == 0 || self.max_active > MAX_ACTIVE_LIMIT {
+            return Err(AppError::bad_request(format!(
+                "Active downloads must be between 1 and {MAX_ACTIVE_LIMIT}."
+            )));
         }
         let rates = [
             self.max_download_bps,
@@ -126,5 +132,48 @@ impl Settings {
         let ratio_reached = self.seed_ratio.is_some_and(|limit| ratio >= limit);
         let time_reached = self.seed_minutes.is_some_and(|limit| seeded_minutes >= u64::from(limit));
         ratio_reached || time_reached
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+
+    use super::*;
+
+    fn test_settings(dir: &Path) -> Settings {
+        Settings::defaults(dir.to_path_buf())
+    }
+
+    #[test]
+    fn rejects_zero_disk_budget_and_out_of_range_max_active() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("watchit-settings-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut zero_budget = test_settings(&dir);
+        zero_budget.disk_budget_bytes = Some(0);
+        assert_eq!(zero_budget.validated().unwrap_err().status, StatusCode::BAD_REQUEST);
+
+        let mut unlimited_budget = test_settings(&dir);
+        unlimited_budget.disk_budget_bytes = None;
+        assert!(unlimited_budget.validated().is_ok());
+
+        let mut zero_active = test_settings(&dir);
+        zero_active.max_active = 0;
+        assert_eq!(zero_active.validated().unwrap_err().status, StatusCode::BAD_REQUEST);
+
+        let mut huge_active = test_settings(&dir);
+        huge_active.max_active = MAX_ACTIVE_LIMIT + 1;
+        assert_eq!(huge_active.validated().unwrap_err().status, StatusCode::BAD_REQUEST);
+
+        let mut max_ok = test_settings(&dir);
+        max_ok.max_active = MAX_ACTIVE_LIMIT;
+        assert!(max_ok.validated().is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

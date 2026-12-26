@@ -11,8 +11,11 @@ pub fn supports(list: &[String], name: &str) -> bool {
     list.iter().any(|item| item.eq_ignore_ascii_case(name))
 }
 
+pub const MIN_MAX_HEIGHT: u32 = 144;
+
 pub fn frame_box(client: &ClientProfile) -> (u32, u32) {
-    (client.max_height.saturating_mul(16) / 9, client.max_height)
+    let max_height = client.max_height.max(MIN_MAX_HEIGHT);
+    (max_height.saturating_mul(16) / 9, max_height)
 }
 
 pub fn container_reasons(media: &Media, audio: Option<&AudioStream>, client: &ClientProfile) -> Vec<Reason> {

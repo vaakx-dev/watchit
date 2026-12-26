@@ -5,6 +5,10 @@ const KIB = 1024;
 const MIB = 1024 * KIB;
 const GIB = 1024 * MIB;
 
+export const MIN_BUDGET_INPUT = 1;
+export const MAX_BUDGET_INPUT = 100000;
+export const MAX_BUDGET_BYTES = MAX_BUDGET_INPUT * GIB;
+
 export interface BudgetInputSpec {
   unit: 'GB' | 'MB' | 'KB' | 'B';
   scale: number;
@@ -38,6 +42,29 @@ export function parse_budget_input(raw: string, scale: number): number | null {
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
   return Math.round(parsed * scale);
+}
+
+export function validate_budget_input(
+  raw: string,
+  spec: BudgetInputSpec,
+  min_bytes: number,
+): { bytes: number } | { error: string } {
+  const trimmed = raw.trim();
+  const parsed = Number(trimmed);
+  if (!trimmed || !Number.isFinite(parsed) || parsed < MIN_BUDGET_INPUT) {
+    return { error: `Enter at least ${bytes(min_bytes)}.` };
+  }
+  if (parsed > MAX_BUDGET_INPUT) {
+    return { error: `Enter at most ${MAX_BUDGET_INPUT} ${spec.unit}.` };
+  }
+  const scaled = Math.round(parsed * spec.scale);
+  if (scaled > MAX_BUDGET_BYTES) {
+    return { error: `Enter at most ${MAX_BUDGET_INPUT} ${spec.unit}.` };
+  }
+  if (scaled < min_bytes) {
+    return { error: `Enter at least ${bytes(min_bytes)}.` };
+  }
+  return { bytes: scaled };
 }
 
 export function budget_can_raise(status: BudgetStatus): boolean {

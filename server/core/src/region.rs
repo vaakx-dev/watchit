@@ -20,6 +20,9 @@ impl Region {
         let mut parts = tag.trim().split(['-', '_']).filter(|part| !part.is_empty());
         let _language = parts.next()?;
         for part in parts {
+            if part.len() == 1 {
+                break;
+            }
             if part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_alphabetic()) {
                 return Self::parse(part);
             }
@@ -108,6 +111,15 @@ mod tests {
         assert_eq!(Region::from_accept_language("en;q=0.5, en-GB;q=0.9"), Region::parse("GB"));
         assert_eq!(Region::from_accept_language("en-US;q=0, en-AU;q=0.8"), Region::parse("AU"));
         assert_eq!(Region::from_accept_language("en, fr;q=0.8"), None);
+    }
+
+    #[test]
+    fn stops_locale_scan_at_bcp47_extension_singletons() {
+        assert_eq!(Region::from_locale("en-u-ca-gregory"), None);
+        assert_eq!(Region::from_locale("en-t-de-d0-ascii"), None);
+        assert_eq!(Region::from_locale("en-x-us"), None);
+        assert_eq!(Region::from_locale("zh-Hant-TW-u-ca-roc"), Region::parse("TW"));
+        assert_eq!(Region::from_accept_language("en-u-ca-gregory, fr-CA;q=0.8"), Region::parse("CA"));
     }
 
     #[test]

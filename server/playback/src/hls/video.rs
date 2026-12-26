@@ -13,6 +13,7 @@ pub struct Encode {
     pub stream: u32,
     pub target: VideoTarget,
     pub nvenc: bool,
+    pub gpu_filter: bool,
     pub gpu_decode: bool,
     pub ten_bit: bool,
     pub source_transfer: Transfer,
@@ -21,13 +22,15 @@ pub struct Encode {
 }
 
 impl Encode {
-    pub fn new(video: &VideoStream, target: VideoTarget, nvenc: bool, gop: u32, burn_in: Option<u32>) -> Self {
+    pub fn new(video: &VideoStream, target: VideoTarget, nvenc: bool, tonemap_cuda: bool, gop: u32, burn_in: Option<u32>) -> Self {
         let source_transfer = if video.dolby_vision.is_some() { Transfer::Pq } else { video.transfer };
+        let gpu_filter = nvenc && (!target.tonemap || tonemap_cuda);
         Self {
             stream: video.index,
             target,
             nvenc,
-            gpu_decode: nvenc && nvdec_decodes(video),
+            gpu_filter,
+            gpu_decode: gpu_filter && nvdec_decodes(video),
             ten_bit: video.bit_depth > 8,
             source_transfer,
             gop,
@@ -37,7 +40,7 @@ impl Encode {
 
     pub fn input_args(&self) -> Vec<String> {
         let mut args = Vec::new();
-        if self.nvenc {
+        if self.gpu_filter {
             args.extend(strings(&["-init_hw_device", "cuda=cu:0", "-filter_hw_device", "cu"]));
         }
         if self.gpu_decode {
@@ -56,18 +59,19 @@ impl Encode {
     }
 
     pub fn output_args(&self) -> Vec<String> {
-        let graph = if self.nvenc { self.gpu_graph() } else { self.cpu_graph() };
+        let graph = if self.gpu_filter { self.gpu_graph() } else { self.cpu_graph() };
         let mut args = strings(&["-filter_complex", &graph, "-map", "[v]"]);
         args.extend(self.codec_args());
         args
     }
 
     pub fn software_fallback(&self) -> Option<Self> {
-        if !self.nvenc && !self.gpu_decode {
+        if !self.nvenc && !self.gpu_filter && !self.gpu_decode {
             return None;
         }
         let mut fallback = self.clone();
         fallback.nvenc = false;
+        fallback.gpu_filter = false;
         fallback.gpu_decode = false;
         if fallback.target.keep_hdr.take().is_some() {
             fallback.target.tonemap = true;
@@ -246,7 +250,7 @@ mod tests {
             keep_hdr: Some(Transfer::Pq),
             tonemap: false,
         };
-        let gpu = Encode::new(&stream, target, true, 144, None);
+        let gpu = Encode::new(&stream, target, true, true, 144, None);
         assert!(gpu.nvenc && gpu.gpu_decode);
         assert!(gpu.output_args().iter().any(|arg| arg == "hevc_nvenc"));
 
@@ -268,10 +272,31 @@ mod tests {
             keep_hdr: None,
             tonemap: false,
         };
-        let gpu = Encode::new(&stream, target, true, 144, None);
+        let gpu = Encode::new(&stream, target, true, true, 144, None);
         let cpu = gpu.software_fallback().expect("hardware encode has fallback");
         assert!(!cpu.nvenc && !cpu.gpu_decode);
         assert!(!cpu.target.tonemap);
         assert!(cpu.output_args().iter().any(|arg| arg == "libx264"));
+    }
+
+    #[test]
+    fn hdr_tonemap_uses_cpu_filter_when_tonemap_cuda_is_unavailable() {
+        let stream = video("hevc", "yuv420p10le", 10, Transfer::Pq);
+        let target = VideoTarget {
+            width: 1920,
+            height: 1080,
+            keep_hdr: None,
+            tonemap: true,
+        };
+        let encode = Encode::new(&stream, target, true, false, 144, None);
+        assert!(encode.nvenc);
+        assert!(!encode.gpu_filter);
+        assert!(!encode.gpu_decode);
+        assert!(encode.input_args().is_empty());
+        let args = encode.output_args();
+        assert!(args.iter().any(|arg| arg.contains("tonemap=hable")));
+        assert!(!args.iter().any(|arg| arg.contains("tonemap_cuda")));
+        assert!(args.iter().any(|arg| arg == "h264_nvenc"));
+        assert!(encode.software_fallback().is_some());
     }
 }

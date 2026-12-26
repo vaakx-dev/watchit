@@ -12,6 +12,13 @@ describe('regions', () => {
     expect(detect_region(['en'])).toBe('US');
   });
 
+  it('stops scanning BCP 47 region subtags at singleton extensions', () => {
+    expect(region_from_locale('en-u-ca-gregory')).toBeNull();
+    expect(region_from_locale('en-t-de')).toBeNull();
+    expect(region_from_locale('fr-x-us')).toBe('FR');
+    expect(region_from_locale('en-AU-u-ca-gregory')).toBe('AU');
+  });
+
   it('prefers persisted profile region over detected locale', () => {
     expect(parse_region('au')).toBe('AU');
     expect(parse_region('XX')).toBeNull();

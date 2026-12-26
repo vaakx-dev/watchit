@@ -180,13 +180,11 @@ pub fn maximize_button_area(area: Option<Area>) -> Result<(), String> {
         return Ok(());
     }
     let next = resolve_placement(area);
-    {
-        let mut current = PLACEMENT.lock().unwrap();
-        if *current == next {
-            return Ok(());
-        }
-        *current = next;
+    let mut current = PLACEMENT.lock().unwrap();
+    if *current == next {
+        return Ok(());
     }
+    *current = next;
     let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE;
     let placed = match next {
         Some(rect) => {

@@ -6,6 +6,46 @@ import type { Library } from '../../library/use_library';
 import { show_toast } from '../toast/toast_store';
 import type { ContextMenuConfig, ContextMenuItem } from './use_context_menu';
 
+interface ProgressReading {
+  position_seconds: number;
+  duration_seconds: number;
+}
+
+interface EpisodeProgressSnapshot extends ProgressReading {
+  id: string;
+}
+
+interface DismissedProgress {
+  previous_resume: ProgressReading | null;
+  previous_status: Status | null;
+  previous_episode_progress: EpisodeProgressSnapshot[];
+}
+
+interface RestoreProgressBody {
+  status?: Status;
+  resume?: ProgressReading;
+  episode_progress?: EpisodeProgressSnapshot[];
+}
+
+function build_restore_body(dismissed: DismissedProgress): RestoreProgressBody {
+  const body: RestoreProgressBody = {};
+  if (dismissed.previous_status) body.status = dismissed.previous_status;
+  if (dismissed.previous_resume) {
+    body.resume = {
+      position_seconds: dismissed.previous_resume.position_seconds,
+      duration_seconds: dismissed.previous_resume.duration_seconds,
+    };
+  }
+  if (dismissed.previous_episode_progress.length > 0) {
+    body.episode_progress = dismissed.previous_episode_progress.map(item => ({
+      id: item.id,
+      position_seconds: item.position_seconds,
+      duration_seconds: item.duration_seconds,
+    }));
+  }
+  return body;
+}
+
 function copy_text(value: string, label: string) {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     void navigator.clipboard.writeText(value).then(
@@ -14,7 +54,7 @@ function copy_text(value: string, label: string) {
     );
     return;
   }
-  show_toast({ message: `Copied "${label}"` });
+  show_toast({ message: 'Could not copy to clipboard.', tone: 'error' });
 }
 
 function update_status_with_undo(options: {
@@ -141,7 +181,6 @@ function continue_context_config(options: {
 }): ContextMenuConfig {
   const { item, play_href, library, on_removed } = options;
   const { title } = item;
-  const progress_id = item.progress?.next?.id ?? title.id;
   const previous_status = library.entries[title.id]?.status ?? 'watching';
 
   const items: ContextMenuItem[] = [
@@ -179,22 +218,29 @@ function continue_context_config(options: {
       danger: true,
       divider_before: true,
       on_select: async () => {
-        await send(`/api/progress/${encodeURIComponent(progress_id)}`, 'DELETE').catch(() => undefined);
-        if (title.id !== progress_id) {
-          await send(`/api/progress/${encodeURIComponent(title.id)}`, 'DELETE').catch(() => undefined);
-        }
-        await library.update(title.id, { status: null });
-        on_removed();
-        show_toast({
-          message: `Removed "${title.title}" from Continue Watching`,
-          action: {
-            label: 'Undo',
-            on_click: async () => {
-              await library.update(title.id, { status: previous_status });
-              on_removed();
+        try {
+          const dismissed = await send<DismissedProgress>(`/api/progress/${encodeURIComponent(title.id)}/dismiss`, 'POST');
+          const restore_body = build_restore_body(dismissed);
+          library.refresh();
+          on_removed();
+          show_toast({
+            message: `Removed "${title.title}" from Continue Watching`,
+            action: {
+              label: 'Undo',
+              on_click: async () => {
+                try {
+                  await send(`/api/progress/${encodeURIComponent(title.id)}/restore`, 'POST', restore_body);
+                  library.refresh();
+                  on_removed();
+                } catch {
+                  show_toast({ message: `Could not restore "${title.title}".`, tone: 'error' });
+                }
+              },
             },
-          },
-        });
+          });
+        } catch {
+          show_toast({ message: `Could not remove "${title.title}" from Continue Watching.`, tone: 'error' });
+        }
       },
     },
     {
@@ -251,11 +297,15 @@ function episode_context_config(options: {
       icon: <CheckCheck />,
       disabled: !library.ready,
       on_select: async () => {
-        await send(`/api/library/${encodeURIComponent(series_id)}/seasons/${season}/watched-up-to`, 'POST', {
-          episode: episode_number,
-        }).catch(() => undefined);
-        library.refresh();
-        show_toast({ message: `Marked Season ${season} watched through Episode ${episode_number}` });
+        try {
+          await send(`/api/library/${encodeURIComponent(series_id)}/seasons/${season}/watched-up-to`, 'POST', {
+            episode: episode_number,
+          });
+          library.refresh();
+          show_toast({ message: `Marked Season ${season} watched through Episode ${episode_number}` });
+        } catch {
+          show_toast({ message: `Could not mark Season ${season} watched.`, tone: 'error' });
+        }
       },
     });
   }

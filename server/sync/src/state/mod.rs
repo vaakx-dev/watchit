@@ -1,13 +1,13 @@
 mod entities;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use watchit_core::AppResult;
 
 use crate::clock::now_ms;
-use entities::{ENTITY_PROFILE, apply_entity_mutation, collect_live_entities};
+use entities::{ENTITY_PROFILE, apply_entity_mutation, collect_live_entities, validate_record};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncRecord {
@@ -134,8 +134,24 @@ fn apply_incoming(tx: &Connection, incoming: &[SyncRecord], revision: i64) -> Ap
         return Ok(0);
     }
 
+    for record in incoming {
+        validate_record(record)?;
+    }
+
+    let tombstoned_profiles: HashSet<String> = incoming
+        .iter()
+        .filter(|record| record.entity_type == ENTITY_PROFILE && record.deleted_at.is_some())
+        .map(|record| record.entity_key.trim().to_lowercase())
+        .collect();
+
     let mut ordered: Vec<&SyncRecord> = incoming.iter().collect();
-    ordered.sort_by_key(|record| if record.entity_type == ENTITY_PROFILE { 0u8 } else { 1u8 });
+    ordered.sort_by_key(|record| {
+        if record.entity_type == ENTITY_PROFILE {
+            if record.deleted_at.is_none() { 0u8 } else { 1u8 }
+        } else {
+            2u8
+        }
+    });
 
     let mut applied = 0usize;
     for record in ordered {
@@ -150,7 +166,7 @@ fn apply_incoming(tx: &Connection, incoming: &[SyncRecord], revision: i64) -> Ap
         if !incoming_wins(local.as_ref(), record) {
             continue;
         }
-        apply_entity_mutation(tx, record)?;
+        apply_entity_mutation(tx, record, &tombstoned_profiles)?;
         tx.execute(
             "INSERT INTO sync_state (entity_type, entity_key, payload_json, updated_at, deleted_at, revision)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)

@@ -128,7 +128,13 @@ pub fn set(conn: &Connection, profile: i64, pin: Option<&Pin>) -> AppResult<()> 
             conn.execute("DELETE FROM profile_pins WHERE profile_id = ?", [profile])?;
         }
     }
-    forget(conn, profile)
+    forget(conn, profile)?;
+    clear_clients(conn)
+}
+
+fn clear_clients(conn: &Connection) -> AppResult<()> {
+    conn.execute("DELETE FROM pin_attempts WHERE scope LIKE 'client:%'", [])?;
+    Ok(())
 }
 
 pub fn forget(conn: &Connection, profile: i64) -> AppResult<()> {

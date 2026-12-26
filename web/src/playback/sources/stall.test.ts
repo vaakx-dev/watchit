@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { HttpError } from '../../catalog/client';
 import type { Transfer } from '../../torrents/types';
-import { is_stalled, MIN_STREAM_BPS, STALL_SECONDS, stall_delay_ms } from './use_stall_fallback';
+import {
+  ERROR_FALLBACK_DELAY_MS,
+  error_fallback_delay_ms,
+  is_stalled,
+  is_transient_server_error,
+  MIN_STREAM_BPS,
+  STALL_SECONDS,
+  stall_delay_ms,
+} from './use_stall_fallback';
 
 function make_transfer(overrides: Partial<Transfer> = {}): Transfer {
   return {
@@ -46,10 +55,25 @@ describe('stall detection', () => {
     expect(stall_delay_ms(healthy)).toBeNull();
   });
 
-  it('falls back immediately when transfer enters error state', () => {
+  it('falls back with backoff on single-torrent errors and skips auto-fallback on transient server or network outages', () => {
     const failed = make_transfer({ state: 'error', error: 'tracker failed' });
     expect(is_stalled(failed)).toBe(true);
-    expect(stall_delay_ms(failed)).toBe(0);
+    expect(stall_delay_ms(failed)).toBe(ERROR_FALLBACK_DELAY_MS);
+    expect(ERROR_FALLBACK_DELAY_MS).toBeGreaterThanOrEqual(1500);
+
+    const outage = make_transfer({ state: 'error', error: 'Request failed (503).' });
+    expect(stall_delay_ms(outage)).toBeNull();
+
+    expect(is_transient_server_error(new HttpError(500, 'Internal'))).toBe(true);
+    expect(is_transient_server_error(new HttpError(502, 'Bad gateway'))).toBe(true);
+    expect(is_transient_server_error(new HttpError(503, 'Unavailable'))).toBe(true);
+    expect(is_transient_server_error(new HttpError(429, 'Rate limited'))).toBe(true);
+    expect(is_transient_server_error(new HttpError(404, 'Not found'))).toBe(false);
+    expect(is_transient_server_error(new TypeError('Failed to fetch'))).toBe(true);
+
+    expect(error_fallback_delay_ms('Torrent corrupt', false)).toBe(ERROR_FALLBACK_DELAY_MS);
+    expect(error_fallback_delay_ms('Request failed (503).', false)).toBeNull();
+    expect(error_fallback_delay_ms('Custom error', true)).toBeNull();
   });
 
   it('never marks completed, seeding, or ready transfers as stalled', () => {
@@ -76,7 +100,7 @@ describe('stall detection', () => {
             expect(is_stalled(transfer)).toBe(false);
             expect(stall_delay_ms(transfer)).toBeNull();
           } else if (state === 'error') {
-            expect(stall_delay_ms(transfer)).toBe(0);
+            expect(stall_delay_ms(transfer)).toBe(ERROR_FALLBACK_DELAY_MS);
           } else if (bps < MIN_STREAM_BPS) {
             expect(is_stalled(transfer)).toBe(true);
           }

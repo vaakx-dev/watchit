@@ -126,6 +126,9 @@ describe('library mutation state', () => {
     expect(state.error).toBe('offline');
     state = accept(state, fixture());
     expect(state.error).toBe('offline');
+
+    state = confirm(state, 2, fixture({ entries: { [entry.id]: { ...entry, status: 'paused' } } }));
+    expect(state.error).toBeNull();
   });
 
   it('keeps title metadata for saved toggles and does not invent history timestamps', () => {

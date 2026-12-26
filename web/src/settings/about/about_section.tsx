@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bug, Copy, ExternalLink, X } from 'lucide-react';
 import { use_resource } from '../../catalog/api';
 import type { About } from '../../generated/about/About';
@@ -25,11 +25,30 @@ function read_shake_pref(): boolean {
 }
 
 function ReportProblemModal({ version, git_sha, on_close }: { version: string; git_sha?: string | null; on_close: () => void }) {
+  const note_ref = useRef<HTMLTextAreaElement>(null);
   const [note, set_note] = useState('');
   const [include_app, set_include_app] = useState(true);
   const [include_platform, set_include_platform] = useState(true);
   const [include_route, set_include_route] = useState(true);
   const [busy, set_busy] = useState(false);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    note_ref.current?.focus();
+    return () => {
+      if (previous && previous.isConnected) previous.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    function on_key_down(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || busy) return;
+      event.preventDefault();
+      on_close();
+    }
+    window.addEventListener('keydown', on_key_down);
+    return () => window.removeEventListener('keydown', on_key_down);
+  }, [busy, on_close]);
 
   async function submit() {
     set_busy(true);
@@ -48,9 +67,10 @@ function ReportProblemModal({ version, git_sha, on_close }: { version: string; g
     <div className="report-dialog" role="dialog" aria-modal="true" aria-labelledby="report-dialog-title">
       <div className="report-dialog-head">
         <h2 id="report-dialog-title">Report a problem</h2>
-        <button type="button" className="icon-button small ghost" aria-label="Close" onClick={on_close}><X /></button>
+        <button type="button" className="icon-button small ghost" aria-label="Close" disabled={busy} onClick={on_close}><X /></button>
       </div>
       <textarea
+        ref={note_ref}
         className="report-note"
         rows={4}
         placeholder="What happened? Include steps to reproduce if you can."

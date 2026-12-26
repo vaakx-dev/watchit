@@ -86,7 +86,7 @@ export function TasteStep({
   }
 
   function toggle_favorite(entry: CatalogEntry) {
-    const selected = Boolean(library.entries[entry.id]?.favorite);
+    const selected = Boolean((library.entries ?? {})[entry.id]?.favorite);
     void library.update(entry.id, { favorite: !selected });
   }
 
@@ -168,7 +168,7 @@ export function TasteStep({
       ) : (
         <div className="ob-poster-grid" role="group" aria-label="Pick favourites">
           {poster_items.map(entry => {
-            const selected = Boolean(library.entries[entry.id]?.favorite);
+            const selected = Boolean((library.entries ?? {})[entry.id]?.favorite);
             return (
               <button
                 key={entry.id}

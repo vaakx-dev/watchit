@@ -19,7 +19,7 @@ export function resolve_favorite_ids(
 ): string[] {
   if (library?.ready) {
     const live: string[] = [];
-    for (const [id, entry] of Object.entries(library.entries)) {
+    for (const [id, entry] of Object.entries(library.entries ?? {})) {
       if (entry.favorite) live.push(id);
     }
     return live;

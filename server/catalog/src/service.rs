@@ -50,7 +50,7 @@ impl Catalog {
         let syncing = enabled("WATCHIT_SYNC");
         let facets = Arc::new(Facets::default());
         let attribution = Attribution::open(context, &artwork)?;
-        let regional = RegionalTitles::new(db.clone(), syncing);
+        let regional = RegionalTitles::new(db.clone(), facets.clone(), syncing);
         let sync = Sync::open(db.clone(), syncing, metadata.clone(), facets.clone(), attribution, regional.clone())?;
         let franchises = Franchises::new(db.clone(), syncing);
         sync.start(&context.background);

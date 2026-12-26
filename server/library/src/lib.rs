@@ -54,6 +54,16 @@ impl Library {
     }
 }
 
+pub(crate) fn write_error(error: rusqlite::Error) -> AppError {
+    if matches!(
+        error,
+        rusqlite::Error::SqliteFailure(err, _) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+    ) {
+        return AppError::unauthorized("This profile is no longer available.");
+    }
+    error.into()
+}
+
 fn tables() -> String {
     [
         entries::TABLE,

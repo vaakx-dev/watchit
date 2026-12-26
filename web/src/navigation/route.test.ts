@@ -3,10 +3,12 @@ import { DISCOVER_DEFAULTS } from './discover';
 import { RANKINGS_DEFAULTS } from './rankings';
 import { legacy_target, parse_route, search_route } from './route';
 
-it('parses canonical title links and search terms', () => {
+it('parses canonical and percent-encoded title links and search terms', () => {
   expect(parse_route('')).toEqual({ view: 'tonight' });
   expect(parse_route('#/title/tt0133093')).toEqual({ view: 'title', id: 'tt0133093' });
   expect(parse_route('#/watch/tt0903747:1:2')).toEqual({ view: 'watch', id: 'tt0903747:1:2' });
+  expect(parse_route('#/watch/tt0903747%3A1%3A1')).toEqual({ view: 'watch', id: 'tt0903747:1:1' });
+  expect(parse_route('#/title/tt0903747%3A1%3A1')).toEqual({ view: 'title', id: 'tt0903747:1:1' });
   expect(parse_route(search_route('Dune & drama?'))).toEqual({ view: 'search', query: 'Dune & drama?' });
 });
 
@@ -35,7 +37,7 @@ it('redirects the old catalog and personal pages', () => {
 });
 
 it('treats malformed and unknown paths as missing pages', () => {
-  for (const hash of ['#/watch/', '#/title/../../x', '#http://[', '#/elsewhere', '#/watch/arrival-2016', '#/title/%741234567', '#/title/tt123', '#/watch/tt0903747:1', '#/title/tt0133093\n']) {
+  for (const hash of ['#/watch/', '#/title/../../x', '#http://[', '#/elsewhere', '#/watch/arrival-2016', '#/title/%741234567', '#/title/tt123', '#/watch/tt0903747:1', '#/title/tt0133093\n', '#/watch/tt0903747%ZZ', '#/title/tt0903747%E0%A4%A']) {
     expect(parse_route(hash)).toEqual({ view: 'missing' });
   }
 });

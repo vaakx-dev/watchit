@@ -8,6 +8,7 @@ use watchit_core::{AppError, AppResult};
 use crate::clock::now_ms;
 use crate::genres::{ALIAS_IDS, CANONICAL_LABELS, Genre, normalize};
 use crate::model::{MediaKind, SeriesRef};
+use crate::store::search::build_search_text;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Detail {
@@ -85,6 +86,24 @@ pub(crate) fn clear_details(conn: &mut Connection) -> AppResult<()> {
          WHERE updated_at > 0 OR verified_at IS NOT NULL",
         [serde_json::to_string(&Detail::default()).map_err(AppError::internal)?],
     )?;
+    let rows: Vec<(String, String)> = {
+        let mut select = tx.prepare(
+            "SELECT id, title FROM titles
+             WHERE kind <> 'episode'
+               AND (id IN (SELECT title_id FROM regional_titles)
+                 OR id IN (SELECT title_id FROM regional_title_sync)
+                 OR instr(search, char(10)) > 0)",
+        )?;
+        let mapped = select.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+    {
+        let mut update = tx.prepare("UPDATE titles SET search = ?2 WHERE id = ?1 AND search <> ?2")?;
+        for (id, title) in rows {
+            let search = build_search_text(&title, &[]);
+            update.execute(params![id, search])?;
+        }
+    }
     tx.execute("DELETE FROM franchises", [])?;
     tx.execute("DELETE FROM regional_titles", [])?;
     tx.execute("DELETE FROM regional_title_sync", [])?;

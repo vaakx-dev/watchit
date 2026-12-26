@@ -60,7 +60,9 @@ export function region_from_locale(tag: string | null | undefined): RegionCode |
   if (!first) return null;
   for (let index = 1; index < parts.length; index++) {
     const part = parts[index];
-    if (part && part.length === 2) {
+    if (!part) continue;
+    if (part.length === 1) break;
+    if (part.length === 2) {
       const parsed = parse_region(part);
       if (parsed) return parsed;
     }

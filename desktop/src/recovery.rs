@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -41,6 +41,7 @@ impl Recovery {
     pub fn initialize_in(config_dir: PathBuf, now: u64) -> Self {
         let sentinel_path = config_dir.join(SENTINEL_FILE);
         let history_path = config_dir.join(CRASH_HISTORY_FILE);
+        let sentinel_existed = sentinel_path.exists() || storage::backup_path(&sentinel_path).exists();
         let previous: Option<Sentinel> = storage::read_json(&sentinel_path);
         let (recovered, crash_loop, timestamp) = match previous {
             Some(prev) => {
@@ -51,6 +52,14 @@ impl Recovery {
                         .is_some_and(|last| now.saturating_sub(last) <= CRASH_LOOP_WINDOW_SECS);
                 let _ = storage::write_json(&history_path, &CrashHistory { last_crash_at: Some(now) });
                 (true, rapid, Some(prev.timestamp))
+            }
+            None if sentinel_existed => {
+                let history: CrashHistory = storage::read_json(&history_path).unwrap_or_default();
+                let rapid = history
+                    .last_crash_at
+                    .is_some_and(|last| now.saturating_sub(last) <= CRASH_LOOP_WINDOW_SECS);
+                let _ = storage::write_json(&history_path, &CrashHistory { last_crash_at: Some(now) });
+                (true, rapid, None)
             }
             None => (false, false, None),
         };
@@ -109,10 +118,7 @@ fn now_secs() -> u64 {
 }
 
 pub fn init(app: &AppHandle) {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .unwrap_or_else(|_| Path::new(".").to_path_buf());
+    let config_dir = storage::config_dir(app);
     app.manage(Recovery::initialize_in(config_dir, now_secs()));
 }
 
@@ -179,5 +185,17 @@ mod tests {
         assert!(archived.join("window-state.json").exists());
         assert!(!dir.0.join("window-state.json").exists());
         assert!(!second.state().recovered);
+    }
+
+    #[test]
+    fn treats_corrupted_running_sentinel_as_unclean_exit() {
+        let dir = TempDir::new("recovery-corrupt-sentinel");
+        fs::write(dir.0.join(SENTINEL_FILE), "{corrupted").unwrap();
+
+        let recovered = Recovery::initialize_in(dir.0.clone(), 3000);
+        let state = recovered.state();
+        assert!(state.recovered);
+        assert!(!state.crash_loop);
+        assert_eq!(state.timestamp, None);
     }
 }

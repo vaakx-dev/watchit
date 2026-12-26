@@ -43,6 +43,7 @@ impl Transfers {
         for hash in unresolved {
             self.fetch_metadata(&hash);
         }
+        self.load_pending_deletions().await;
         self.refresh_engine().await;
         self.reconcile(self.load_watched_ids(self.settings().auto_remove_watched).await, super::now())
             .await;

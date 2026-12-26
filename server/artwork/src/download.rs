@@ -15,6 +15,7 @@ use crate::source::resolve;
 const MAX_REDIRECTS: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const RATE_LIMIT_MS: i64 = 60_000;
+const MAX_RETRY_AFTER_MS: i64 = 3_600_000;
 pub(crate) const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 pub(crate) struct Downloaded {
@@ -29,21 +30,28 @@ pub(crate) struct Transport {
     pauses: Mutex<HashMap<String, ImageFailure>>,
 }
 
-fn retry_at(response: &Response) -> i64 {
-    let now = now_ms();
-    let header = response.headers().get(RETRY_AFTER).and_then(|value| value.to_str().ok()).map(str::trim);
-    let time = header.and_then(|value| match value.parse::<f64>() {
-        Ok(seconds) if seconds >= 0.0 => Some(now + (seconds * 1000.0) as i64),
+fn parse_retry_after(header: Option<&str>, status: StatusCode, now: i64) -> i64 {
+    let max_time = now.saturating_add(MAX_RETRY_AFTER_MS);
+    let time = header.map(str::trim).and_then(|value| match value.parse::<f64>() {
+        Ok(seconds) if seconds.is_finite() && seconds >= 0.0 => {
+            let delay_ms = (seconds * 1000.0).min(MAX_RETRY_AFTER_MS as f64) as i64;
+            Some(now.saturating_add(delay_ms))
+        }
         _ => httpdate::parse_http_date(value)
             .ok()
             .and_then(|date| date.duration_since(UNIX_EPOCH).ok())
-            .map(|at| at.as_millis() as i64),
+            .map(|at| i64::try_from(at.as_millis()).unwrap_or(i64::MAX).min(max_time)),
     });
     match time {
         Some(time) => time.max(now),
-        None if response.status() == StatusCode::TOO_MANY_REQUESTS => now + RATE_LIMIT_MS,
+        None if status == StatusCode::TOO_MANY_REQUESTS => now.saturating_add(RATE_LIMIT_MS),
         None => 0,
     }
+}
+
+fn retry_at(response: &Response) -> i64 {
+    let header = response.headers().get(RETRY_AFTER).and_then(|value| value.to_str().ok());
+    parse_retry_after(header, response.status(), now_ms())
 }
 
 fn format_of(content_type: &str) -> Option<ImageFormat> {
@@ -173,4 +181,22 @@ async fn read_body(response: Response, limit: usize) -> Result<Downloaded, Image
         return Err(ImageFailure::rejected("Image body does not match its raster content type"));
     }
     Ok(Downloaded { bytes, format })
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::StatusCode;
+
+    use super::{MAX_RETRY_AFTER_MS, RATE_LIMIT_MS, parse_retry_after};
+
+    #[test]
+    fn retry_after_clamps_huge_and_non_finite_values() {
+        let now = 1_700_000_000_000;
+        assert_eq!(parse_retry_after(Some("120"), StatusCode::TOO_MANY_REQUESTS, now), now + 120_000);
+        assert_eq!(parse_retry_after(Some("1e30"), StatusCode::TOO_MANY_REQUESTS, now), now + MAX_RETRY_AFTER_MS);
+        assert_eq!(parse_retry_after(Some("Infinity"), StatusCode::TOO_MANY_REQUESTS, now), now + RATE_LIMIT_MS);
+        assert_eq!(parse_retry_after(Some("NaN"), StatusCode::SERVICE_UNAVAILABLE, now), 0);
+        assert_eq!(parse_retry_after(Some("-5"), StatusCode::TOO_MANY_REQUESTS, now), now + RATE_LIMIT_MS);
+        assert_eq!(parse_retry_after(Some("3600"), StatusCode::TOO_MANY_REQUESTS, i64::MAX - 10), i64::MAX);
+    }
 }

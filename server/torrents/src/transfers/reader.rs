@@ -223,7 +223,7 @@ impl Transfers {
         if self.complete_file(info_hash, index) {
             let file = tokio::fs::File::open(self.finished_path(info_hash, &handle, index)?)
                 .await
-                .map_err(AppError::internal)?;
+                .map_err(open_file_error)?;
             return Ok(OpenedFile {
                 name,
                 len,
@@ -245,5 +245,29 @@ impl Transfers {
             reader: Box::new(stream),
             guard,
         })
+    }
+}
+
+fn open_file_error(error: std::io::Error) -> AppError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        AppError::not_found("Media file is missing from disk.")
+    } else {
+        AppError::internal(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+
+    use super::*;
+
+    #[test]
+    fn maps_missing_backing_file_to_not_found() {
+        let missing = open_file_error(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"));
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+        let denied = open_file_error(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"));
+        assert_eq!(denied.status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

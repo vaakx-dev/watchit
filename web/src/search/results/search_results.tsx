@@ -21,32 +21,40 @@ const GRID_TITLES: Record<CatalogKind, string> = { ...KIND_LABELS, all: 'Movies 
 
 type Props = { query: string; filters: TitleFilters; compact: boolean; library: Library; on_change: FilterChange };
 
-function use_latest(page: CatalogPage | undefined) {
-  const [latest, set_latest] = useState(page);
-  if (page && page !== latest) set_latest(page);
-  return page ?? latest;
+type RequestSnapshot = { key: string; request: TitleFilters & { query: string }; data: CatalogPage };
+
+function use_latest(snapshot: RequestSnapshot | undefined) {
+  const [latest, set_latest] = useState(snapshot);
+  if (snapshot && (snapshot.key !== latest?.key || snapshot.data !== latest.data)) set_latest(snapshot);
+  return snapshot ?? latest;
 }
 
 export function SearchResults({ query, filters, compact, library, on_change }: Props) {
   const request = { ...filters, query };
+  const request_key = JSON.stringify(request);
   const { resource, retry } = use_catalog({ ...request, page: 1 });
-  const data = use_latest(resource.status === 'ready' ? resource.data : undefined);
+  const current = resource.status === 'ready' ? { key: request_key, request, data: resource.data } : undefined;
+  const displayed = use_latest(current);
+  const data = displayed?.data;
+  const displayed_request = displayed?.request ?? request;
+  const displayed_key = displayed?.key ?? request_key;
+  const is_current = displayed?.key === request_key;
   const items = data?.items ?? [];
-  const featured = filters.sort === 'relevance' ? items[0] : undefined;
+  const featured = displayed_request.sort === 'relevance' ? items[0] : undefined;
   const rest = featured ? items.slice(1) : items;
   const filtered = filters.kind !== SEARCH_DEFAULTS.kind || active_filters(filters, SEARCH_DEFAULTS) > 0;
 
   const render = compact
-    ? (entry: CatalogEntry) => <ResultRow key={entry.id} entry={entry} query={query} library={library} />
+    ? (entry: CatalogEntry) => <ResultRow key={entry.id} entry={entry} query={displayed_request.query} library={library} />
     : (entry: CatalogEntry) => <Card key={entry.id} entry={entry} library={library} />;
-  const list = <ResultList key={JSON.stringify(request)} className={compact ? 'result-rows' : 'title-grid result-grid'} entries={rest}
-    has_next={data?.has_next ?? false} request={request} render={render} />;
+  const list = <ResultList key={displayed_key} className={compact ? 'result-rows' : 'title-grid result-grid'} entries={rest}
+    has_next={is_current && (data?.has_next ?? false)} request={displayed_request} render={render} />;
 
   function body() {
     if (resource.status === 'error') return <CatalogStatus error={resource.error} retry={retry} />;
     if (!data || (awaiting_items(resource) && !items.length)) return <ResultsSkeleton />;
     if (!items.length) return data.imports.error ? <CatalogStatus error={data.imports.error} retry={retry} />
-      : <EmptyState icon={Search} title={`No results for “${query}”`}>
+      : <EmptyState icon={Search} title={`No results for “${displayed_request.query}”`}>
         <p>{filtered ? 'Change or reset the filters.' : 'Check the spelling or try a shorter title.'}</p>
         {filtered && <button className="button secondary" onClick={() => on_change(SEARCH_DEFAULTS)}><X />Reset filters</button>}
       </EmptyState>;

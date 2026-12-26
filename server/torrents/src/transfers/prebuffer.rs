@@ -77,6 +77,7 @@ struct ActiveSnapshot {
 #[derive(Default)]
 pub struct Prebuffers {
     active: Mutex<HashMap<String, ActivePrebuffer>>,
+    control: tokio::sync::Mutex<()>,
 }
 
 impl Prebuffers {
@@ -345,6 +346,7 @@ impl Transfers {
         let parsed = TitleId::parse(raw_title_id)?;
         let title_id = parsed.to_string();
         let series = parsed.imdb_id().to_owned();
+        let _control = self.prebuffers.control.lock().await;
 
         let existing_status = self.prebuffer_status(&title_id)?;
         if matches!(
@@ -355,7 +357,7 @@ impl Transfers {
         }
 
         for stale in self.prebuffers.stale_titles_for_other_series(&title_id, &series) {
-            self.cancel_prebuffer(&stale).await?;
+            self.cancel_prebuffer_locked(&stale).await?;
         }
 
         self.prebuffers.start_if_idle(&title_id, series, || {
@@ -499,7 +501,12 @@ impl Transfers {
 
     pub async fn cancel_prebuffer(self: &Arc<Self>, raw_title_id: &str) -> AppResult<()> {
         let title_id = TitleId::parse(raw_title_id)?.to_string();
-        let Some(item) = self.prebuffers.remove(&title_id) else {
+        let _control = self.prebuffers.control.lock().await;
+        self.cancel_prebuffer_locked(&title_id).await
+    }
+
+    async fn cancel_prebuffer_locked(self: &Arc<Self>, title_id: &str) -> AppResult<()> {
+        let Some(item) = self.prebuffers.remove(title_id) else {
             return Ok(());
         };
         if let Some(task) = item.task {
@@ -512,8 +519,9 @@ impl Transfers {
     }
 
     pub async fn clear_prebuffers(self: &Arc<Self>) -> AppResult<()> {
+        let _control = self.prebuffers.control.lock().await;
         for key in self.prebuffers.keys() {
-            self.cancel_prebuffer(&key).await?;
+            self.cancel_prebuffer_locked(&key).await?;
         }
         Ok(())
     }
