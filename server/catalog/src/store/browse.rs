@@ -6,7 +6,7 @@ use rusqlite::types::Value;
 use watchit_artwork::Artwork;
 use watchit_core::{AppResult, Region};
 
-use crate::genres::{GenreOption, is_minor};
+use crate::genres::{GenreOption, canonical_filter_id, is_minor};
 use crate::model::{CatalogKind, CatalogPage, CatalogSort};
 use crate::regional;
 use crate::store::entry::{ENTRY_COLUMNS, PAGE_SIZE, freshness, images, offset, page_rows};
@@ -174,7 +174,7 @@ pub(crate) fn browse(
     let genre_condition_index = if !query.genre.is_empty() {
         let index = conditions.len();
         conditions.push(GENRE_IN_CONDITION);
-        parameters.push(Value::Text(query.genre.clone()));
+        parameters.push(Value::Text(canonical_filter_id(&query.genre).to_owned()));
         Some(index)
     } else {
         None

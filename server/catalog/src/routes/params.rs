@@ -1,5 +1,6 @@
 use watchit_core::{AppError, AppResult};
 
+use crate::genres::canonical_filter_id;
 use crate::ids::{is_genre_id, is_title_id};
 use crate::model::{CatalogKind, CatalogSort};
 use crate::personal::HIDE_STATUSES;
@@ -53,7 +54,7 @@ impl Params {
         if !genre.is_empty() && !is_genre_id(genre) {
             return Err(AppError::bad_request("Invalid genre identifier."));
         }
-        Ok(genre.to_owned())
+        Ok(canonical_filter_id(genre).to_owned())
     }
 
     pub fn hide(&self) -> AppResult<Vec<String>> {

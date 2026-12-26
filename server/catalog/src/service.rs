@@ -44,6 +44,7 @@ impl Catalog {
         let metadata = db.run_blocking(|conn| {
             schema::create(conn)?;
             search::create(conn)?;
+            record::repair_genres(conn)?;
             MetadataHours::load(conn)
         })?;
         let syncing = enabled("WATCHIT_SYNC");

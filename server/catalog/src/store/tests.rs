@@ -265,3 +265,202 @@ fn trending_entries_include_backdrop_and_synopsis_only_for_top_hero_picks() {
     assert!(hero_entries[5].backdrop.is_none());
     assert!(hero_entries[5].synopsis.is_none());
 }
+
+#[tokio::test]
+async fn partial_meta_update_keeps_canonical_scifi_genre_and_similar_matches() {
+    let dir = std::env::temp_dir().join(format!("watchit-scifi-partial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let context = watchit_core::Context::open(dir.clone()).unwrap();
+    let _artwork = watchit_artwork::Artwork::open(&context).unwrap();
+
+    context.db.run_blocking(|conn| {
+        super::schema::create(conn)?;
+        super::search::create(conn)?;
+
+        let first: crate::cinemeta::meta::Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt0816692",
+            "type": "movie",
+            "name": "Interstellar",
+            "releaseInfo": "2014",
+            "genres": ["Sci-Fi", "Drama"]
+        }))
+        .unwrap();
+        let companion: crate::cinemeta::meta::Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt2543164",
+            "type": "movie",
+            "name": "Arrival",
+            "releaseInfo": "2016",
+            "genres": ["Science Fiction", "Drama"]
+        }))
+        .unwrap();
+        let initial = crate::cinemeta::mapping::apply(None, &first).unwrap();
+        let second = crate::cinemeta::mapping::apply(None, &companion).unwrap();
+        super::record::save(conn, &[initial.clone(), second], None)?;
+
+        let unchanged = super::record::save(conn, &[initial], None)?;
+        assert!(unchanged.is_empty());
+
+        let previous = super::record::load(conn, "tt0816692")?.unwrap();
+        let search_meta: crate::cinemeta::meta::Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt0816692",
+            "type": "movie",
+            "name": "Interstellar",
+            "description": "A crew crosses a wormhole."
+        }))
+        .unwrap();
+        let merged = crate::cinemeta::mapping::apply(Some(previous), &search_meta).unwrap();
+        super::record::save(conn, &[merged], None)?;
+
+        let mut statement = conn.prepare("SELECT genre_id, label FROM title_genres WHERE title_id = 'tt0816692' ORDER BY genre_id")?;
+        let rows: Vec<(String, String)> = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("drama".to_owned(), "Drama".to_owned()),
+                ("science-fiction".to_owned(), "Sci-Fi".to_owned()),
+            ]
+        );
+
+        let loaded = super::record::load(conn, "tt0816692")?.unwrap();
+        let related = super::similar::similar(conn, &loaded, &[], &std::collections::HashSet::new())?;
+        assert_eq!(related.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), vec!["tt2543164"]);
+        Ok(())
+    })
+    .unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn repair_genres_merges_split_scifi_options_without_losing_or_duplicating_titles() {
+    let dir = std::env::temp_dir().join(format!("watchit-repair-genres-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let context = watchit_core::Context::open(dir.clone()).unwrap();
+    let artwork = watchit_artwork::Artwork::open(&context).unwrap();
+
+    context.db.run_blocking(|conn| {
+        super::schema::create(conn)?;
+        super::search::create(conn)?;
+        let detail = serde_json::to_string(&Detail::default()).unwrap();
+        let insert_title = |id: &str, title: &str, genres_json: &str| {
+            conn.execute(
+                "INSERT INTO titles (id, kind, title, search, year, genres, anime, detail, updated_at)
+                 VALUES (?1, 'series', ?2, ?3, 2024, ?4, 0, ?5, 1)",
+                rusqlite::params![id, title, title.to_lowercase(), genres_json, detail],
+            )
+            .unwrap();
+        };
+        for (id, title) in [
+            ("tt9001001", "Station Eleven"),
+            ("tt9001002", "Dark Matter"),
+            ("tt9001003", "Silo"),
+            ("tt9001004", "Foundation"),
+        ] {
+            insert_title(id, title, r#"["Sci-Fi"]"#);
+            conn.execute(
+                "INSERT INTO title_genres (title_id, genre_id, label) VALUES (?1, 'sci-fi', 'Sci-Fi')",
+                [id],
+            )
+            .unwrap();
+        }
+        for (id, title) in [("tt9002001", "Severance"), ("tt9002002", "Andor")] {
+            insert_title(id, title, r#"["Sci-Fi"]"#);
+            conn.execute(
+                "INSERT INTO title_genres (title_id, genre_id, label) VALUES (?1, 'science-fiction', 'Sci-Fi')",
+                [id],
+            )
+            .unwrap();
+        }
+        insert_title("tt9002003", "Overlap Show", r#"["Sci-Fi"]"#);
+        conn.execute(
+            "INSERT INTO title_genres (title_id, genre_id, label) VALUES ('tt9002003', 'sci-fi', 'Sci-Fi')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO title_genres (title_id, genre_id, label) VALUES ('tt9002003', 'science-fiction', 'Sci-Fi')",
+            [],
+        )
+        .unwrap();
+        insert_title("tt9002004", "Arcane Worlds", r#"["Sci-Fi & Fantasy"]"#);
+        conn.execute(
+            "INSERT INTO title_genres (title_id, genre_id, label) VALUES ('tt9002004', 'sci-fi-fantasy', 'Sci-Fi & Fantasy')",
+            [],
+        )
+        .unwrap();
+
+        let repaired = super::record::repair_genres(conn)?;
+        assert_eq!(repaired, 6);
+        assert_eq!(super::record::repair_genres(conn)?, 0);
+
+        let facets = super::browse::Facets::default();
+        let all = super::browse::browse(
+            conn,
+            &artwork,
+            &facets,
+            &super::browse::BrowseQuery {
+                page: 1,
+                query: String::new(),
+                kind: crate::model::CatalogKind::All,
+                genre: String::new(),
+                sort: crate::model::CatalogSort::Title,
+            },
+            &[],
+            86_400_000,
+            None,
+        )?;
+        let scifi_options: Vec<&str> = all
+            .genres
+            .iter()
+            .filter(|option| option.label == "Sci-Fi")
+            .map(|option| option.id.as_str())
+            .collect();
+        assert_eq!(scifi_options, vec!["science-fiction"]);
+
+        let canonical = super::browse::browse(
+            conn,
+            &artwork,
+            &facets,
+            &super::browse::BrowseQuery {
+                page: 1,
+                query: String::new(),
+                kind: crate::model::CatalogKind::All,
+                genre: "science-fiction".into(),
+                sort: crate::model::CatalogSort::Title,
+            },
+            &[],
+            86_400_000,
+            None,
+        )?;
+        assert_eq!(canonical.total, 8);
+        assert_eq!(canonical.items.len(), 8);
+
+        let alias = super::browse::browse(
+            conn,
+            &artwork,
+            &facets,
+            &super::browse::BrowseQuery {
+                page: 1,
+                query: String::new(),
+                kind: crate::model::CatalogKind::All,
+                genre: "sci-fi".into(),
+                sort: crate::model::CatalogSort::Title,
+            },
+            &[],
+            86_400_000,
+            None,
+        )?;
+        assert_eq!(alias.total, 8);
+        assert_eq!(
+            alias.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            canonical.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>()
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

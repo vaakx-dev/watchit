@@ -140,8 +140,7 @@ mod tests {
     use watchit_artwork::Artwork;
     use watchit_core::Context;
 
-    use crate::genres::Genre;
-    use crate::ids::genre_id;
+    use crate::genres::normalize;
     use crate::model::{CatalogKind, CatalogPage, CatalogSort, MediaKind};
     use crate::store::browse::{BrowseQuery, Facets, browse};
     use crate::store::record::{Record, save};
@@ -199,13 +198,7 @@ mod tests {
         let mut record = Record::new(id, kind);
         record.title = title.to_owned();
         record.year = Some(year);
-        record.genres = genres
-            .iter()
-            .map(|label| Genre {
-                id: genre_id(label),
-                label: (*label).to_owned(),
-            })
-            .collect();
+        record.genres = normalize(genres.iter().copied());
         record
     }
 
@@ -361,7 +354,7 @@ mod tests {
         assert_eq!(ids(&exact_and_prefix), vec!["tt3", "tt2", "tt1"]);
         assert_eq!(exact_and_prefix.total, 3);
         let genre_ids: Vec<&str> = exact_and_prefix.genres.iter().map(|genre| genre.id.as_str()).collect();
-        assert_eq!(genre_ids, vec!["action", "drama", "sci-fi"]);
+        assert_eq!(genre_ids, vec!["action", "drama", "science-fiction"]);
 
         let substring = env.browse(&facets, &search_query("trix"));
         assert_eq!(substring.total, 3);

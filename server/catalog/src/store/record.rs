@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -6,8 +6,7 @@ use watchit_artwork::{Artwork, ImageKey};
 use watchit_core::{AppError, AppResult};
 
 use crate::clock::now_ms;
-use crate::genres::Genre;
-use crate::ids::genre_id;
+use crate::genres::{ALIAS_IDS, CANONICAL_LABELS, Genre, normalize};
 use crate::model::{MediaKind, SeriesRef};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -118,7 +117,7 @@ pub(crate) fn load_meta(conn: &Connection, id: &str) -> AppResult<Option<(Record
         return Ok(None);
     };
     let labels: Vec<String> = serde_json::from_str(&genres).map_err(AppError::internal)?;
-    let genres = labels.into_iter().map(|label| Genre { id: genre_id(&label), label }).collect();
+    let genres = normalize(labels.iter().map(String::as_str));
     let record = Record {
         id: id.to_owned(),
         kind: MediaKind::parse(&kind).ok_or_else(|| AppError::internal("unknown title kind"))?,
@@ -164,7 +163,9 @@ pub(crate) fn save(conn: &Connection, records: &[Record], verified_at: Option<i6
 }
 
 fn write(conn: &Connection, record: &Record, now: i64, verified_at: Option<i64>) -> AppResult<()> {
-    let genres = serde_json::to_string(&record.genre_labels()).map_err(AppError::internal)?;
+    let normalized = normalize(record.genres.iter().map(|genre| genre.label.as_str()));
+    let genre_labels: Vec<&str> = normalized.iter().map(|genre| genre.label.as_str()).collect();
+    let genres = serde_json::to_string(&genre_labels).map_err(AppError::internal)?;
     let detail = serde_json::to_string(&record.detail).map_err(AppError::internal)?;
     let poster = record.poster_key().map(|key| key.as_str().to_owned());
     let search = if record.kind == MediaKind::Episode {
@@ -201,10 +202,64 @@ fn write(conn: &Connection, record: &Record, now: i64, verified_at: Option<i64>)
     conn.prepare_cached("DELETE FROM title_genres WHERE title_id = ?1")?
         .execute([&record.id])?;
     let mut insert = conn.prepare_cached("INSERT INTO title_genres (title_id, genre_id, label) VALUES (?1, ?2, ?3)")?;
-    for genre in &record.genres {
+    for genre in &normalized {
         insert.execute(params![record.id, genre.id, genre.label])?;
     }
     Ok(())
+}
+
+pub(crate) fn repair_genres(conn: &mut Connection) -> AppResult<usize> {
+    let alias_list = serde_json::to_string(&ALIAS_IDS).map_err(AppError::internal)?;
+    let mut title_ids: Vec<String> = {
+        let mut statement = conn.prepare("SELECT DISTINCT title_id FROM title_genres WHERE genre_id IN (SELECT value FROM json_each(?1))")?;
+        let rows = statement.query_map([&alias_list], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut seen: HashSet<String> = title_ids.iter().cloned().collect();
+    {
+        let mut statement = conn.prepare("SELECT DISTINCT title_id FROM title_genres WHERE genre_id = ?1 AND label <> ?2")?;
+        for (id, label) in CANONICAL_LABELS {
+            let rows = statement.query_map(params![id, label], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let title_id = row?;
+                if seen.insert(title_id.clone()) {
+                    title_ids.push(title_id);
+                }
+            }
+        }
+    }
+    if title_ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    {
+        let mut select_title = tx.prepare("SELECT genres FROM titles WHERE id = ?1")?;
+        let mut select_rows = tx.prepare("SELECT label FROM title_genres WHERE title_id = ?1")?;
+        let mut update_title = tx.prepare("UPDATE titles SET genres = ?2 WHERE id = ?1")?;
+        let mut delete_rows = tx.prepare("DELETE FROM title_genres WHERE title_id = ?1")?;
+        let mut insert_row = tx.prepare("INSERT INTO title_genres (title_id, genre_id, label) VALUES (?1, ?2, ?3)")?;
+        for title_id in &title_ids {
+            let stored_json: Option<String> = select_title.query_row([title_id], |row| row.get(0)).optional()?;
+            let Some(stored_json) = stored_json else { continue };
+            let mut labels: Vec<String> = serde_json::from_str(&stored_json).map_err(AppError::internal)?;
+            let row_labels = select_rows.query_map([title_id], |row| row.get::<_, String>(0))?;
+            for label in row_labels {
+                labels.push(label?);
+            }
+            let normalized = normalize(labels.iter().map(String::as_str));
+            let canonical_labels: Vec<&str> = normalized.iter().map(|genre| genre.label.as_str()).collect();
+            let updated_json = serde_json::to_string(&canonical_labels).map_err(AppError::internal)?;
+            if updated_json != stored_json {
+                update_title.execute(params![title_id, updated_json])?;
+            }
+            delete_rows.execute([title_id])?;
+            for genre in &normalized {
+                insert_row.execute(params![title_id, genre.id, genre.label])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(title_ids.len())
 }
 
 pub(crate) fn detail_fresh(conn: &Connection, id: &str, series_only: bool, metadata_ms: i64) -> AppResult<bool> {

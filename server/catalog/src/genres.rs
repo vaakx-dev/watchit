@@ -19,6 +19,28 @@ pub(crate) struct Genre {
 
 const MINOR: [&str; 7] = ["reality-tv", "talk-show", "game-show", "news", "soap", "tv-movie", "short"];
 
+pub(crate) const ALIAS_IDS: [&str; 8] = [
+    "sci-fi",
+    "sci-fi-fantasy",
+    "action-adventure",
+    "war-politics",
+    "reality",
+    "talk",
+    "kids",
+    "adult",
+];
+
+pub(crate) const CANONICAL_LABELS: [(&str, &str); 8] = [
+    ("science-fiction", "Sci-Fi"),
+    ("fantasy", "Fantasy"),
+    ("action", "Action"),
+    ("adventure", "Adventure"),
+    ("war", "War"),
+    ("reality-tv", "Reality-TV"),
+    ("talk-show", "Talk-Show"),
+    ("family", "Family"),
+];
+
 pub(crate) fn canonical_ids(id: &str) -> Vec<&str> {
     match id {
         "sci-fi" => vec!["science-fiction"],
@@ -33,18 +55,15 @@ pub(crate) fn canonical_ids(id: &str) -> Vec<&str> {
     }
 }
 
+pub(crate) fn canonical_filter_id(id: &str) -> &str {
+    match canonical_ids(id).as_slice() {
+        [single] => single,
+        _ => id,
+    }
+}
+
 fn canonical_label(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "science-fiction" => "Sci-Fi",
-        "fantasy" => "Fantasy",
-        "action" => "Action",
-        "adventure" => "Adventure",
-        "war" => "War",
-        "reality-tv" => "Reality-TV",
-        "talk-show" => "Talk-Show",
-        "family" => "Family",
-        _ => return None,
-    })
+    CANONICAL_LABELS.iter().find_map(|(canonical, label)| (*canonical == id).then_some(*label))
 }
 
 pub(crate) fn is_minor(id: &str) -> bool {
