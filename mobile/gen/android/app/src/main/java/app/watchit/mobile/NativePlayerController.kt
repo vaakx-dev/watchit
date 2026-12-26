@@ -25,14 +25,13 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.session.MediaSession
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,6 +53,7 @@ object NativePlayerController {
   private const val START_BUFFER_MS = 1_000
   private const val REBUFFER_MS = 2_000
   private const val EMPTY_TRACKS_JSON = "\"audio_tracks\":[],\"subtitle_tracks\":[]"
+  private const val EXTERNAL_SUBTITLE_TRACK_ID = "watchit:external"
 
   private data class CachedSnapshot(val baseJson: String, val tracksJson: String)
 
@@ -70,7 +70,6 @@ object NativePlayerController {
   private var appContextRef: Context? = null
   private var player: ExoPlayer? = null
   private var mediaSession: MediaSession? = null
-  private var httpFactory: DefaultHttpDataSource.Factory? = null
   private var mediaSourceFactory: DefaultMediaSourceFactory? = null
   private var currentHeaders: Map<String, String> = emptyMap()
   private var active = false
@@ -123,6 +122,7 @@ object NativePlayerController {
     }
 
     override fun onTracksChanged(tracks: Tracks) {
+      player?.let { selectExternalSubtitleTrackIfNeeded(it, tracks) }
       cachedTracksJson = buildTracksJson(tracks)
       publishState(includeTracks = true)
     }
@@ -281,11 +281,16 @@ object NativePlayerController {
       subtitleOffsetMs = offsetMs
       val exo = player ?: return@post
       if (externalUrl.isNotBlank()) {
+        val urlChanged = currentMedia.subtitleUrl != externalUrl
         currentMedia = currentMedia.copy(subtitleUrl = externalUrl)
-        applyMergedSubtitle(exo, externalUrl)
+        if (urlChanged || offsetChanged) {
+          applyExternalSubtitle(exo, externalUrl)
+        } else {
+          publishState()
+        }
         return@post
       }
-      if (trackId.isBlank() || trackId == "off") {
+      if (trackId == "off") {
         currentMedia = currentMedia.copy(subtitleUrl = "")
         val params = exo.trackSelectionParameters
           .buildUpon()
@@ -295,7 +300,10 @@ object NativePlayerController {
         publishState()
         return@post
       }
-      selectTrack(exo, C.TRACK_TYPE_TEXT, trackId)
+      if (trackId.isNotBlank()) {
+        currentMedia = currentMedia.copy(subtitleUrl = "")
+        selectTrack(exo, C.TRACK_TYPE_TEXT, trackId)
+      }
       if (offsetChanged) {
         applySubtitleOffset(exo)
       }
@@ -438,7 +446,7 @@ object NativePlayerController {
 
   private fun applySubtitleOffset(exo: ExoPlayer) {
     if (currentMedia.subtitleUrl.isNotBlank()) {
-      applyMergedSubtitle(exo, currentMedia.subtitleUrl)
+      applyExternalSubtitle(exo, currentMedia.subtitleUrl)
       return
     }
     exo.seekTo(exo.currentPosition.coerceAtLeast(0L))
@@ -507,20 +515,21 @@ object NativePlayerController {
       return
     }
     releasePlayerInternal()
-    val factory = DefaultHttpDataSource.Factory()
+    val httpDataSourceFactory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
       .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
       .setReadTimeoutMs(READ_TIMEOUT_MS)
     if (headers.isNotEmpty()) {
-      factory.setDefaultRequestProperties(headers)
+      httpDataSourceFactory.setDefaultRequestProperties(headers)
     }
+    val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
     val renderersFactory = DefaultRenderersFactory(context)
       .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
     val loadControl = DefaultLoadControl.Builder()
       .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, START_BUFFER_MS, REBUFFER_MS)
       .build()
     val subtitleFactory = OffsetSubtitleParserFactory { subtitleOffsetMs }
-    val sourceFactory = DefaultMediaSourceFactory(factory)
+    val sourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
       .setSubtitleParserFactory(subtitleFactory)
     val audioAttributes = AudioAttributes.Builder()
       .setUsage(C.USAGE_MEDIA)
@@ -533,7 +542,6 @@ object NativePlayerController {
       .setHandleAudioBecomingNoisy(true)
       .build()
     exo.addListener(listener)
-    httpFactory = factory
     mediaSourceFactory = sourceFactory
     currentHeaders = headers
     player = exo
@@ -546,12 +554,11 @@ object NativePlayerController {
     player?.removeListener(listener)
     player?.release()
     player = null
-    httpFactory = null
     mediaSourceFactory = null
     currentHeaders = emptyMap()
   }
 
-  private fun applyMergedSubtitle(exo: ExoPlayer, subtitleUrl: String) {
+  private fun applyExternalSubtitle(exo: ExoPlayer, subtitleUrl: String) {
     if (currentMedia.url.isBlank()) return
     val position = exo.currentPosition.coerceAtLeast(0L)
     val shouldPlay = exo.playWhenReady
@@ -559,6 +566,7 @@ object NativePlayerController {
     val source = buildMediaSource(currentMedia.copy(subtitleUrl = subtitleUrl))
     exo.trackSelectionParameters = exo.trackSelectionParameters
       .buildUpon()
+      .clearOverridesOfType(C.TRACK_TYPE_TEXT)
       .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
       .build()
     exo.setMediaSource(source, position)
@@ -570,22 +578,10 @@ object NativePlayerController {
 
   private fun buildMediaSource(media: MediaSpec): MediaSource {
     val sourceFactory = requireNotNull(mediaSourceFactory)
-    val baseItem = buildBaseMediaItem(media)
-    val videoSource = sourceFactory.createMediaSource(baseItem)
-    if (media.subtitleUrl.isBlank()) {
-      return videoSource
-    }
-    val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(media.subtitleUrl))
-      .setMimeType(subtitleMimeType(media.subtitleUrl))
-      .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-      .build()
-    val dataFactory = requireNotNull(httpFactory)
-    val subSource = SingleSampleMediaSource.Factory(dataFactory)
-      .createMediaSource(subConfig, C.TIME_UNSET)
-    return MergingMediaSource(videoSource, subSource)
+    return sourceFactory.createMediaSource(buildMediaItem(media))
   }
 
-  private fun buildBaseMediaItem(media: MediaSpec): MediaItem {
+  private fun buildMediaItem(media: MediaSpec): MediaItem {
     val metaBuilder = MediaMetadata.Builder().setTitle(media.title)
     if (media.subtitle.isNotBlank()) {
       metaBuilder.setSubtitle(media.subtitle)
@@ -594,10 +590,18 @@ object NativePlayerController {
     if (media.artworkUrl.isNotBlank()) {
       metaBuilder.setArtworkUri(Uri.parse(media.artworkUrl))
     }
-    return MediaItem.Builder()
+    val builder = MediaItem.Builder()
       .setUri(Uri.parse(media.url))
       .setMediaMetadata(metaBuilder.build())
-      .build()
+    if (media.subtitleUrl.isNotBlank()) {
+      val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(media.subtitleUrl))
+        .setId(EXTERNAL_SUBTITLE_TRACK_ID)
+        .setMimeType(subtitleMimeType(media.subtitleUrl))
+        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+        .build()
+      builder.setSubtitleConfigurations(listOf(subConfig))
+    }
+    return builder.build()
   }
 
   private fun subtitleMimeType(url: String): String {
@@ -688,6 +692,26 @@ object NativePlayerController {
     )
   }
 
+  private fun selectExternalSubtitleTrackIfNeeded(exo: ExoPlayer, tracks: Tracks) {
+    if (currentMedia.subtitleUrl.isBlank()) return
+    if (exo.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return
+    for (group in tracks.groups) {
+      if (group.type != C.TRACK_TYPE_TEXT) continue
+      for (trackIndex in 0 until group.length) {
+        if (!group.isTrackSupported(trackIndex)) continue
+        if (group.getTrackFormat(trackIndex).id != EXTERNAL_SUBTITLE_TRACK_ID) continue
+        if (group.isTrackSelected(trackIndex)) return
+        val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex))
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+          .buildUpon()
+          .setOverrideForType(override)
+          .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+          .build()
+        return
+      }
+    }
+  }
+
   private fun buildTracksJson(tracks: Tracks): String {
     val audio = collectTracks(tracks, C.TRACK_TYPE_AUDIO).toString()
     val subtitle = collectTracks(tracks, C.TRACK_TYPE_TEXT).toString()
@@ -707,6 +731,7 @@ object NativePlayerController {
       for (trackIndex in 0 until group.length) {
         if (!group.isTrackSupported(trackIndex)) continue
         val format = group.getTrackFormat(trackIndex)
+        if (trackType == C.TRACK_TYPE_TEXT && format.id == EXTERNAL_SUBTITLE_TRACK_ID) continue
         val item = JSONObject()
         item.put("id", "g$groupIndex:t$trackIndex")
         item.put("label", trackLabel(format, result.length()))

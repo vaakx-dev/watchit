@@ -15,7 +15,7 @@ use crate::api::{CreateSession, PlaybackSession};
 use crate::hls::{INIT_NAME, open_media, segment_index};
 use crate::opensubtitles::RemoteSubtitlesResponse;
 use crate::segments::SkipSegmentsResponse;
-use crate::service::Playback;
+use crate::service::{Playback, SubtitleFormat, SubtitlePayload};
 
 const STREAM_CHUNK_BYTES: usize = 256 * 1024;
 
@@ -81,9 +81,11 @@ async fn segment(State(playback): State<Arc<Playback>>, UrlPath((id, segment)): 
 }
 
 async fn subtitle(State(playback): State<Arc<Playback>>, UrlPath((id, track)): UrlPath<(String, String)>) -> AppResult<Response> {
-    let stream = numbered(&track, ".vtt")?;
-    let path = playback.subtitle(&id, stream).await?;
-    file_response(&path, "text/vtt; charset=utf-8").await
+    let (stream, format) = parse_subtitle_track(&track)?;
+    match playback.subtitle(&id, stream, format).await? {
+        SubtitlePayload::File { path, content_type } => file_response(&path, content_type).await,
+        SubtitlePayload::Bytes { body, content_type } => Ok(bytes_response(body, content_type)),
+    }
 }
 
 async fn segments(
@@ -96,9 +98,10 @@ async fn segments(
 
 async fn list_external_subtitles(
     State(playback): State<Arc<Playback>>,
+    viewer: Viewer,
     UrlPath(title_id): UrlPath<String>,
 ) -> AppResult<Json<RemoteSubtitlesResponse>> {
-    playback.external_subtitles_list(&title_id).await.map(Json)
+    playback.external_subtitles_list(&viewer, &title_id).await.map(Json)
 }
 
 async fn fetch_external_subtitle(
@@ -116,10 +119,28 @@ async fn fetch_external_subtitle(
         .into_response())
 }
 
-fn numbered(name: &str, extension: &str) -> AppResult<u32> {
-    name.strip_suffix(extension)
-        .and_then(|number| number.parse().ok())
-        .ok_or_else(|| AppError::not_found("Not found."))
+fn parse_subtitle_track(name: &str) -> AppResult<(u32, SubtitleFormat)> {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return Err(AppError::not_found("Not found."));
+    };
+    let stream = stem.parse().map_err(|_| AppError::not_found("Not found."))?;
+    let format = match extension {
+        "vtt" => SubtitleFormat::Vtt,
+        "srt" => SubtitleFormat::Srt,
+        "ass" => SubtitleFormat::Ass,
+        "ssa" => SubtitleFormat::Ssa,
+        _ => return Err(AppError::not_found("Not found.")),
+    };
+    Ok((stream, format))
+}
+
+fn bytes_response(body: Vec<u8>, content_type: &'static str) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, content_type.to_owned()),
+        (header::CONTENT_LENGTH, body.len().to_string()),
+        (header::CACHE_CONTROL, "no-cache".to_owned()),
+    ];
+    (headers, body).into_response()
 }
 
 async fn file_response(path: &Path, content_type: &'static str) -> AppResult<Response> {

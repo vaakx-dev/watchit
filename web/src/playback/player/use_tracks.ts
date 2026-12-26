@@ -7,6 +7,37 @@ export type TrackMenu = { options: TrackOption[]; selected: number | null; selec
 
 type Session = { session: PlaybackSession | null; tracks: SessionTracks; restart: (tracks: SessionTracks) => void };
 
+export function build_android_subtitle_menu(
+  engine: Engine,
+  state: EngineState,
+  session: PlaybackSession | null,
+  selected_sidecar: number | null,
+  set_selected_sidecar: (id: number | null) => void,
+): TrackMenu {
+  const embedded = state.subtitle_tracks.map((track, index) => track_option(track.id, track, index));
+  const sidecars = (session?.subtitle_tracks ?? []).filter(track => track.external && Boolean(track.url));
+  const external_options = sidecars.map((track, index) =>
+    track_option(track.index, { ...track, channels: null }, embedded.length + index));
+  return {
+    options: [...embedded, ...external_options],
+    selected: selected_sidecar ?? state.subtitle,
+    select: id => {
+      const sidecar = id === null ? undefined : sidecars.find(track => track.index === id);
+      if (sidecar && sidecar.url) {
+        set_selected_sidecar(sidecar.index);
+        engine.load_external_subtitle({
+          label: sidecar.title ?? sidecar.language ?? 'Subtitle',
+          lang: sidecar.language ?? '',
+          url: sidecar.url,
+        });
+        return;
+      }
+      set_selected_sidecar(null);
+      engine.select_subtitle(id);
+    },
+  };
+}
+
 function native_menus(engine: Engine, state: EngineState): { audio: TrackMenu; subtitles: TrackMenu } {
   return {
     audio: { options: state.audio_tracks.map((track, index) => track_option(track.id, track, index)), selected: state.audio, select: id => { if (id !== null) engine.select_audio(id); } },
@@ -16,7 +47,28 @@ function native_menus(engine: Engine, state: EngineState): { audio: TrackMenu; s
 
 export function use_tracks(engine: Engine | null, state: EngineState, { session, tracks, restart }: Session) {
   const [text_subtitle, set_text_subtitle] = useState<number | null>(null);
-  if (engine?.kind === 'mpv' || engine?.kind === 'android') return { ...native_menus(engine, state), text_subtitle: null };
+  const [android_sidecar, set_android_sidecar] = useState<{ session_id: string | null; id: number | null }>({
+    session_id: null,
+    id: null,
+  });
+
+  if (engine?.kind === 'mpv') return { ...native_menus(engine, state), text_subtitle: null };
+  if (engine?.kind === 'android') {
+    const session_id = session?.id ?? null;
+    const selected_sidecar = android_sidecar.session_id === session_id ? android_sidecar.id : null;
+    const menus = native_menus(engine, state);
+    return {
+      audio: menus.audio,
+      subtitles: build_android_subtitle_menu(
+        engine,
+        state,
+        session,
+        selected_sidecar,
+        id => set_android_sidecar({ session_id, id }),
+      ),
+      text_subtitle: null,
+    };
+  }
 
   const audio_tracks = session?.audio_tracks ?? [];
   const subtitle_tracks = session?.subtitle_tracks ?? [];

@@ -8,8 +8,11 @@ export interface ExternalSubtitle {
   url: string;
 }
 
+const EXTERNAL_FETCH_PREFIX = '/api/playback/subtitles/external/fetch?';
+
 export function external_subtitle_vtt_url(url: string) {
-  return `/api/playback/subtitles/external/fetch?url=${encodeURIComponent(url)}`;
+  if (url.startsWith(EXTERNAL_FETCH_PREFIX)) return url;
+  return `${EXTERNAL_FETCH_PREFIX}url=${encodeURIComponent(url)}`;
 }
 
 async function fetch_external_subtitles(title_id: string, signal?: AbortSignal): Promise<ExternalSubtitle[]> {

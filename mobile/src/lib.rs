@@ -22,7 +22,21 @@ fn notify_page_loaded() {
 #[cfg(not(target_os = "android"))]
 fn notify_page_loaded() {}
 
+#[cfg(target_os = "android")]
+fn init_tls() -> Result<(), Box<dyn std::error::Error>> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    android::init_tls_verifier()?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn init_tls() -> Result<(), Box<dyn std::error::Error>> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    Ok(())
+}
+
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    init_tls()?;
     let handle = app.handle().clone();
     android::set_app_handle(handle.clone());
     app.manage(embedded::ManagedServer::default());

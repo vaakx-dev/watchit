@@ -17,6 +17,8 @@ import {
   native_player_stop,
   type NativePlayerState,
 } from '../../platform/android_player';
+import { active_session } from '../../profiles/session';
+import { SESSION_HEADER } from '../../profiles/types';
 import { native_subtitle_style } from '../player/subtitle_style';
 import { create_state_store } from './state_store';
 import { clamp_subtitle_offset } from './subtitle_offset';
@@ -26,6 +28,16 @@ function optional_string_field(source: object, key: string): string | undefined 
   if (!(key in source)) return undefined;
   const value = Reflect.get(source, key);
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function same_origin_session_headers(url: string): Record<string, string> | undefined {
+  if (!active_session?.token || typeof window === 'undefined') return undefined;
+  try {
+    if (new URL(url, window.location.href).origin !== window.location.origin) return undefined;
+  } catch {
+    return undefined;
+  }
+  return { [SESSION_HEADER]: active_session.token };
 }
 
 function create_android_engine(): Engine {
@@ -39,7 +51,13 @@ function create_android_engine(): Engine {
   function apply_native_state(native: NativePlayerState) {
     const mapped = map_native_state(native);
     if (mapped.audio_id_map !== undefined) audio_ids = mapped.audio_id_map;
-    if (mapped.subtitle_id_map !== undefined) subtitle_ids = mapped.subtitle_id_map;
+    if (mapped.subtitle_id_map !== undefined) {
+      subtitle_ids = mapped.subtitle_id_map;
+      if (!active_external_url) {
+        const selected = mapped.patch.subtitle ?? null;
+        active_sub_track = selected !== null ? (subtitle_ids.get(selected) ?? null) : null;
+      }
+    }
     store.update(mapped.patch);
   }
 
@@ -68,6 +86,7 @@ function create_android_engine(): Engine {
       subtitle_ids = new Map();
       active_sub_track = null;
       active_external_url = null;
+      offset_ms = 0;
       const chosen_sub = media.subtitle !== null
         ? media.subtitles.find(sub => sub.id === media.subtitle)
         : undefined;
@@ -78,13 +97,15 @@ function create_android_engine(): Engine {
       const raw_artwork = optional_string_field(media, 'artwork_url')
         ?? optional_string_field(media, 'poster_url');
       const artwork_url = raw_artwork ? absolute_media_url(raw_artwork) : undefined;
+      const media_url = absolute_media_url(media.url);
       void native_player_load({
-        url: absolute_media_url(media.url),
+        url: media_url,
         title: media.title,
         subtitle: subtitle_text,
         artwork_url,
         subtitle_url,
         start_position_ms: media.start > 0 ? Math.round(media.start * 1000) : 0,
+        headers: same_origin_session_headers(media_url),
       }).catch(report_failure);
     },
     play: () => {

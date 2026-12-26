@@ -6,7 +6,7 @@ use crate::external::ExternalSubtitle;
 use crate::hls::Job;
 use crate::probe::{Media, SubtitleKind};
 use crate::source::{SourceInput, SourceRef};
-use crate::urls::{session_prefix, tokenized};
+use crate::urls::{session_prefix, sidecar_extension, tokenized};
 
 pub struct Session {
     pub id: String,
@@ -139,7 +139,10 @@ fn describe(parts: &SessionParts) -> PlaybackSession {
                 url: Some(if *converts_subtitles {
                     tokenized(&format!("{prefix}subtitles/{}.vtt", subtitle.index), token)
                 } else {
-                    subtitle.input.ffmpeg_input()
+                    tokenized(
+                        &format!("{prefix}subtitles/{}.{}", subtitle.index, sidecar_extension(subtitle.codec)),
+                        token,
+                    )
                 }),
                 external: true,
             }))

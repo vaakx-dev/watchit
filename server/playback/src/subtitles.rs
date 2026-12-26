@@ -149,6 +149,40 @@ impl Subtitles {
     }
 }
 
+pub async fn read_raw_subtitle(http: &reqwest::Client, input: &SourceInput) -> AppResult<Vec<u8>> {
+    match input {
+        SourceInput::File(file_path) => read_bounded_subtitle(file_path).await,
+        SourceInput::Url(url) => fetch_bounded_subtitle(http, url).await,
+    }
+}
+
+async fn fetch_bounded_subtitle(http: &reqwest::Client, url: &str) -> AppResult<Vec<u8>> {
+    let mut response = http
+        .get(url)
+        .timeout(SUBTITLE_TIMEOUT)
+        .send()
+        .await
+        .map_err(|_| AppError::new(StatusCode::BAD_GATEWAY, "Subtitle source could not be reached."))?;
+    if !response.status().is_success() {
+        return Err(AppError::new(StatusCode::BAD_GATEWAY, "Subtitle source returned an error."));
+    }
+    if response.content_length().is_some_and(|length| length > MAX_SUBTITLE_BYTES as u64) {
+        return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
+    }
+    let mut raw = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| AppError::new(StatusCode::BAD_GATEWAY, "Subtitle download failed."))?
+    {
+        if raw.len() + chunk.len() > MAX_SUBTITLE_BYTES {
+            return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "Subtitle file is too large."));
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    Ok(raw)
+}
+
 async fn read_bounded_subtitle(file_path: &Path) -> AppResult<Vec<u8>> {
     let metadata = tokio::fs::metadata(file_path).await.map_err(AppError::internal)?;
     if metadata.len() > MAX_SUBTITLE_BYTES as u64 {

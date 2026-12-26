@@ -19,8 +19,12 @@ use crate::probe::{Media, probe};
 use crate::segments::{SkipSegments, SkipSegmentsResponse};
 use crate::session::{Session, SessionParts};
 use crate::source::{SourceInput, SourceRef, SourceResolver};
-use crate::subtitles::Subtitles;
-use crate::urls::{raw_path, session_prefix};
+use crate::subtitles::{Subtitles, read_raw_subtitle};
+use crate::urls::{
+    EXTERNAL_SUBTITLE_FETCH_PATH, raw_path, session_prefix, sidecar_extension,
+    tokenized_external_fetch_url,
+};
+use crate::webvtt;
 
 const SWEEP_EVERY: Duration = Duration::from_secs(15);
 const JOB_IDLE: Duration = Duration::from_secs(60);
@@ -37,6 +41,44 @@ const DISCARD_RETRY_DELAYS: [Duration; 6] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubtitleFormat {
+    Vtt,
+    Srt,
+    Ass,
+    Ssa,
+}
+
+impl SubtitleFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Vtt => "vtt",
+            Self::Srt => "srt",
+            Self::Ass => "ass",
+            Self::Ssa => "ssa",
+        }
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Self::Vtt => "text/vtt; charset=utf-8",
+            Self::Srt => "application/x-subrip; charset=utf-8",
+            Self::Ass | Self::Ssa => "text/x-ssa; charset=utf-8",
+        }
+    }
+}
+
+pub enum SubtitlePayload {
+    File {
+        path: PathBuf,
+        content_type: &'static str,
+    },
+    Bytes {
+        body: Vec<u8>,
+        content_type: &'static str,
+    },
+}
 
 struct NewSession {
     id: String,
@@ -348,10 +390,13 @@ impl Playback {
         resolved.into_iter().map(|(_, subtitle)| subtitle).collect()
     }
 
-    pub async fn subtitle(&self, id: &str, stream: u32) -> AppResult<PathBuf> {
+    pub async fn subtitle(&self, id: &str, stream: u32, format: SubtitleFormat) -> AppResult<SubtitlePayload> {
         let session = self.session(id)?;
         if let Some(subtitle) = session.external.iter().find(|subtitle| subtitle.index == stream) {
-            return self.subtitles.webvtt(&subtitle.source, &subtitle.input, 0).await;
+            return self.serve_external_subtitle(subtitle, format).await;
+        }
+        if format != SubtitleFormat::Vtt {
+            return Err(not_found());
         }
         let listed = session
             .response
@@ -361,7 +406,49 @@ impl Playback {
         if !listed {
             return Err(not_found());
         }
-        self.subtitles.webvtt(&session.source, &session.input, stream).await
+        let path = self.subtitles.webvtt(&session.source, &session.input, stream).await?;
+        Ok(SubtitlePayload::File {
+            path,
+            content_type: format.content_type(),
+        })
+    }
+
+    async fn serve_external_subtitle(&self, subtitle: &ExternalSubtitle, format: SubtitleFormat) -> AppResult<SubtitlePayload> {
+        if format == SubtitleFormat::Vtt {
+            if self.tools.available() || matches!(subtitle.input, SourceInput::File(_)) {
+                let path = self.subtitles.webvtt(&subtitle.source, &subtitle.input, 0).await?;
+                return Ok(SubtitlePayload::File {
+                    path,
+                    content_type: format.content_type(),
+                });
+            }
+            let raw = read_raw_subtitle(&self.http, &subtitle.input).await?;
+            let converted = match subtitle.codec {
+                "subrip" => webvtt::srt_to_webvtt(&raw),
+                "webvtt" => webvtt::normalize_webvtt(&raw),
+                _ => return Err(not_found()),
+            };
+            return Ok(SubtitlePayload::Bytes {
+                body: converted.into_bytes(),
+                content_type: format.content_type(),
+            });
+        }
+        if format.extension() != sidecar_extension(subtitle.codec) {
+            return Err(not_found());
+        }
+        match &subtitle.input {
+            SourceInput::File(path) => Ok(SubtitlePayload::File {
+                path: path.clone(),
+                content_type: format.content_type(),
+            }),
+            SourceInput::Url(_) => {
+                let body = read_raw_subtitle(&self.http, &subtitle.input).await?;
+                Ok(SubtitlePayload::Bytes {
+                    body,
+                    content_type: format.content_type(),
+                })
+            }
+        }
     }
 
     pub async fn segments(&self, title_id: &str, session_id: Option<&str>) -> AppResult<SkipSegmentsResponse> {
@@ -384,8 +471,13 @@ impl Playback {
         self.segments.for_title(title_id, chapters, duration).await
     }
 
-    pub async fn external_subtitles_list(&self, title_id: &str) -> AppResult<RemoteSubtitlesResponse> {
-        self.opensubtitles.list(title_id).await
+    pub async fn external_subtitles_list(&self, viewer: &Viewer, title_id: &str) -> AppResult<RemoteSubtitlesResponse> {
+        let mut response = self.opensubtitles.list(title_id).await?;
+        let token = self.tokens.mint(viewer.profile, EXTERNAL_SUBTITLE_FETCH_PATH);
+        for subtitle in &mut response.subtitles {
+            subtitle.url = tokenized_external_fetch_url(&subtitle.url, &token);
+        }
+        Ok(response)
     }
 
     pub async fn fetch_external_subtitle(&self, url: &str) -> AppResult<String> {
@@ -784,5 +876,126 @@ mod tests {
         drop(playback);
         context.background.stop();
         context.background.finished().await;
+    }
+
+    struct SidecarResolver {
+        files: Vec<(SourceFile, PathBuf)>,
+    }
+
+    impl SourceResolver for SidecarResolver {
+        fn resolve(&self, _viewer: &Viewer, source: &SourceRef) -> SourceFuture<'_> {
+            let found = self
+                .files
+                .iter()
+                .find(|(file, _)| file.index == source.file_index)
+                .map(|(_, path)| SourceInput::File(path.clone()));
+            Box::pin(async move { found.ok_or_else(|| AppError::not_found("missing")) })
+        }
+
+        fn files(&self, _info_hash: &str) -> FilesFuture<'_> {
+            let list: Vec<SourceFile> = self.files.iter().map(|(file, _)| file.clone()).collect();
+            Box::pin(async move { Ok(list) })
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_session_without_ffmpeg_serves_sidecar_subtitles_over_tokenized_http_urls() {
+        let data = TempDir::new("sidecar-no-ffmpeg");
+        let media_dir = data.0.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let video_path = media_dir.join("Movie.2024.mkv");
+        let srt_path = media_dir.join("Movie.2024.eng.srt");
+        let ass_path = media_dir.join("Movie.2024.jpn.ass");
+        std::fs::write(&video_path, b"video").unwrap();
+        std::fs::write(&srt_path, b"1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+        std::fs::write(&ass_path, b"[Script Info]\nTitle: Test\n").unwrap();
+
+        let resolver = SidecarResolver {
+            files: vec![
+                (SourceFile { index: 0, path: "Movie.2024.mkv".into() }, video_path),
+                (SourceFile { index: 1, path: "Movie.2024.eng.srt".into() }, srt_path.clone()),
+                (SourceFile { index: 2, path: "Movie.2024.jpn.ass".into() }, ass_path.clone()),
+            ],
+        };
+        let context = Context::open(data.0.clone()).unwrap();
+        let playback = Playback::open(&context, Arc::new(resolver), &data.0.join("missing-ffmpeg")).unwrap();
+        let viewer = Viewer { profile: 7, admin: false, region: None };
+        let session = playback
+            .create(
+                &viewer,
+                CreateSession {
+                    title_id: "tt1234567".into(),
+                    source: SourceRef {
+                        info_hash: "abcdef0123456789".into(),
+                        file_index: 0,
+                    },
+                    client: ClientProfile {
+                        player: Player::Browser,
+                        containers: vec!["mkv".into()],
+                        video_codecs: vec!["h264".into()],
+                        audio_codecs: vec!["aac".into()],
+                        hdr: false,
+                        max_height: 1080,
+                    },
+                    start_seconds: None,
+                    audio_track: None,
+                    subtitle_track: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(session.subtitle_tracks.len(), 2);
+        let srt_track = session.subtitle_tracks.iter().find(|t| t.codec == "subrip").unwrap();
+        let ass_track = session.subtitle_tracks.iter().find(|t| t.codec == "ass").unwrap();
+
+        for (track, expected_ext) in [(srt_track, ".srt"), (ass_track, ".ass")] {
+            assert!(track.external);
+            let url = track.url.as_deref().unwrap();
+            assert!(url.starts_with(&format!("/api/playback/sessions/{}/subtitles/", session.id)));
+            let parsed = reqwest::Url::parse(&format!("http://localhost{url}")).unwrap();
+            assert!(parsed.path().ends_with(expected_ext));
+            let token = parsed
+                .query_pairs()
+                .find(|(k, _)| k == "token")
+                .map(|(_, v)| v.into_owned())
+                .unwrap();
+            assert_eq!(context.tokens.verify(&token, parsed.path()), Some(viewer.profile));
+        }
+
+        let srt_payload = playback.subtitle(&session.id, srt_track.index, SubtitleFormat::Srt).await.unwrap();
+        assert!(matches!(srt_payload, SubtitlePayload::File { path, content_type } if path == srt_path && content_type.starts_with("application/x-subrip")));
+
+        let ass_payload = playback.subtitle(&session.id, ass_track.index, SubtitleFormat::Ass).await.unwrap();
+        assert!(matches!(ass_payload, SubtitlePayload::File { path, content_type } if path == ass_path && content_type.starts_with("text/x-ssa")));
+
+        let vtt_payload = playback.subtitle(&session.id, srt_track.index, SubtitleFormat::Vtt).await.unwrap();
+        let SubtitlePayload::File { path: vtt_path, .. } = vtt_payload else {
+            panic!("expected converted webvtt file");
+        };
+        let vtt_text = std::fs::read_to_string(vtt_path).unwrap();
+        assert!(vtt_text.starts_with("WEBVTT"));
+        assert!(vtt_text.contains("00:00:01.000 --> 00:00:02.000"));
+
+        drop(playback);
+        context.background.stop();
+        context.background.finished().await;
+    }
+
+    #[test]
+    fn external_subtitle_fetch_url_token_authenticates_fetch_path() {
+        let data = TempDir::new("external-sub-token");
+        let context = Context::open(data.0.clone()).unwrap();
+        let token = context.tokens.mint(42, EXTERNAL_SUBTITLE_FETCH_PATH);
+        let raw_url = "https://subs5.strem.io/en/download/subencoding-utf8/src-api/file/123?a=1&b=2";
+        let signed = tokenized_external_fetch_url(raw_url, &token);
+
+        let parsed = reqwest::Url::parse(&format!("http://localhost{signed}")).unwrap();
+        assert_eq!(parsed.path(), EXTERNAL_SUBTITLE_FETCH_PATH);
+        let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(params.get("url").map(String::as_str), Some(raw_url));
+        let signed_token = params.get("token").unwrap();
+        assert_eq!(context.tokens.verify(signed_token, parsed.path()), Some(42));
+        assert_eq!(context.tokens.verify(signed_token, "/api/library"), None);
     }
 }

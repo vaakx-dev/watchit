@@ -376,15 +376,18 @@ class MainActivity : TauriActivity() {
     val webView = findWebView()
     if (webView != null) {
       webView.setBackgroundColor(if (active) Color.TRANSPARENT else PAGE_BACKGROUND)
+      var rootChild: View = webView
       var ancestor: android.view.ViewParent? = webView.parent
       while (ancestor is View && ancestor !== root) {
         ancestor.setBackgroundColor(if (active) Color.TRANSPARENT else PAGE_BACKGROUND)
+        rootChild = ancestor
         ancestor = ancestor.getParent()
       }
       if (active) {
+        rootChild.bringToFront()
         webView.bringToFront()
-        (webView.parent as? View)?.bringToFront()
       }
+      webView.invalidate()
     }
     if (active) {
       if (!orientationLocked) {

@@ -8,6 +8,8 @@ import type { TrackMenu } from './use_tracks';
 interface SessionTrackRef {
   index: number;
   language: string | null;
+  external?: boolean;
+  url?: string | null;
 }
 
 interface PreferredTrackPrefs {
@@ -37,7 +39,10 @@ function find_preferred_track_id(
   session_tracks: readonly SessionTrackRef[],
 ): number | undefined {
   const target = lang.toLowerCase();
-  if (native_engine) return native_tracks.find(track => track.language?.toLowerCase() === target)?.id;
+  if (native_engine) {
+    return native_tracks.find(track => track.language?.toLowerCase() === target)?.id
+      ?? session_tracks.find(track => track.external && Boolean(track.url) && track.language?.toLowerCase() === target)?.index;
+  }
   return session_tracks.find(track => track.language?.toLowerCase() === target)?.index;
 }
 
@@ -94,6 +99,7 @@ function use_track_menus(options: UseTrackMenusOptions) {
 
   const subtitle_menu: TrackMenu = {
     ...subtitles,
+    selected: external_subtitles.selected_id !== null ? null : subtitles.selected,
     select: (id: number | null) => {
       if (session) applied_sub.current = session.id;
       external_subtitles.set_selected_id(null);

@@ -1,6 +1,17 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { NativePlayerState } from '../../../platform/android_player';
+import { SESSION_HEADER } from '../../../profiles/types';
 import { create_android_engine } from '../android_engine';
+
+const session_state = vi.hoisted(() => ({
+  current: null as { token: string; profile: number } | null,
+}));
+
+vi.mock('../../../profiles/session', () => ({
+  get active_session() {
+    return session_state.current;
+  },
+}));
 
 const bridge = vi.hoisted(() => {
   let listener: ((state: NativePlayerState) => void) | null = null;
@@ -64,6 +75,8 @@ vi.mock('../../../platform/android_player', async import_original => {
 });
 
 afterEach(() => {
+  session_state.current = null;
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -139,6 +152,92 @@ it('preserves track lists and track id mappings across minimal playback ticks', 
     expect(engine.state().subtitle_tracks).toEqual([]);
     expect(engine.state().audio).toBeNull();
     expect(engine.state().subtitle).toBeNull();
+  } finally {
+    engine.destroy();
+  }
+});
+
+it('preserves active embedded and external subtitle selection when adjusting subtitle offset', async () => {
+  const engine = create_android_engine();
+  try {
+    await Promise.resolve();
+    bridge.emit({
+      active: true,
+      playing: true,
+      buffering: false,
+      ended: false,
+      position_ms: 1_000,
+      duration_ms: 120_000,
+      buffered_ms: 10_000,
+      speed: 1,
+      error: null,
+      audio_tracks: [],
+      subtitle_tracks: [
+        { id: 'g1:t0', label: 'English', language: 'en', codec: 'subrip', selected: true },
+        { id: 'g1:t1', label: 'Spanish', language: 'es', codec: 'subrip', selected: false },
+      ],
+    });
+
+    engine.set_subtitle_offset(0.5);
+    expect(bridge.native_player_set_subtitle).toHaveBeenLastCalledWith({
+      track_id: 'g1:t0',
+      external_url: null,
+      offset_ms: 500,
+    });
+
+    engine.load_external_subtitle({
+      label: 'English',
+      lang: 'eng',
+      url: '/api/playback/subtitles/external/fetch?url=https%3A%2F%2Fsubs5.strem.io%2Fa.srt&token=signed',
+    });
+    engine.set_subtitle_offset(-0.25);
+    expect(bridge.native_player_set_subtitle).toHaveBeenLastCalledWith({
+      track_id: null,
+      external_url: expect.stringContaining('/api/playback/subtitles/external/fetch?url=https%3A%2F%2Fsubs5.strem.io%2Fa.srt&token=signed'),
+      offset_ms: -250,
+    });
+  } finally {
+    engine.destroy();
+  }
+});
+
+it('attaches X-Watchit-Session header only for same-origin loads', () => {
+  vi.stubGlobal('window', {
+    location: {
+      href: 'http://127.0.0.1:4242/#/watch/tt1',
+      origin: 'http://127.0.0.1:4242',
+    },
+  });
+  session_state.current = { token: 'session-secret-token', profile: 1 };
+  const engine = create_android_engine();
+  try {
+    engine.load({
+      url: '/api/sync/pc-media/clip-1/stream',
+      protocol: 'file',
+      start: 0,
+      subtitles: [],
+      subtitle: null,
+      title: 'Clip',
+    });
+    expect(bridge.native_player_load).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headers: { [SESSION_HEADER]: 'session-secret-token' },
+      }),
+    );
+
+    engine.load({
+      url: 'https://cdn.example.invalid/video.mp4',
+      protocol: 'file',
+      start: 0,
+      subtitles: [],
+      subtitle: null,
+      title: 'Remote',
+    });
+    expect(bridge.native_player_load).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headers: undefined,
+      }),
+    );
   } finally {
     engine.destroy();
   }

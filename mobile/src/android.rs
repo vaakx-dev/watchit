@@ -23,6 +23,19 @@ pub fn server_port() -> u16 {
 }
 
 #[cfg(target_os = "android")]
+pub fn init_tls_verifier() -> Result<(), String> {
+    let android_context = ndk_context::android_context();
+    let vm = unsafe { jni_verifier::JavaVM::from_raw(android_context.vm().cast()) };
+    vm.attach_current_thread(|env| -> Result<(), jni_verifier::errors::Error> {
+        let context = unsafe {
+            jni_verifier::objects::JObject::from_raw(env, android_context.context().cast())
+        };
+        rustls_platform_verifier::android::init_with_env(env, context)
+    })
+    .map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "android")]
 pub fn with_env<T, F>(f: F) -> Result<T, String>
 where
     F: for<'local> FnOnce(

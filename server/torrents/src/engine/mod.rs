@@ -23,6 +23,10 @@ pub fn bitfield_file(session_folder: &Path, info_hash: &str) -> PathBuf {
     session_folder.join(format!("{info_hash}.bitv"))
 }
 
+#[cfg(target_os = "android")]
+const STREAM_WORKER_THREADS: usize = 8;
+
+#[cfg(not(target_os = "android"))]
 const STREAM_WORKER_THREADS: usize = 64;
 const DHT_DUMP_INTERVAL: Duration = Duration::from_secs(60);
 const FALLBACK_TRACKERS: [&str; 8] = [
